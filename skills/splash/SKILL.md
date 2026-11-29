@@ -51,5 +51,3 @@ Step 4 is usually one small script or test that imports the same package the app
 - **Risks**: each names how it breaks, the `file:line`, how likely and how bad, and how to check; paste the proof for the ones that matter.
 - **Cleared**: what you checked and why it is fine.
 - **Before you merge**: the cheapest test or repro that catches the real bug, including the script you wrote.
-
-Adapted from `splash` in Lauren Tan's pstack (MIT, see `LICENSE-pstack`).

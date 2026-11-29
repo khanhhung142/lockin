@@ -1,7 +1,17 @@
-MIT License
+# Third-party notices
 
-Copyright (c) 2026 Lauren Tan
+Parts of lockin are adapted from MIT-licensed work.
+The MIT license asks that each copyright notice and the permission notice below stay with the software.
 
+| Source | Copyright | Used in |
+| --- | --- | --- |
+| Matt Pocock's skills, <https://github.com/mattpocock/skills> | Copyright (c) 2026 Matt Pocock | `to-spec`, `to-tickets`, `tdd`, `diagnosing-bugs`, `code-review`, `research`, `domain-modeling`, `resolving-merge-conflicts`, `writing-for-agents`, `replay`, `tactics`, `warmup/references/agent-docs/` |
+| Lauren Tan's pstack | Copyright (c) 2026 Lauren Tan | `playbook`, `lore`, `splash`, `spar`, `scout`, `rescout`, `replay`, `playbook/scripts/worktree-audit.sh` |
+| pi-pstack, <https://github.com/kkgogogo17/pi-pstack> | Copyright (c) 2026 Lauren Tan | `pi/extensions/lockin` (subagent child runner, concurrency limiter, agent discovery, pi invocation) |
+
+## Permission notice
+
+```text
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights
@@ -19,3 +29,4 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```

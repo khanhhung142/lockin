@@ -17,5 +17,3 @@ Read it and run it with these differences:
 - **Design or plan instead of code**: the design doc is the scope pointer; adversaries break it with a prototype or by probing the current tree, and the same rule holds that a finding needs a command and its output.
 - **After the report**: stop.
   Verified findings go back to the user; nothing becomes a fix ticket unless they ask.
-
-Adapted from `spar` in Lauren Tan's pstack (MIT, see `../splash/LICENSE-pstack`).

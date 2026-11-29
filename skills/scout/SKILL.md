@@ -90,5 +90,3 @@ If you proved it in a stand-in for the real target, list every setup step the st
 
 Point the user at `/rescout` for keeping the map honest as the app changes.
 Add one navigation line to the project `AGENTS.md` (the repo's, for a single-repo project): "To prove a change works, use the `verify-<app>` skill."
-
-Adapted from `scout` in Lauren Tan's pstack (MIT, see `LICENSE-pstack`).

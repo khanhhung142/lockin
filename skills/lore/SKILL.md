@@ -26,5 +26,3 @@ Search in this order and stop when the answer is cited:
 - **Evidence**: each claim with its source (commit SHA and subject, file and line of a doc, MR id), quoted where short.
 - **Inferences**: what you concluded without a written source, marked as such.
 - **Not in the record**: what remains unanswered, and who or what could answer it.
-
-Adapted from `lore` in Lauren Tan's pstack (MIT, see `../splash/LICENSE-pstack`).

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks a verify-<app> feature map against the pstack shape in ../references/feature-map-example/.
+// Checks a verify-<app> feature map against the feature-map shape in ../references/feature-map-example/.
 // Usage: node check-feature-map.mjs <skill-dir>/features      exit 0 = shape ok, 1 = problems listed
 // No deps. Checks structure only; whether the recipes are true is the live pass's job.
 

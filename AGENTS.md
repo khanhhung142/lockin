@@ -40,6 +40,15 @@ Older sessions, logs and project notes still use the names from before the renam
 | `replay` | `retro` | Fix the cause of repeated agent mistakes. |
 | `lore` | `why` | Design rationale from the record. |
 | `quickscope` | - | Feature behaviour questions, answered from the deployed code. |
+| `to-spec` | - | Settled conversation to one spec. |
+| `to-tickets` | - | Spec to tickets with blockers. |
+| `tdd` | - | Red-green loop and test quality. |
+| `diagnosing-bugs` | - | Tight red loop, then bisect to the cause. |
+| `code-review` | - | Standards and spec review of a diff. |
+| `research` | - | Primary-source research written to a file. |
+| `domain-modeling` | - | Glossary and ADRs. |
+| `resolving-merge-conflicts` | - | In-progress merge or rebase conflicts. |
+| `writing-for-agents` | - | How to write documents agents read. |
 | `splash` | `blast-radius` | What a change breaks beyond its diff. |
 | `spar` | `interrogate` | Cross-model adversarial review (`grind/references/spar.md` was `interrogate.md`). |
 | `scout` | `create-verification-skill` | Generate a project `verify-<app>` skill and feature map. |
@@ -61,7 +70,7 @@ Renaming them silently orphans existing data, so they kept their old names on pu
 | `<project>/.worktrees/<repo>/maintain-weekly` | weekly worktrees | Reused between runs. |
 | `hooks/lockin_mode.py` | hook file | Referenced from `~/.claude/settings.json`. |
 
-`skills/replay/UPSTREAM.md` and every `LICENSE-*` file are verbatim upstream copies; never edit them.
+`NOTICE.md` carries the MIT notices for adapted work; when a skill listed there is renamed or deleted, update its row, and never drop the permission notice.
 
 ## Renaming or removing a skill
 

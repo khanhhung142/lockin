@@ -15,7 +15,6 @@
 # likely-merged (upstream branch deleted on the remote, typical after a GitLab
 # squash merge; confirm the MR), review (anything else).
 #
-# Adapted from pstack's worktree-audit.sh (MIT, copyright 2026 Lauren Tan).
 set -u
 
 base=""

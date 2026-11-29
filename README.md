@@ -14,7 +14,6 @@ git clone https://github.com/khanhhung142/lockin.git
 cd lockin
 ./install.sh --check       # report what is installed or missing, change nothing
 ./install.sh               # symlink skills, agents, hooks and pi extensions; wire the hooks
-./install.sh --with-deps   # also install the dependency skills listed in deps.txt
 ```
 
 Then open a new agent session in a project folder:
@@ -65,7 +64,19 @@ Single-owner work (a bug, a refactor, a perf issue, an investigation) skips the 
 | `rescout` | Keeps the verify skill and feature map honest; runs scoped after a grind and fully every week. |
 | `ref` | Turns prose rules (AGENTS.md, docs, design rules) into fast deterministic tests or lint rules. |
 
-Skills lockin routes to but does not ship are listed in `deps.txt` (Matt Pocock's `to-spec`, `to-tickets`, `tdd` and others).
+Building blocks the skills above call:
+
+| Skill | What it does |
+| --- | --- |
+| `to-spec` | Turns the settled conversation into one spec on the issue tracker. |
+| `to-tickets` | Splits a spec into tickets with blocking edges. |
+| `tdd` | Red-green loop and what makes a test worth keeping. |
+| `diagnosing-bugs` | Builds a tight loop that goes red on the bug, then bisects to the cause. |
+| `code-review` | Reviews a diff on two axes: the repo's standards and the spec. |
+| `research` | Investigates a question against primary sources and writes the findings down. |
+| `domain-modeling` | Keeps the glossary and ADRs sharp while designing. |
+| `resolving-merge-conflicts` | Resolves an in-progress merge or rebase conflict. |
+| `writing-for-agents` | How to write skills, `AGENTS.md` and other documents agents read. |
 
 ## Other parts
 
@@ -85,7 +96,7 @@ Skills lockin routes to but does not ship are listed in `deps.txt` (Matt Pocock'
 ## Keeping project docs true
 
 Project docs (`AGENTS.md`, glossary, ADRs, design rules, the verify skill's feature map) rot as code moves.
-`skills/warmup/scripts/check-project-docs.mjs <project>` fails on provably wrong facts (dead paths, missing branches, a feature map off the pstack shape).
+`skills/warmup/scripts/check-project-docs.mjs <project>` fails on provably wrong facts (dead paths, missing branches, a feature map off the feature-map shape).
 It warns on staleness (build config changed after a repo `AGENTS.md`, a week since the last full `/rescout` while code moved).
 The check runs when `/lockin` turns on, in grind's docs-sync gate, and at the end of `/warmup`.
 A weekly full `/rescout` pass runs unattended on each repo's latest base branch (`skills/rescout/scripts/weekly.sh --install <project>`, launchd).
@@ -101,10 +112,6 @@ Who updates which file is the "Keeping it true" table in `skills/warmup/SKILL.md
 
 Read `AGENTS.md` before changing anything; it explains the moving parts, the names that must stay stable, and the checks to run.
 
-## Credits
-
-Several skills are adapted from Lauren Tan's pstack (MIT, see each `LICENSE-pstack`), and the pi subagent tool from kkgogogo17's pi-pstack (MIT).
-
 ## License
 
-MIT, see `LICENSE`.
+MIT, see `LICENSE`; notices for adapted work are in `NOTICE.md`.

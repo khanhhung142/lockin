@@ -12,7 +12,6 @@
  *   into every user-started run (before_agent_start) and shows a footer status.
  *
  * Guards (test_guard, mr_guard) live in ../guards.ts, not here.
- * The subagent runner is adapted from pi-pstack (MIT, see LICENSE-pi-pstack).
  */
 
 import { spawn } from "node:child_process";

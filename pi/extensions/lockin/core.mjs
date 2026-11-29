@@ -1,5 +1,4 @@
 // Pure logic for the lockin pi extension. No pi imports, so `node --test` runs it directly.
-// Parts of the subagent design are adapted from pi-pstack (MIT, see LICENSE-pi-pstack).
 import * as fs from "node:fs";
 import * as path from "node:path";
 

@@ -1,6 +1,8 @@
 // One full sentence per line (house rule) makes long lines intentional.
-// UPSTREAM.md is a verbatim upstream snapshot kept for diffing, so it is not linted.
+// Prompt sections are wrapped in XML-style tags, which models read as boundaries.
 {
-  "config": { "MD013": false },
-  "ignores": ["skills/replay/UPSTREAM.md"]
+  "config": {
+    "MD013": false,
+    "MD033": { "allowed_elements": ["spec-template", "user-story-example", "vertical-slice-rules", "local-ticket-template", "issue-template"] }
+  }
 }

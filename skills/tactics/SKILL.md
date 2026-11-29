@@ -38,5 +38,3 @@ When a new term, a shifted meaning or a hard-to-reverse decision comes up, recor
 
 You are done when no decision is left open and nothing is silently assumed.
 Do not build anything until the user confirms the shared understanding.
-
-Adapted from `grilling` in Matt Pocock's skills (<https://github.com/mattpocock/skills>, MIT).

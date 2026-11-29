@@ -9,9 +9,6 @@ You are improving the coding agent's **environment** so future runs go better.
 Assume every future contributor is an agent that sees only the files it opened, copies the nearest example, and takes the shortest path that compiles.
 Change the environment so a change that looks right from one file is right for the whole repo.
 
-This is the user's fork of Matt Pocock's `replay` (upstream copy in `UPSTREAM.md`), merged with `correct` and `reflect` from Lauren Tan's pstack.
-`~/.agents/skills/replay` is the skills-CLI copy; never edit it, diff it against `UPSTREAM.md` after an update to pick up upstream changes.
-
 ## Scope
 
 - `/replay`: the current session.
@@ -75,7 +72,7 @@ Close the turn with one line per applied change (class, file, level) and the log
 5. **Docs and steering, last, only for judgement calls**: `CODING_STANDARDS.md` (read at review), a navigation pointer in AGENTS.md, or a repo doc.
    Nothing fails when an agent skips them.
 
-Other angles from the upstream retro still apply when choosing the change: navigation pointers for slow searches, tool economy for expensive calls, information access (tee dev server logs, readonly access to third-party services), and no-op instructions to delete from large steering files.
+Other angles still apply when choosing the change: navigation pointers for slow searches, tool economy for expensive calls, information access (tee dev server logs, readonly access to third-party services), and no-op instructions to delete from large steering files.
 
 ## Apply
 

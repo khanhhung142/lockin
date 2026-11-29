@@ -38,6 +38,6 @@ The implementer fills all four in the ticket file under a `## Perf` heading befo
 
 ## Why
 
-pstack's multi-phase plan treats a PR as verified only when its unit, live and perf boxes are all checked, with the trunk baseline measured first.
+The `multi-phase-plan` playbook treats a PR as verified only when its unit, live and perf boxes are all checked, with the trunk baseline measured first.
 Grind used to push all perf checks to the final gate, so a regression introduced in wave 1 surfaced only after every later ticket built on top of it, and the culprit was hard to find.
 A per-ticket probe that is scoped to one package keeps verify-once cheap and catches the regression at the ticket that caused it.

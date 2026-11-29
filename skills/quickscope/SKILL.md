@@ -17,7 +17,7 @@ The answer describes the code the asker actually runs, every claim carries its e
    Then run `git diff --stat origin/<deployed> origin/<release> -- <paths you read>`; when the release branch changes the behaviour in question, the answer says so ("on prod today X; v1.3 changes it to Y").
    Done when every repo you read has one named ref and SHA.
 2. **Turn each question into a scenario with a checkable outcome.**
-   Restate it as "when <trigger>, does <observable result> happen?", using the terms in the project glossary and the labels the asker sees in the UI.
+   Restate it as "when `<trigger>`, does `<observable result>` happen?", using the terms in the project glossary and the labels the asker sees in the UI.
    When the asker states their own model ("so X gets disabled, right?"), split it into its separate claims; each claim gets its own verdict.
 3. **Trace each scenario to the decision.**
    Start from what the asker touches (UI label, API field, header) and follow the call to the code that decides the outcome, citing `file:line` at the pinned ref.

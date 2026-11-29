@@ -1,6 +1,6 @@
 ---
 name: warmup
-description: "One-time setup that makes a project folder ready for /lockin and /grind: project and repo AGENTS.md, glossary and ADRs, shared-infra DB with a seed in the schema-owning repo, a verify-<project> skill with a pstack-shaped feature map, and design-rules.md. Use for /warmup, 'prepare this project for lockin', or the first session in a new project."
+description: "One-time setup that makes a project folder ready for /lockin and /grind: project and repo AGENTS.md, glossary and ADRs, shared-infra DB with a seed in the schema-owning repo, a verify-<project> skill with a feature map, and design-rules.md. Use for /warmup, 'prepare this project for lockin', or the first session in a new project."
 disable-model-invocation: true
 ---
 
@@ -20,6 +20,7 @@ Read the repos first so each question comes with the candidates you found.
 2. Who hosts or embeds the UI (another app, an iframe host, a mobile shell), and where its code lives.
 3. Which layouts the UI must support: desktop, mobile, dark mode.
 4. The design source: Figma link, wireframe, or "the host app itself".
+5. Where tickets live: local markdown under `.scratch/` (recommended, what `grind` reads), GitHub issues or GitLab issues.
 
 Keep working on everything the answers do not block.
 
@@ -34,6 +35,8 @@ Commit only on a local branch `chore/warmup` cut from each repo's base branch; n
    Data: database names, Redis/Kafka prefixes on `~/shared-infra`, seed paths.
    Where knowledge lives: glossary, ADRs, product source of truth, design rules, `.scratch/<feature>/`.
    Do not restate the global Docker rules.
+   An `## Agent skills` block names the issue tracker, the triage labels and the domain-doc layout, each pointing at a file in `docs/agents/` written from the seed templates in `references/agent-docs/`: `issue-tracker-<local|github|gitlab>.md` as `issue-tracker.md`, `triage-labels.md` with the default five labels, and `domain.md` (single-context unless the project has several glossaries).
+   `to-spec`, `to-tickets` and `code-review` read these files.
 2. **Repo `AGENTS.md`** in every repo, short: build, test per package (never the whole suite), lint, one way per pattern, git rules.
    Run each command you write down; fix lint failures in their own commit.
    Fix docs that contradict the code while you are there.

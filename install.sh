@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # Install lockin into Claude Code, pi and Cursor by symlink. Idempotent; safe to rerun after a pull.
-# usage: ./install.sh [--with-deps] [--check]
-#   --with-deps  also install missing dependency skills from deps.txt via `npx skills add -g`
+# usage: ./install.sh [--check]
 #   --check      report what is installed or missing, change nothing
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")" && pwd -P)
-WITH_DEPS=0; CHECK=0
-for a in "$@"; do case $a in --with-deps) WITH_DEPS=1 ;; --check) CHECK=1 ;; *) echo "unknown arg $a"; exit 2 ;; esac; done
+CHECK=0
+for a in "$@"; do case $a in --check) CHECK=1 ;; *) echo "unknown arg $a"; exit 2 ;; esac; done
 
 say(){ printf '%s\n' "$*"; }
 
@@ -95,21 +94,5 @@ for g in ("test_guard", "mr_guard", "worktree_guard", "checkout_guard"):
         b.append({"command": cmd})
 if changed and not check: save(p, d)
 EOF
-
-say "dependency skills"
-grep -v '^#' "$ROOT/deps.txt" | while read -r pkg list; do
-  [ -n "$pkg" ] || continue
-  missing=""
-  for s in ${list//,/ }; do
-    [ -e ~/.agents/skills/"$s"/SKILL.md ] || [ -e ~/.claude/skills/"$s"/SKILL.md ] || missing="$missing,$s"
-  done
-  missing=${missing#,}
-  if [ -z "$missing" ]; then say "  ok $pkg"; continue; fi
-  if [ $WITH_DEPS = 1 ] && [ $CHECK = 0 ]; then
-    npx -y skills add "$pkg" -g -s "$missing" -y
-  else
-    say "  MISSING from $pkg: $missing  (rerun with --with-deps, or: npx skills add $pkg -g -s $missing)"
-  fi
-done
 
 say "done. New skills, agents and hooks load in the next session."

@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Build a spec's tickets to completion as a **resumable, slim-context** run. Replaces the single giant parent-agent orchestration that bloats context and can't survive a stop.
 
-Composes the Matt Pocock skills (`to-spec`, `to-tickets`, `tdd`, `code-review`) without modifying them. It expects tickets already published as local files under `.scratch/<feature>/issues/NN-*.md` (what `/to-tickets` produces). If none exist, tell the user to run `/to-tickets` first.
+Composes the `to-spec`, `to-tickets`, `tdd` and `code-review` skills. It expects tickets already published as local files under `.scratch/<feature>/issues/NN-*.md` (what `/to-tickets` produces). If none exist, tell the user to run `/to-tickets` first.
 
 ## Core ideas
 
@@ -70,7 +70,7 @@ For each ticket in the current frontier, launch an **implementer subagent** (`su
 - self-verifies (typecheck + its own tests green) and **commits**;
 - returns a structured result: ticket number, done/blocked, commit SHA, one-line what-shipped, and any `build-question` it hit.
 
-When an implementer returns, merge its worktree commit into the integration branch (of that ticket's repo), set its ticket `Status: done`, and record the SHA in the ticket file. A merge conflict or a `blocked`/failed result flips the ticket to `Status: needs-human` with the reason - do not silently default past it.
+When an implementer returns, merge its worktree commit into the integration branch (of that ticket's repo), set its ticket `Status: done`, and record the SHA in the ticket file. A merge conflict or a `blocked`/failed result flips the ticket to `Status: needs-human` with the reason - do not silently default past it; whoever resolves a conflict follows the `resolving-merge-conflicts` skill.
 
 **Checkpoint discipline**: update the ticket file (and commit it when `.scratch/` is inside a git repo) *immediately* when each ticket finishes, before launching the next wave. The run must be safe to kill at any instant.
 

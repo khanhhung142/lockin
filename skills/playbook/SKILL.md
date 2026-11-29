@@ -6,7 +6,6 @@ description: Routes a task to a step-by-step playbook (bug fix, feature, refacto
 # Playbook
 
 Route the task to one playbook, log the use, then run its steps as a checklist.
-Ported from Lauren Tan's pstack playbooks (MIT, copyright 2026 Lauren Tan, see `LICENSE-pstack`).
 
 ## Steps
 

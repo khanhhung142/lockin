@@ -69,5 +69,3 @@ A product defect the pass finds (regression or not) becomes a ticket with `Statu
    For `clean` or `blocked`, no commit; report the outcome and the coverage honestly.
 
 Keep short run notes (features covered, unreachable prerequisites, confirmed drift, outcome) in `.scratch/verify-<app>/maintain-<date>.md`; do not commit them.
-
-Adapted from `rescout` in Lauren Tan's pstack (MIT, see `../scout/LICENSE-pstack`).

@@ -2,7 +2,7 @@
 // Doc health for a lockin project folder (see ../SKILL.md, "Keeping it true").
 // Usage: node check-project-docs.mjs [project-dir]      (default: cwd)
 // Fails (exit 1) on facts that are provably wrong: a referenced path that does not exist,
-// a base branch or MR target that does not exist, a feature map off the pstack shape.
+// a base branch or MR target that does not exist, a feature map off the feature-map shape.
 // Warns (exit 0) on signs of staleness: code moved on since the doc was last touched.
 // No deps; reads git, never writes.
 
@@ -127,7 +127,7 @@ const checker = join(homedir(), '.claude/skills/scout/scripts/check-feature-map.
 for (const s of verifySkills) {
   if (!isDir(join(s, 'features'))) { fails.push(`${rel(s)}: no features/ map`); continue }
   try { execFileSync('node', [checker, join(s, 'features')], { stdio: 'pipe' }) } catch (e) {
-    fails.push(`${rel(s)}/features: off the pstack shape:\n  ${String(e.stdout).trim().split('\n').filter(Boolean).slice(0, -1).join('\n  ')}`)
+    fails.push(`${rel(s)}/features: off the feature-map shape:\n  ${String(e.stdout).trim().split('\n').filter(Boolean).slice(0, -1).join('\n  ')}`)
   }
 }
 if (verifySkills.length === 0) fails.push('.agents/skills/verify-*: no verification skill (run /scout)')
