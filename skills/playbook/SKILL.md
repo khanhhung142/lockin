@@ -78,7 +78,7 @@ Ported from Lauren Tan's pstack playbooks (MIT, copyright 2026 Lauren Tan, see `
 
 ## Skills the playbooks route to
 
-`grind`, `to-spec`, `to-tickets`, `tdd`, `diagnosing-bugs`, `code-review`, `simplify`, `research`, `tactics`, `replay`, `spar`, `lore`, `splash`, `writing-for-agents`.
+`grind`, `to-spec`, `to-tickets`, `tdd`, `diagnosing-bugs`, `code-review`, `simplify`, `research`, `tactics`, `replay`, `spar`, `lore`, `quickscope`, `splash`, `writing-for-agents`.
 Arena is `~/.claude/skills/grind/references/arena.md`, usable for one shape-setting change outside a grind run.
 
 ## Usage data

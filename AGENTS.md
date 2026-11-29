@@ -39,6 +39,7 @@ Older sessions, logs and project notes still use the names from before the renam
 | `playbook` | `playbook` | Step-by-step playbooks for single-owner work. |
 | `replay` | `retro` | Fix the cause of repeated agent mistakes. |
 | `lore` | `why` | Design rationale from the record. |
+| `quickscope` | - | Feature behaviour questions, answered from the deployed code. |
 | `splash` | `blast-radius` | What a change breaks beyond its diff. |
 | `spar` | `interrogate` | Cross-model adversarial review (`grind/references/spar.md` was `interrogate.md`). |
 | `scout` | `create-verification-skill` | Generate a project `verify-<app>` skill and feature map. |

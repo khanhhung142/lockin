@@ -58,6 +58,7 @@ Single-owner work (a bug, a refactor, a perf issue, an investigation) skips the 
 | `playbook` | 23 step-by-step playbooks for single-owner work, with usage logging for pruning (`playbook.sh report`). |
 | `replay` | Mines sessions for repeated mistakes and fixes each at the highest level that works. |
 | `lore` | Why something is the way it is, cited from commits, MRs, ADRs and decision logs. |
+| `quickscope` | How a feature behaves in a given case, answered fast from the deployed code, with a paste-ready reply for the asker. |
 | `splash` | What a change could break outside its diff, with the one safety fact proven by running code. |
 | `spar` | Adversaries on different models try to break a change; a finding survives only when a command proves it. |
 | `scout` | Generates a project `verify-<app>` skill that drives the real app, plus a feature map. |

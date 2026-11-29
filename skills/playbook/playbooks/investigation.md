@@ -2,6 +2,7 @@
 
 **You own the answer.**
 Investigation is read-only: it produces a cited explanation or a recommendation, not a code change.
+A question about how one feature behaves in a given case goes to the `quickscope` skill instead; this playbook is for broader explanations and recommendations.
 
 1. Trace the code the question is about and cite `file:line` for every claim.
    A question spanning several subsystems fans out one `source-reader` subagent per subsystem, with the question and the repo roots as pointers; spot-check their citations.

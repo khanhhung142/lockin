@@ -35,6 +35,7 @@ Pick the first row that matches.
 | Spec exists but no tickets | `/to-tickets`, then gate 3. |
 | Tickets exist under `.scratch/<feature>/issues/` | `/grind <feature>`. |
 | A single-owner task (bug, refactor, perf, small feature, investigation, forensics, prototype, visual parity, eval, skill authoring) | `/playbook <task>`. |
+| "What happens when", "will it", an edge case of a feature, or a colleague's forwarded question | `/quickscope`. |
 | "Why is X like this" | `/lore`. |
 | "What could this break", or a diff the user distrusts | `/splash`, and `/spar` for anything contested. |
 | Prove a change works in the real app | The project's `verify-<app>` skill; none exists, `/scout`. |
