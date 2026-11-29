@@ -1,6 +1,6 @@
 ---
 name: warmup
-description: "One-time setup that makes a project folder ready for /lockin and /grind: project and repo AGENTS.md, glossary and ADRs, shared-infra DB with a seed in the schema-owning repo, a verify-<project> skill with a feature map, and design-rules.md. Use for /warmup, 'prepare this project for lockin', or the first session in a new project."
+description: "One-time setup that makes a project folder ready for /lockin and /grind: project and repo AGENTS.md, glossary and ADRs, shared-infra DB with a seed in the schema-owning repo, a verify-<project> skill with a feature map, design-rules.md, and structural checks for the rules those docs state. Use for /warmup, 'prepare this project for lockin', or the first session in a new project."
 disable-model-invocation: true
 ---
 
@@ -40,7 +40,6 @@ Commit only on a local branch `chore/warmup` cut from each repo's base branch; n
 2. **Repo `AGENTS.md`** in every repo, short: build, test per package (never the whole suite), lint, one way per pattern, git rules.
    Run each command you write down; fix lint failures in their own commit.
    Fix docs that contradict the code while you are there.
-   Then suggest `/ref` to the user: it turns the checkable rules you just wrote into checks.
    If the repo's `.gitignore` lists `AGENTS.md`, ask the user before un-ignoring it.
 3. **`GLOSSARY.md` and `docs/adr/`** at project level via the `domain-modeling` skill: terms without implementation detail, ADRs only for hard-to-reverse, surprising trade-offs.
 4. **Infra and seed**: every engine comes from `~/shared-infra` with this project's own database or prefix.
@@ -52,6 +51,9 @@ Commit only on a local branch `chore/warmup` cut from each repo's base branch; n
    Install the weekly pass: `~/.claude/skills/rescout/scripts/weekly.sh --install <project>`.
    The feature map must pass `node ~/.claude/skills/scout/scripts/check-feature-map.mjs .agents/skills/verify-<project>/features`, and every feature is driven live before you hand over.
 6. **`design-rules.md`** in the UI repo when there is a UI: from Figma, the wireframe or the host app, never guessed; it states supported layouts and the UI-gate viewports, and the project `AGENTS.md` says every UI spec names it.
+7. **Structural checks**: follow `~/.claude/skills/ref/SKILL.md` in full for every repo, on the same `chore/warmup` branch.
+   It runs last because it harvests rules from the docs written above and proves runtime fixes with the verify skill from step 5.
+   Its product or design questions join the open business questions.
 
 ## Large projects: fan out
 
@@ -68,6 +70,7 @@ Launch in batches up to the subagent tool's limit (pi: 8 per call, 4 at once) an
    Then one `source-reader` per user-facing feature writes that feature's file from the surfaces step 2 found; the main agent writes the README index and runs the shape check.
 6. **Live pass in parallel**: one subagent per group of features, each with its own `VERIFY_PORT_BASE` and `VERIFY_DB`, at most 3 at once (heavier load stalls browser attaches); each runs the skill's cleanup and returns proven drift and product bugs.
 7. **design-rules.md**: one subagent per UI repo.
+8. **Structural checks**: after 1-7, one `implementer` per repo following `~/.claude/skills/ref/SKILL.md` for that repo only.
 
 A feature the harness cannot reach yet stays in the map as `verified-unreachable` with its prerequisite; a large project's first map can be partial, as long as the README says which surfaces are not mapped yet.
 
