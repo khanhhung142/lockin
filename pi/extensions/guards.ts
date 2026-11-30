@@ -1,9 +1,11 @@
 /**
  * Guards - the same shell guards Claude Code and Cursor run, from the shared scripts in ~/.agents/hooks.
  *
- * - test_guard.py: blocks whole-suite test runs (`go test ./...`, bare Playwright/e2e, `make test`) unless prefixed FULL=1.
+ * - test_guard.py: blocks whole-suite test runs (`go test ./...`, bare Playwright/e2e, `make test`) unless prefixed FULL=1,
+ *   and one command that starts several FULL=1 suites side by side.
  * - mr_guard.py: blocks MRs into main/master and direct pushes to main/master.
- * - worktree_guard.py: blocks `git -C <repo> worktree add <relative path>`, which lands the worktree inside the repo.
+ * - worktree_guard.py: blocks `git -C <repo> worktree add <relative path>`, which lands the worktree inside the repo,
+ *   and any worktree add below 10 GB free disk.
  * - checkout_guard.py: blocks branch switches (`git checkout <branch>`, `git switch`) in a repo's main checkout.
  * Rules live in the Python scripts, not here; a new global guard is one more name in GUARDS.
  */

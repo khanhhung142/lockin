@@ -25,6 +25,7 @@ The slow runs built UI in hours 1-9 but screenshotted 6-16h later, so clutter an
 - Screenshot the screen you changed where your change shows, and compare it to the wireframe/design frame for this ticket. Be picky about pixels. Pick the views from what you changed, not a fixed matrix:
   - copy or strings: each locale the app ships, at desktop width;
   - layout, spacing or wrapping: desktop (1440px) and phone (390px);
+  - anything whose fit depends on text length (axis or tick labels, label collisions, wrapping, truncation, overflow): every locale the app ships, a width sweep from the narrowest supported width to 1440px (about every 40px), and the longest content the data allows; measure the boxes in the browser (`getBoundingClientRect`, a gap or overflow assert) instead of judging two screenshots. A chart fix checked at 1440 and 390 in one locale still collided at 801-960px and in vi;
   - colour, borders or a new style: light and dark;
   - otherwise: desktop, light, the default locale.
 - The screen runs on the ticket's own mock if the real backend isn't ready yet - do the mock-based visual check now; leave only the real-backend smoke for when the backend half lands, and note it explicitly as the one deferred criterion.

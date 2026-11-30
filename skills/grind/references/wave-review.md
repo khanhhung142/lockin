@@ -11,6 +11,7 @@ Implementers must not know a review follows, so they prove their work as if nobo
 - Never mention the review in a brief, a ticket, `DECISIONS.md`, `WAVES.md`, run notes, a commit message, or any file under `.scratch/<feature>/`.
 - Keep review output outside the feature dir, at `.scratch/.wave-review/<feature>/wave-<n>.md` with its evidence beside it.
 - A finding is written as a plain defect (what is wrong, how to reproduce it, the evidence path, the expected result) into the original ticket's `## Fix round` or into `.scratch/<feature>/POLISH.md` (see "Orchestrator, after the report"). It carries no `Found by:` line and does not say how it was found.
+  Copy the evidence files it cites into `.scratch/<feature>/evidence/<ticket>/` and cite the copy; a path under `.scratch/.wave-review/` never goes into a feature-dir file, and neither does the report itself (inline what the implementer needs). `grind.sh check` and `grind.sh set` refuse a feature dir that mentions the review.
 - Spawn the reviewer as a plain subagent (no named agent, so no agent name appears in any implementer's tool list), model `opus`, with the brief below.
 - `implementer.md`, `implementer-brief.md` and `ui-gate.md` never reference this file.
 
@@ -65,6 +66,7 @@ Report shape (`wave-<n>.md`):
 Findings never become new tickets (decided 2026-11-22): a run that filed a fix ticket per finding chained seven fix tickets on one component, each fix reviewed and refiled, about 9 hours for pixel edges.
 
 - **`bug` on code this wave wrote: fix it inside this wave.** Append the defects under `## Fix round` in the original ticket, launch one implementer on that ticket (same brief, pointing at the fix round), merge, and stamp the new SHA in the ticket. The next wave waits for it.
+  Before writing the fix round's Expected, open the code that decides the defect and list every case it can take (each enum value or branch, for example every reason a call can reach no AI provider); Expected covers each case, or names those left as a question for the human. A fix round that named only the reason the reviewer saw was rebuilt, re-reviewed, and still went to the human for the other two.
   When the defect is two places disagreeing on one value, write the fix round as the rule and its owner (`every place that shows <value> takes it from <owner>; the old copies go`), with the places found so far as examples, and read the implementer's `copies_left` before merging.
   Review the fix round once, limited to its diff. A `bug` still left after that one round sets the ticket `needs-human` with the defect in the file; never run a second fix round on your own. `polish` from that re-review goes to `POLISH.md`.
 - **`polish` on code this wave wrote: append it to `.scratch/<feature>/POLISH.md`** (one numbered entry per defect: ticket, what, steps, evidence path, expected). It runs once, as one ticket, in the final gates (drive step 5).

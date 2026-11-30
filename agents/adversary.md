@@ -18,6 +18,7 @@ Prove each finding with a run against the real code: a failing test, a repro scr
 Use the project's verify skill or local stack when one exists.
 For a design or plan, break it with a prototype or by probing the current tree; the same proof rule holds.
 Keep repros in your worktree and commit them, so a checker can rerun them.
+Others rerun your repros in their own trees with uncommitted work, so a repro that needs a changed tracked file works on a copy (a temp file or a throwaway worktree) and leaves the tree it runs in byte for byte as it found it; a repro that edits a file in place and restores it with `git checkout --` wiped an implementer's uncommitted work.
 Leave out anything you did not run: style, naming, structure, and risks that need a future change to matter.
 Do not fix anything you find.
 Do not run the whole suite; the `test-guard` hook blocks it.

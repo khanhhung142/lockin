@@ -15,8 +15,10 @@ The rationale behind these rules is in `~/.claude/skills/grind/references/implem
 ## Isolation
 
 Create your own git worktree inside the repo the brief names, at the path it gives, off the integration branch (`git -C <repo> worktree add`) and confirm it sits on the branch tip; reset onto the tip if not.
-When the brief names an existing worktree (a graft), work there instead.
-Work only in that worktree and that repo, because other implementers edit the same repos in parallel; a change another repo needs is a `build-question`, not an edit there.
+When the brief names an existing worktree (a graft, or a resume after an implementer died), work there instead; on a resume, its `wip` commits (`git log <integration branch>..HEAD`) are your starting point: review them, keep what is right, finish the unit.
+Work only in that worktree and that repo, because other implementers edit the same repos in parallel; a change another repo needs is not an edit there.
+When your unit cannot work without it, return a `build-question`; otherwise finish the unit and add `<id> - contract follow-up for <repo>: <what changes>` to DECISIONS.md (a field emptied or a limit dropped in an answer, a sentence a contract example or mock copies), which grind turns into a ticket before consumers build on the old contract.
+Anything else you leave to others gets the same line form, so grind routes it: a defect you saw outside your unit (`<id> - follow-up for <repo>: <what, where, expected>`), a wording or scope call (`follow-up for Hung`), a doc to update (`follow-up for docs`).
 
 ## Build
 
@@ -70,7 +72,8 @@ Never guess a business answer, however small.
 
 ## Commit
 
-Commit to your worktree branch with a message naming the unit.
+Commit a checkpoint (`wip <unit>: <step>`) after each step that builds, so a process that dies mid-unit (a network drop, a killed session) loses at most one step.
+Before reporting, squash the checkpoints into one commit on your worktree branch with a message naming the unit.
 Merge the integration branch tip into your branch before reporting, so the merge back is clean.
 
 ## Return
@@ -85,6 +88,7 @@ One screen, this shape, nothing else:
 - blocked_reason: only when blocked
 - shape: the organizing structure you chose, one line
 - tests: the exact targeted commands and pass or fail
+- acceptance: each acceptance box of the unit (the ticket's, or its fix round's) in file order: `proven` with its proof (the command and result, or the screenshot path), or `open` with what is missing; grind ticks only the proven ones
 - ui_gate: `pass` with viewports checked, `fail` with what is wrong, or `n/a`
 - perf: `baseline -> treatment` with the metric, or `n/a`
 - decisions: count of lines you added to DECISIONS.md, one line each
