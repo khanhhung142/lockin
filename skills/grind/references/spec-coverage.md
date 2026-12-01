@@ -1,6 +1,6 @@
 # Spec-coverage reconciliation
 
-The final gate, run once after every ticket is `done` and the full suite + code-review pass. It catches the failure the per-ticket checks structurally cannot: a requirement that was dropped between spec and tickets, or never ticketed at all. Per-ticket verification only ever checks a ticket against its own acceptance criteria - nothing checks the spec against the sum of the tickets.
+A final gate, run once after every ticket is `done`, beside code-review and before the fix wave and the full suite (SKILL.md step 5). It catches the failure the per-ticket checks structurally cannot: a requirement that was dropped between spec and tickets, or never ticketed at all. Per-ticket verification only ever checks a ticket against its own acceptance criteria - nothing checks the spec against the sum of the tickets.
 
 ## How
 

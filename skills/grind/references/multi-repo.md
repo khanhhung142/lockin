@@ -40,12 +40,14 @@ A project folder that is itself a git repo is the single-repo case: everything b
 
 ## Final gates
 
-- Full suite (`FULL=1`): once per touched repo, on its integration branch.
+In the order of SKILL.md step 5: review, spec coverage and verification first, their fix wave, then the full suites last.
+
 - `code-review` and spar: one scope per touched repo (that repo's integration branch against its base branch), launched in parallel.
   Adversaries may also break the stack across repos; their command then runs from the project folder.
+- Spec coverage: one `spec-auditor` that gets every touched repo and its integration branch.
 - Verification: the project's `verify-<project>` skill at `<project>/.agents/skills/`, with every touched repo checked out at its integration branch.
   Verifying one repo alone is not a pass for a cross-repo feature.
-- Spec coverage: one `spec-auditor` that gets every touched repo and its integration branch.
+- Full suite (`FULL=1`): once per touched repo, on its integration branch, after the fix wave.
 
 ## Shipping
 
