@@ -7,6 +7,7 @@ A feature with more than one ticket goes through `/to-spec`, `/to-tickets`, then
 This playbook covers a feature one owner can build, and the design steps (trace, shape, prototype) before a spec.
 
 1. Trace the affected subsystem across services: entry point, data flow, storage, consumers.
+   List every surface the change must reach and keep the list as todo items: callers and consumers, mock or demo routes that render the same UI, docs and API references, and the house UI components to reuse (look in the sibling frontends of the same product before writing a new picker, dropdown or table).
 2. Name the data shape and its organizing structure before any logic: a state machine over scattered booleans, a table or registry over branching, a typed model over repeated shape assumptions.
    Name which service owns each piece of state.
    A shape that is expensive to change later (DB or ent schema, `.api` or `.proto` contract, public API, error model) runs arena per `~/.claude/skills/grind/references/arena.md`.

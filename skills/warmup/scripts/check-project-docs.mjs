@@ -105,7 +105,7 @@ for (const row of table.slice(2)) {
     }
     // Path checks read the working tree, so a checkout on another branch makes them FAIL on paths that exist on the base.
     const head = git(join(project, repo), 'branch', '--show-current')
-    if (/base branch/i.test(header[col]) && head && head !== branch) warns.push(`${repo}: checked out on \`${head}\`, not its base branch \`${branch}\`; path checks above read \`${head}\``)
+    if (/base branch/i.test(header[col]) && head && head !== branch) warns.push(`${repo}: checked out on \`${head}\`, not its base branch \`${branch}\`; path checks above read \`${head}\`; read the base as \`origin/${branch}\` or in a worktree, never switch the user's checkout`)
     if (git(join(project, repo), 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`) === null &&
         git(join(project, repo), 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`) === null) {
       fails.push(`AGENTS.md: ${repo} ${header[col]} \`${branch}\` is not a branch`)

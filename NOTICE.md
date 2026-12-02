@@ -6,7 +6,7 @@ The MIT license asks that each copyright notice and the permission notice below 
 | Source | Copyright | Used in |
 | --- | --- | --- |
 | Matt Pocock's skills, <https://github.com/mattpocock/skills> | Copyright (c) 2026 Matt Pocock | `to-spec`, `to-tickets`, `tdd`, `diagnosing-bugs`, `code-review`, `research`, `domain-modeling`, `resolving-merge-conflicts`, `writing-for-agents`, `replay`, `tactics`, `warmup/references/agent-docs/` |
-| Lauren Tan's pstack | Copyright (c) 2026 Lauren Tan | `playbook`, `lore`, `splash`, `spar`, `scout`, `rescout`, `replay`, `playbook/scripts/worktree-audit.sh` |
+| Lauren Tan's pstack | Copyright (c) 2026 Lauren Tan | `genre` (was `playbook`), `lore`, `splash`, `spar`, `scout`, `rescout`, `replay`, `genre/scripts/worktree-audit.sh` |
 | pi-pstack, <https://github.com/kkgogogo17/pi-pstack> | Copyright (c) 2026 Lauren Tan | `pi/extensions/lockin` (subagent child runner, concurrency limiter, agent discovery, pi invocation) |
 
 ## Permission notice

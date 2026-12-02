@@ -86,7 +86,7 @@ Other angles still apply when choosing the change: navigation pointers for slow 
 - Prove each new check fails on a real past mistake: run it against the commit or snippet from the evidence and paste the failure.
 - Run the same command locally and in CI.
 - An exception to a new check goes on the offending line with a reason, an expiry date and the user's approval.
-- Edit only skills the user owns as real directories: `~/.claude/skills/<name>/` (grind, playbook, replay, lore, splash, spar) and project `.claude/skills/`.
+- Edit only skills the user owns as real directories: `~/.claude/skills/<name>/` (grind, genre, replay, lore, splash, spar) and project `.claude/skills/`.
   For a skill under `~/.agents/skills/` or a plugin cache, propose a fork instead of editing; updates overwrite those.
   Skills are shared to pi and Cursor by symlink, so one edit covers all three tools.
 

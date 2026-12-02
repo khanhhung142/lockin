@@ -41,10 +41,10 @@ warmup ─► lockin ─► tactics ─► /to-spec ─► /to-tickets ─► gr
 | `/to-spec` | One authoritative spec; business questions settled, not defaulted. | Gate 2: the spec. |
 | `/to-tickets` | The spec split into tickets with blockers under `.scratch/<feature>/issues/`. | Gate 3: go to build. |
 | `grind` | Builds the tickets wave by wave in worktrees, each proven once, then reconciles the whole spec. | Business questions block only their own ticket. |
-| ship | `opening-an-mr` playbook, never into `main`/`master`. | Gate 4: push and open the MR. |
+| ship | `opening-an-mr` playbook: the stack runs locally on test data and `REVIEW.html` walks the user through testing what was built; the MR never goes into `main`/`master`. | Gate 4: the user verifies, then the go to push and open the MR. |
 | `replay` | Finds repeated mistakes and fixes their cause (lint rule, hook, test, skill), with backups. | - |
 
-Single-owner work (a bug, a refactor, a perf issue, an investigation) skips the ticket flow and goes to `playbook`.
+Single-owner work (a bug, a refactor, a perf issue, an investigation) skips the ticket flow and goes to `genre`.
 
 ## Skills
 
@@ -54,7 +54,7 @@ Single-owner work (a bug, a refactor, a perf issue, an investigation) skips the 
 | `warmup` | One-time project setup: project and repo `AGENTS.md`, glossary and ADRs, shared-infra DB seed, a `verify-<project>` skill, `design-rules.md`. |
 | `tactics` | Shapes a plan or feature with the user, one round of questions at a time, each with a recommended answer. |
 | `grind` | Resumable multi-ticket orchestrator: waves, worktrees, per-ticket recheck, UI and perf gates, arena, spar, spec coverage, replay report. |
-| `playbook` | 23 step-by-step playbooks for single-owner work, with usage logging for pruning (`playbook.sh report`). |
+| `genre` | Classifies single-owner work into one of 26 genres, each with a step-by-step playbook, with usage logging for pruning (`genre.sh report`). |
 | `replay` | Mines sessions for repeated mistakes and fixes each at the highest level that works. |
 | `lore` | Why something is the way it is, cited from commits, MRs, ADRs and decision logs. |
 | `quickscope` | How a feature behaves in a given case, answered fast from the deployed code, with a paste-ready reply for the asker. |

@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Lockin mode stays on for the rest of the session until the user types `/lockin off`.
 While it is on, route every message through the table below, run the routed skill or playbook step by step, and stop at each gate for the user.
-The rules every route follows (questions, reversible vs irreversible, subagents, verify on the real surface, targeted tests, infra, numbers, root causes, candor) are the "Rules for every playbook" section of `~/.claude/skills/playbook/SKILL.md`; read it once when lockin mode turns on.
+The rules every route follows (questions, reversible vs irreversible, subagents, verify on the real surface, targeted tests, infra, numbers, root causes, candor) are the "Rules for every playbook" section of `~/.claude/skills/genre/SKILL.md`; read it once when lockin mode turns on.
 
 ## Turning it on
 
@@ -30,11 +30,11 @@ Pick the first row that matches.
 | --- | --- |
 | Chat, a quick question, or a one-line answer | Answer directly; no route. Status line says `lockin · direct`. |
 | The project folder has no `AGENTS.md` or no `.agents/skills/verify-*` yet | `/warmup` first, then the route below. |
-| Resuming earlier work, or `.scratch/<feature>/` already has tickets | `playbooks/session-pickup.md` of the `playbook` skill, then the route it finds (usually `/grind`). |
+| Resuming earlier work, or `.scratch/<feature>/` already has tickets | `~/.claude/skills/genre/genre.sh show session-pickup`, then the route it finds (usually `/grind`). |
 | A new idea or feature whose behaviour is not pinned down | **Tactics** phase below. |
 | Spec exists but no tickets | `/to-tickets`, then gate 3. |
 | Tickets exist under `.scratch/<feature>/issues/` | `/grind <feature>`. |
-| A single-owner task (bug, refactor, perf, small feature, investigation, forensics, prototype, visual parity, eval, skill authoring) | `/playbook <task>`. |
+| A single-owner task (bug, prod triage, refactor, perf, small feature, investigation, forensics, prototype, visual parity, eval, skill authoring, branch sync, release prep, handoff, disk cleanup) | `/genre <task>`. |
 | "What happens when", "will it", an edge case of a feature, or a colleague's forwarded question | `/quickscope`. |
 | "Why is X like this" | `/lore`. |
 | "What could this break", or a diff the user distrusts | `/splash`, and `/spar` for anything contested. |
@@ -46,7 +46,7 @@ Pick the first row that matches.
 1. **Shape the core behaviour** with the `tactics` skill: "when X happens, what exactly does the system do, and who calls whom?"
    **Gate 1**: read the core behaviour back to the user in plain terms and wait for their confirmation of the behaviour, not just the name.
 2. **Size it.**
-   One owner can build it: hand off to `/playbook` with the `feature` playbook.
+   One owner can build it: hand off to `/genre` with the `feature` playbook.
    More than one ticket: continue.
 3. **Spec** with `/to-spec`, applying `~/.claude/skills/grind/references/spec-phase.md` (one authoritative spec, business questions settled now, UI principles and screen list captured).
    **Gate 2**: The user reviews the spec path; open business questions are listed, not defaulted.
@@ -55,8 +55,8 @@ Pick the first row that matches.
    **Gate 3**: show the ticket graph (`~/.claude/skills/grind/grind.sh status .scratch/<feature>`) and wait for the user's go to start the run.
 5. **Build** with `/grind <feature>`.
    It runs unattended; business questions block only their own ticket.
-6. **Ship** through `playbooks/opening-an-mr.md` once the whole feature is done.
-   **Gate 4**: The user's go to push and open the MR (never into `main`/`master`).
+6. **Ship** through `~/.claude/skills/genre/genre.sh show opening-an-mr` once the whole feature is done.
+   **Gate 4**: the user tests the running stack with `.scratch/<feature>/REVIEW.html`, then gives the go to push and open the MR (never into `main`/`master`, unless the repo lands by direct merge).
 
 ## Turning it off
 

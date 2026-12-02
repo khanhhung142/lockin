@@ -6,8 +6,9 @@
    Under `.scratch/<feature>/`: ticket `Status:` lines (`~/.claude/skills/grind/grind.sh status .scratch/<feature>`), `DECISIONS.md`, `WAVES.md`, `RESUME.md`, `trail.md`, `MR.md`.
    If the work is a grind run, the resume is simply `/grind`; stop here and run it.
 2. Read the prior conversation when the checkpoint leaves gaps.
-   In pi, use the `session_search` tool.
-   In Claude Code, read `~/.claude/projects/<cwd-slug>/*.jsonl` (slug is the working directory with `/` replaced by `-`), newest by mtime, and stay inside this workspace's slug.
+   Find it by keyword (feature, branch, ticket id, a phrase the user used), not by newest mtime: the `session_search` tool where it exists, otherwise grep `~/.claude/projects/*/*.jsonl` and `~/.pi/agent/sessions/*/*.jsonl`.
+   Search every project slug, because a moved or renamed folder leaves its old sessions under the old slug.
+   When several sessions from the last day could be the one (parallel streams), list them with their first user message and ask which.
    Read the last messages first, then scan back for decision points.
    Parse a long transcript in a `sonnet` subagent and keep only the reduced timeline here.
 3. Reconstruct operational state: branch and worktree, what already landed (`git log`, `git diff` against the base), open todos, decisions made.

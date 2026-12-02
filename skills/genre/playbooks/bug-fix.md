@@ -29,3 +29,4 @@ When evidence refutes a hypothesis, revert what it motivated.
    Run `opening-an-mr`.
 
 **Reply:** what was broken, the root cause, the fix, how you verified, with the failing-then-passing repro output verbatim.
+When the bug shows in a UI, add a reproduce table (step, action, expected, actual) the user can follow by hand.

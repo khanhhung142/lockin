@@ -36,7 +36,7 @@ Older sessions, logs and project notes still use the names from before the renam
 | `warmup` | `lockin-prep` | One-time project setup. |
 | `tactics` | `shape` | Settle the behaviour with the user before building. |
 | `grind` | `drive` | Unattended multi-ticket orchestrator (`grind.sh` was `drive.sh`). |
-| `playbook` | `playbook` | Step-by-step playbooks for single-owner work. |
+| `genre` | `playbook` | Classify a single-owner task by genre and run its playbook (`genre.sh` was `playbook.sh`). |
 | `replay` | `retro` | Fix the cause of repeated agent mistakes. |
 | `lore` | `why` | Design rationale from the record. |
 | `quickscope` | - | Feature behaviour questions, answered from the deployed code. |
@@ -70,6 +70,7 @@ Renaming them silently orphans existing data, so they kept their old names on pu
 | `maintain-<date>.md` | rescout notes in each project's `.scratch/verify-<app>/` | `check-project-docs.mjs` dates the last full pass from these files. |
 | `<project>/.worktrees/<repo>/maintain-weekly` | weekly worktrees | Reused between runs. |
 | `hooks/lockin_mode.py` | hook file | Referenced from `~/.claude/settings.json`. |
+| `~/.agents/playbook-usage.tsv`, `PLAYBOOK_LOG` | `genre/genre.sh` usage log | Holds the usage counts that decide which playbooks get pruned. |
 
 `NOTICE.md` carries the MIT notices for adapted work; when a skill listed there is renamed or deleted, update its row, and never drop the permission notice.
 

@@ -3,7 +3,7 @@
 # size, age, merge state, uncommitted work, remote branch state, and the most
 # recent agent session (Claude Code, pi, Cursor) that touched it. Emits a table
 # sorted by size with a suggested bucket. Never deletes anything; deletion stays
-# a human-gated step in the worktree-cleanup playbook.
+# a human-gated step in the disk-cleanup playbook.
 #
 # Usage: worktree-audit.sh [-b|--base <ref>] [repo-path]
 #   repo-path defaults to the current repo.

@@ -1,10 +1,11 @@
 ---
-name: playbook
-description: Routes a task to a step-by-step playbook (bug fix, feature, refactor, perf, hillclimb, investigation, forensics, prototype, visual parity, eval, MR, babysit, shipping, autonomous run, session pickup, pause, plan, worktree cleanup). Use for "/playbook <task>", or when a task clearly matches one of those types.
+name: genre
+description: Classifies a single-owner task by genre and runs that genre's step-by-step playbook (bug fix, prod triage, feature, refactor, perf, hillclimb, investigation, forensics, prototype, visual parity, eval, MR, branch sync, hotfix, backport, release prep, babysit, shipping, autonomous run, session pickup, handoff, plan, disk cleanup). Use for "/genre <task>", or when a task clearly matches one of those types.
 ---
 
-# Playbook
+# Genre
 
+Every task type is a genre with its own playbook.
 Route the task to one playbook, log the use, then run its steps as a checklist.
 
 ## Steps
@@ -12,10 +13,9 @@ Route the task to one playbook, log the use, then run its steps as a checklist.
 1. Classify the task to exactly one playbook from the table below.
    Torn between two, pick the one whose "You own" line names the deliverable.
    Nothing fits, pick `figure-it-out`.
-2. Log the use before any other work: `AGENT=<claude-code|pi|cursor> ~/.claude/skills/playbook/playbook.sh use <name>`.
-   This is mandatory, because the log decides which playbooks get pruned.
-   Log again whenever a playbook hands off to another one (for example `opening-an-mr`, or `session-pickup` routing to `bug-fix`).
-3. Read `playbooks/<name>.md` next to this file and copy its numbered steps verbatim into the todo tool.
+2. Load it with `~/.claude/skills/genre/genre.sh show <name>`, which logs the use and prints the playbook.
+   It is the only way to open a playbook, including every handoff to another one (`opening-an-mr`, or `session-pickup` routing to `bug-fix`), because the log decides which playbooks get pruned.
+3. Copy the printed numbered steps verbatim into the todo tool.
    Claude Code uses TaskCreate or TodoWrite.
    Agents without a todo tool (pi) keep a markdown checklist in the reply and tick it as they go.
 4. Open the first reply with the playbook name and its "You own" line, then run the steps in order.
@@ -26,7 +26,8 @@ Route the task to one playbook, log the use, then run its steps as a checklist.
 | Name | When |
 | --- | --- |
 | `investigation` | A read-only question about how or why code works; the output is an explanation or a recommendation. |
-| `bug-fix` | Something is broken, throwing, or wrong for a user. |
+| `bug-fix` | Something is broken, throwing, or wrong for a user, and you can reproduce it. |
+| `prod-triage` | A production report, pasted log line, trace id or screenshot to diagnose without prod access; the output is a verdict with evidence. |
 | `perf-issue` | One slow or heavy thing to make faster, measured. |
 | `hillclimb` | Sustained, iterative improvement of one metric against a target. |
 | `runtime-forensics` | Diagnose a live process (spinning CPU, leak, stuck goroutines, glitch) by instrumenting it. |
@@ -37,16 +38,18 @@ Route the task to one playbook, log the use, then run its steps as a checklist.
 | `visual-parity` | Migrate UI with pixel-exact equivalence proven by image diff. |
 | `authoring-a-skill` | Create or modify an agent skill. |
 | `eval` | Blind comparison of a prompt, skill, or model variant. |
-| `opening-an-mr` | Package one finished feature as an MR into the integration branch (never `main`/`master`); the last step of every code playbook, and a no-op until the feature is done. |
+| `opening-an-mr` | Package one finished feature as an MR into the integration branch (never `main`/`master`, unless the repo lands by direct merge); the last step of every code playbook, and a no-op until the feature is done. |
+| `branch-sync` | Merge, sync, cherry-pick or backport branches (dev, stage, version, main, hotfix), in one repo or several. |
+| `release-prep` | What it takes to deploy a version: one SQL block, config and secret changes, rebuild order, release notes. |
 | `babysit` | Watch an open MR: conflicts, review threads, CI. |
 | `shipping` | Land a verified stack of MRs bottom-up. |
 | `autonomous-run` | Drive to a checkable exit condition without stopping. |
 | `autopilot-full` | Several MRs, one owner each, verified by agents that did not write them, through to merge. |
 | `autopilot-stack` | Same as `autopilot-full`, but stop at verified and do not merge. |
 | `session-pickup` | Resume work a prior session or agent started. |
-| `pause-safely` | The user explicitly asks to stop; leave a resumable checkpoint. |
+| `handoff` | The user asks to stop, to move to a new session, or for a prompt to give another agent. |
 | `multi-phase-plan` | Plan a change that spans several MRs; the plan is the deliverable. |
-| `worktree-cleanup` | Reclaim disk from worktrees, Docker leftovers, and caches. |
+| `disk-cleanup` | Check disk, free space, or prune worktrees, Docker leftovers and caches. |
 | `figure-it-out` | Large, cross-cutting, or unattended work that no playbook fits. |
 
 ## Rules for every playbook
@@ -66,11 +69,14 @@ Route the task to one playbook, log the use, then run its steps as a checklist.
   Recurring roles have named agents (`~/.claude/agents/`, from the lockin pack) that carry their stable rules and return shape, so spawn them by `subagent_type` and pass only pointers: `implementer` (code in its own worktree), `source-reader` (cited read-only explanation), `judge` (rubric scoring), `adversary` and `claim-checker` (interrogate), `spec-auditor` (spec coverage).
   You own their work: review the diff or artifact and write your own summary, since a subagent's report is a claim, not evidence.
   Give a fix round to a fresh subagent with the original brief and the prior report.
+  A subagent that crashes or fails is rerun once, automatically, as a fresh subagent with the same brief and a note on the failure, before you report it.
+- **Fresh code.** Before reading or changing code, `git fetch` and read the branch the project's repo table names for the task (`origin/<branch>`, not a stale local checkout), and cite the commit you read.
+  When the user names a newer branch, use it and update that table.
 - **Verify on the real surface**: the project's verify skill, the `run` skill, Playwright against the local stack, or curl/grpcurl against the running service.
   The verdict is VERIFIED, NOT VERIFIED, or INCONCLUSIVE, and inconclusive or wrong-surface is not a pass.
 - **Targeted tests only.** The `test-guard` hook blocks whole-suite runs; `FULL=1` is for the one final gate.
 - **Long commands run detached.** Anything that can pass 10 minutes (a full suite, a benchmark, a stack launch on a loaded host) starts as `nohup <cmd> > <log> 2>&1 &` and you poll the log in short calls; a tool timeout kills a blocking call mid-run and leaves half-cleaned state (a killed harness run left 2.6 GB that filled the next run's database).
-- **Infra** comes from `~/shared-infra` with the project's own database or prefix; any container you start follows the naming and label rules in `~/.claude/CLAUDE.md`, and code-tier ones are removed when the run ends.
+- **Infra** comes from `~/shared-infra` with the project's own database or prefix; any container you start follows the naming and label rules in `~/shared-infra/DOCKER_RULES.md`, and code-tier ones are removed when the run ends.
 - **Numbers** need a probe command, a baseline measured first, and an explanation of what limits them (`~/.claude/skills/grind/references/perf-gate.md`).
 - **Root causes.** Fix at the first place the system went wrong; a guard is a fix only when the state it handles is legitimate.
 - **Candor.** When asked whether to do something, give the real judgment, including "no, this does not earn its place".
@@ -82,5 +88,5 @@ Arena is `~/.claude/skills/grind/references/arena.md`, usable for one shape-sett
 
 ## Usage data
 
-`playbook.sh report` prints every playbook with its use count and last-used date, zero-use ones included.
-`playbook.sh list` prints the names.
+`genre.sh report` prints every playbook with its use count and last-used date, zero-use ones included.
+`genre.sh list` prints the names.
