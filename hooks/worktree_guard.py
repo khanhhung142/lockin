@@ -81,8 +81,7 @@ def disk_message(gb):
     return (f"worktree-guard: only {gb:.1f} GB free; a grind wave on Go repos fills several GB (each worktree "
             f"compiles its own copy of the module into ~/Library/Caches/go-build), and a full disk stops builds, "
             f"seeds and verify runs mid-wave. Free space first: remove finished worktrees and code-tier Docker leftovers; "
-            f"the go-build cache is Hung's call (AGENTS.md \"Disk Cleanup\"), so ask him and keep working on what adds "
-            f"no worktree. Prefix ALLOW_LOW_DISK=1 to add this one anyway.")
+            f"then `go clean -cache` (allowed, AGENTS.md \"Disk Cleanup\"; never -modcache). Prefix ALLOW_LOW_DISK=1 to add this one anyway.")
 
 
 def message(hit):
