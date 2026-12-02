@@ -47,6 +47,7 @@ In the order of SKILL.md step 5: review, spec coverage and verification first, t
 - Spec coverage: one `spec-auditor` that gets every touched repo and its integration branch.
 - Verification: the project's `verify-<project>` skill at `<project>/.agents/skills/`, with every touched repo checked out at its integration branch.
   Verifying one repo alone is not a pass for a cross-repo feature.
+- Journeys (`~/.claude/skills/scout/references/journeys.md`) live in the repo that owns the surface each starts from, so a ticket's intended change can turn red a journey in another repo: that journey's update is a ticket in the owning repo, blocked by the change; the journey is expected red only until it merges, and the final gates wait for every journey to be green.
 - Full suite (`FULL=1`): once per touched repo, on its integration branch, after the fix wave.
 
 ## Shipping

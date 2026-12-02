@@ -33,6 +33,7 @@ Name notes for a scoped pass `maintain-<date>-scoped.md`, so only full passes co
 
 Edit only the verification skill's own directory (`.agents/skills/verify-<app>/`: SKILL.md, `features/`, and the harness scripts it owns).
 Never edit product code during a run.
+Journeys live in the product repos (`~/.claude/skills/scout/references/journeys.md`), so they are product code here: a journey that is wrong, or a main path with none, becomes a ticket, never an edit in this pass.
 A behaviour the map describes that the app no longer does is either doc drift (fix the map) or a product regression (report it to the user, do not paper over it in the map).
 A product defect the pass finds (regression or not) becomes a ticket with `Status: needs-triage`, `Found by: rescout` and its evidence path, in the feature dir that owns the surface; never build it in this pass, and source-reader subagents never file tickets (they return drift, you file).
 
@@ -44,6 +45,7 @@ A product defect the pass finds (regression or not) becomes a ticket with `Statu
 1. **Index hygiene**: read `features/README.md` and list its sibling files.
    Fix missing, extra, duplicate or dead entries.
    Run `node ~/.claude/skills/scout/scripts/check-feature-map.mjs <skill-dir>/features`; every problem it lists is shape drift to fix in this pass.
+   Exit 3 means the map names no journeys yet: say so in the outcome and leave it to the user to start adopting them (`/scout` step 3b).
 2. **Source wave**: one `source-reader` subagent per feature file, launched in parallel in the background.
    Brief it with pointers only: the feature file to check, the repo roots, and "recipe wanted".
    The agent definition makes it read-only, cite `file:line`, flag drift, and return summary, entry points, drift or none, and one live recipe.
@@ -53,7 +55,11 @@ A product defect the pass finds (regression or not) becomes a ticket with `Statu
    Sweep recent commits for user-facing surfaces missing from the map, and require a concrete source path before calling one missing.
 4. **Live pass**: required even when source looks clean.
    You own all driving, following the skill's own Launch model.
-   Exercise every feature at least once and hold three invariants the whole pass:
+   First run every journey on the base branches (`FULL=1 scripts/journeys.sh`, its own slot, never the slot you drive in).
+   A red journey follows `journeys.md` "When they disagree": with no ticket that changed that behaviour it is a product regression, filed with the run's output.
+   Then drive by hand what no green journey proves (sub-features with no journey, how screens look), citing the journey runs for the rest, so every feature is still exercised at least once.
+   List in the run notes each sub-feature whose main path has no journey; one `needs-triage` ticket per feature with gaps, in the feature dir that owns it, unless an open ticket already names them.
+   Hold three invariants the whole pass:
    - never drive an instance you have not health-checked since it last did something surprising (doctor before the first drive and after any failed drive; when doctor cannot see the failure, reset or relaunch);
    - evidence captured so far survives every cleanup, checked at its named location;
    - nothing a drive started outlives its usefulness, and shared-infra containers are never stopped or wiped.

@@ -23,6 +23,8 @@ Preconditions:
 - No note is titled `Release checklist`.
 - `control-notes doctor` reports the expected URL and disposable data directory.
 
+Journeys: notes-web/journeys/create-note-save.spec.ts
+
 - **Open editor.** Choose `New note`. Run `control-notes browser click --role button --name "New note"`. A form named `Note editor` appears with focus in the `Title` textbox.
 - **Enter content.** Type the title and body. Run `control-notes browser fill --role textbox --name "Title" --value "Release checklist"` and `control-notes browser fill --role textbox --name "Body" --value "Tag and publish"`. The `Save note` button becomes enabled.
 - **Save note.** Choose `Save note`. Run `control-notes browser click --role button --name "Save note"`. A status named `Note saved` appears and the heading reads `Release checklist`.

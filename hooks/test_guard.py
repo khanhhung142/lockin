@@ -13,6 +13,7 @@ Modes (stdin = the tool's hook JSON):
 import json
 import os
 import re
+import shlex
 import sys
 import time
 
@@ -33,6 +34,14 @@ RULES = [
     (re.compile(r"\bmake\s+(?:[^;&|]*\s)?(?:test|e2e|test-all|test-e2e)(?=\s|$|[;&|)])"), "make test/e2e (whole suite)"),
 ]
 PW = re.compile(r"\bplaywright\s+test\b([^;&|]*)")
+# The verify skill's journey runner (scout/references/journeys.md): targeted means it names a journey file.
+# journeys.sh where it runs (command position: line start, after ;&|( , an env assignment or a launcher), not as an
+# argument of grep, cat or chmod.
+JOURNEYS = re.compile(r"(?:^|[;&|(\n]|\b(?:nohup|bash|sh|zsh|env|time|exec|caffeinate(?:\s+-\w+)*)\s|[A-Za-z_]\w*=\S*\s)"
+                      r"\s*[^\s;&|()]*journeys\.sh\b([^;&|\n]*)")
+# One journey file: a plain path (no glob, no substitution) ending in .spec.<ext>, .test.<ext> or _test.<ext>.
+JOURNEY_FILE = re.compile(r"[^\s*?\[\]$`<>]+(?:\.spec\.|\.test\.|_test\.)\w+")
+REDIRECT = re.compile(r"^\d*(?:>>?|<|&>)")
 PKG_E2E = re.compile(r"\b(?:pnpm|npm|yarn|bun)\s+(?:-\S+\s+)*(?:run\s+)?(?:e2e|test:e2e)\b([^;&|]*)")
 TARGETING = re.compile(r"(?:\.spec\.|\.test\.|\be2e/\S|\s-g\s|--grep|--only-changed|--last-failed|:\d+)")
 FULL = re.compile(r"(?:^|[\s;&|(])FULL=1\b")
@@ -81,8 +90,9 @@ def _drop_heredocs(cmd: str) -> str:
 def verdict(cmd: str):
     """Return a block reason, or None to allow."""
     cmd = _drop_heredocs(cmd)
-    if FULL.search(cmd):
-        bare = QUOTED.sub("''", cmd)
+    bare = QUOTED.sub("''", cmd)
+    # FULL=1 counts only outside quotes: `grep "a|FULL=1" x; go test ./...` once passed as a final-gate run.
+    if FULL.search(bare):
         if GO_ALL.search(bare) and "-timeout" not in bare and _makefile_has_test(_target_dir(bare)):
             return "FULL_GO"
         n = _parallel_suites(cmd)
@@ -90,6 +100,8 @@ def verdict(cmd: str):
             return f"PARALLEL:{n}"
         _log("FULL", cmd)
         return None
+    if not _journeys_targeted(cmd):
+        return "JOURNEYS"
     cmd = QUOTED.sub("''", cmd)
     for rx, what in RULES:
         if rx.search(cmd):
@@ -101,11 +113,42 @@ def verdict(cmd: str):
     return None
 
 
+def _journey_files(args):
+    """Journey files named among the arguments of one journeys.sh call: positional words only, so a redirect target,
+    a glob or a substitution never counts (retro 2026-12-02: `journeys.sh > journeys/out.log` passed as targeted)."""
+    try:
+        words = shlex.split(args)
+    except ValueError:
+        return 0
+    files, skip = 0, False
+    for w in words:
+        if skip:
+            skip = False
+            continue
+        r = REDIRECT.match(w)
+        if r:
+            skip = r.end() == len(w)  # `> file` takes the next word; `>file` and `2>&1` do not
+            continue
+        if not w.startswith("-") and JOURNEY_FILE.fullmatch(w):
+            files += 1
+    return files
+
+
+def _journeys_targeted(cmd):
+    """False when a journeys.sh call names no journey file. Calls are found with quoted text masked (same length), so
+    journeys.sh inside a string is not a call; arguments are read from the raw text, so a quoted path is a path."""
+    masked = QUOTED.sub(lambda q: q.group()[0] + "x" * (len(q.group()) - 2) + q.group()[-1], cmd)
+    return all(_journey_files(cmd[m.start(1):m.end(1)]) for m in JOURNEYS.finditer(masked))
+
+
 def _parallel_suites(cmd):
     """How many `&`-separated jobs of the command run a whole suite; >1 means suites run side by side.
     shortcut: a `for ...; do ... & done` loop is one job here, though its iterations run in parallel."""
     jobs = 0
     for job in BG.split(cmd):
+        if not _journeys_targeted(job):
+            jobs += 1
+            continue
         for rx in SUITE:
             m = rx.search(job)
             if m and not (m.groups() and TARGETING.search(m.group(1) + " ")):
@@ -144,7 +187,16 @@ def _log(kind, cmd):
         pass
 
 
+JOURNEYS_NOTE = (
+    "journeys.sh names no journey file. Pass the journeys of the features you touched, paths as the feature map writes them "
+    "(`journeys.sh web/journeys/wallet-top-up.spec.ts`); every journey runs only in a final gate or rescout, as "
+    "`FULL=1 journeys.sh` (~/.claude/skills/scout/references/journeys.md)."
+)
+
+
 def message(what):
+    if what == "JOURNEYS":
+        return f"test-guard: blocked. {JOURNEYS_NOTE}"
     if what == "FULL_GO":
         return f"test-guard: blocked. {FULL_GO_NOTE}"
     if what.startswith("PARALLEL:"):
@@ -194,12 +246,25 @@ def selftest():
         "cat <<EOF | sh\npnpm e2e\nEOF",
         "cat > notes.md <<'EOF'\nmake test\nEOF\nmake test",
         "cat <<-EOF > x\n\tFULL=1 is in the note\n\tEOF\nmake test",
+        "grep -E \"a|FULL=1\" x; go test ./...",
+        "git commit -m 'FULL=1 make test passed' && make test",
+        ".agents/skills/verify-x/scripts/journeys.sh",
+        "VERIFY_PORT_BASE=19000 .agents/skills/verify-x/scripts/journeys.sh --slot 2",
+        "S/journeys.sh > journeys/out.log",
+        "S/journeys.sh > web/journeys/a.spec.ts.log",
+        "S/journeys.sh --out /tmp/journeys/run1",
+        "S/journeys.sh web/journeys/*",
+        "S/journeys.sh $(ls web/journeys/*.spec.ts)",
+        "(cd w && nohup S/journeys.sh > j.log 2>&1 &)",
+        "VERIFY_PORT_BASE=19000 bash .agents/skills/verify-x/scripts/journeys.sh",
     ]
     allow = [
         "go test ./internal/middleware/ -run '^TestTraceHeader$'",
         "go test ./internal/usage/...",
         "go build ./... && go vet ./...",
         "FULL=1 go test ./...",
+        "cd w; FULL=1 nohup sh -c 'FULL=1 make test; echo done' > a.log 2>&1 &",
+        "grind.sh tick 01.md 1 \"FULL=1 make test exit 0 (logs/full.log)\"",
         "FULL=1 pnpm e2e",
         "pnpm exec playwright test e2e/access.spec.ts -g 'side menu'",
         "pnpm e2e e2e/usage.spec.ts",
@@ -216,6 +281,15 @@ def selftest():
         "cd .scratch/f; cat > spar/findings.md <<'EOF'\nFull suites: `FULL=1 pnpm e2e` 230/230, server `make test` green\nEOF\nls",
         "cat >> DECISIONS.md <<EOF\n- 14 - run make test with -tags bench\nEOF",
         "python3 - <<'PY'\nprint('pnpm e2e')\nPY",
+        ".agents/skills/verify-x/scripts/journeys.sh web/journeys/wallet-top-up.spec.ts",
+        "S/journeys.sh server/journeys/gateway_call_test.go web/journeys/llm-keys-create.spec.ts",
+        "FULL=1 .agents/skills/verify-x/scripts/journeys.sh",
+        "S/journeys.sh \"web/journeys/a.spec.ts\"",
+        "S/journeys.sh 'web/journeys/a.spec.ts' > j.log 2>&1",
+        "S/journeys.sh --slot 2 web/journeys/a.spec.ts",
+        "grep -n journeys.sh README.md",
+        "python3 hooks/test_guard.py --check '(cd srv && FULL=1 make test; FULL=1 S/journeys.sh > j.log) &'",
+        "bash -n .agents/skills/verify-x/scripts/journeys.sh && chmod +x scripts/journeys.sh",
     ]
     for c in block:
         assert verdict(c), f"should block: {c}"
@@ -245,6 +319,7 @@ def selftest():
         f"(cd web && FULL=1 nohup sh -c 'FULL=1 pnpm test; FULL=1 E2E_PORT=4290 pnpm e2e' > b.log 2>&1 &)\n"
         f"(cd web2 && FULL=1 nohup sh -c 'FULL=1 pnpm test; FULL=1 E2E_PORT=4291 pnpm e2e' > c.log 2>&1 &)\necho started",
         "FULL=1 make test & FULL=1 pnpm e2e",
+        "FULL=1 make test & FULL=1 S/journeys.sh",
     ]
     for c in parallel:
         assert (verdict(c) or "").startswith("PARALLEL:"), f"should block parallel suites: {c!r} (got {verdict(c)})"

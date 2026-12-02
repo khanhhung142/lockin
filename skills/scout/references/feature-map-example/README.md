@@ -36,7 +36,8 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 1. `Sub-features` lists short IDs with one line for each behavior.
 2. `How to get to it (user POV)` lists every user entry point.
-3. `Driving it with <harness>` starts with `Preconditions:` and uses labeled bullets that pair each user action with an exact command and observable result.
+3. `Driving it with <harness>` starts with `Preconditions:`, then names the feature's scripted journeys on one line (`Journeys: <path>, <path>` from the project folder, or `Journeys: none - <reason>`), then uses labeled bullets that pair each user action with an exact command and observable result.
+   A green journey proves its steps; the bullets are for the agent who drives by hand what no journey covers or what needs eyes (`~/.claude/skills/scout/references/journeys.md`).
 4. `Gotchas` lists traps that can waste or invalidate a verification run.
 
 Keep implementation details out of the map. Name only user paths, stable handles, required state, commands, and observable proof.

@@ -46,6 +46,7 @@ Commit only on a local branch `chore/warmup` cut from each repo's base branch; n
    The idempotent seed lives in the repo that owns the schema (for example `<server>/seed/local.sql`), never only inside a skill directory.
 5. **Verification skill** `.agents/skills/verify-<project>/` (symlinked from `.claude/skills` and `.cursor/skills`): `/scout` when missing, otherwise `/rescout`.
    Launch starts every service on the user path, health-checks each, and drives one end-to-end journey.
+   Every feature file names its scripted journeys (`/scout` step 3b, `~/.claude/skills/scout/references/journeys.md`), and `scripts/journeys.sh` runs them.
    A host or upstream outside the project that cannot run locally is faked at its boundary, mirroring its real code, and the fake names that file.
    Support the env convention of `/scout` (`VERIFY_<REPO>_DIR`, `VERIFY_PORT_BASE`, `VERIFY_DB`) so grind implementers and the weekly pass verify their own checkout.
    Install the weekly pass: `~/.claude/skills/rescout/scripts/weekly.sh --install <project>`.
@@ -84,6 +85,7 @@ These files rot as the code moves; nothing here relies on someone remembering.
 | Repo `AGENTS.md` | a build, test or lint command, or a prescribed pattern changes | the implementer whose ticket changes it, same commit | warning when build or lint config changed after it |
 | `GLOSSARY.md`, `docs/adr/` | a new term, a shifted meaning, a hard-to-reverse decision | `domain-modeling` during shape and spec; grind docs sync | dead paths in ADRs |
 | `design-rules.md` | The user decides a UI rule; the design source or host changes | spec phase; the UI ticket that hits it | dead paths |
+| Journeys (`<repo>/journeys/`) | a ticket changes a user path | the implementer whose ticket changes it, same commit | `scripts/journeys.sh` in recheck, wave review and the final gate; red on the base branch in rescout |
 | Verify skill and feature map | anything a user sees changes | grind docs sync (scoped `/rescout`); a full pass weekly on the latest base branches (`rescout/scripts/weekly.sh`, launchd) | `check-feature-map.mjs` (shape); warning when the last full pass is 7+ days old and code moved |
 
 The checks run in three places: when `/lockin` turns on, in grind's docs-sync gate, and at the end of this skill.

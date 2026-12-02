@@ -127,6 +127,8 @@ const checker = join(homedir(), '.claude/skills/scout/scripts/check-feature-map.
 for (const s of verifySkills) {
   if (!isDir(join(s, 'features'))) { fails.push(`${rel(s)}: no features/ map`); continue }
   try { execFileSync('node', [checker, join(s, 'features')], { stdio: 'pipe' }) } catch (e) {
+    // 3: the shape holds but the map names no journeys yet (scout/references/journeys.md), a project still to adopt them.
+    if (e.status === 3) { warns.push(`${rel(s)}/features: ${String(e.stdout).trim()}`); continue }
     fails.push(`${rel(s)}/features: off the feature-map shape:\n  ${String(e.stdout).trim().split('\n').filter(Boolean).slice(0, -1).join('\n  ')}`)
   }
 }

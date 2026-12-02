@@ -13,7 +13,7 @@ Implementers must not know a review follows, so they prove their work as if nobo
 - A finding is written as a plain defect (what is wrong, how to reproduce it, the evidence path, the expected result) into the original ticket's `## Fix round` or into `.scratch/<feature>/POLISH.md` (see "Orchestrator, after the report"). It carries no `Found by:` line and does not say how it was found.
   Copy the evidence files it cites into `.scratch/<feature>/evidence/<ticket>/` and cite the copy; a path under `.scratch/.wave-review/` never goes into a feature-dir file, and neither does the report itself (inline what the implementer needs). `grind.sh check` and `grind.sh set` refuse a feature dir that mentions the review.
 - Spawn the reviewer as a plain subagent (no named agent, so no agent name appears in any implementer's tool list), model `opus`, with the brief below.
-- `implementer.md`, `implementer-brief.md` and `ui-gate.md` never reference this file.
+- `implementer.md`, `implementer-brief.md`, `ui-gate.md` and `~/.claude/skills/scout/references/journeys.md` (implementers read it) never reference this file or name the review.
 
 ## Sizing (orchestrator, before spawning)
 
@@ -34,7 +34,7 @@ Write the result as one `Scope:` line in the brief: the depth (wide, focused or 
 > Read `~/.claude/skills/grind/references/wave-review.md` ("Reviewer rules"), the spec `<spec path>`, and these tickets with their merge commits on the integration branch: `<ticket path>: <merge sha>`.
 > Scope: `<depth; places and variants to retest; what to skip and why>`.
 > Integration branches: `<repo>: feature/<feature>` (worktrees at `<paths>`).
-> Verify skill: `<project>/.agents/skills/verify-<app>/SKILL.md`, slot `<VERIFY_PORT_BASE>`.
+> Verify skill: `<project>/.agents/skills/verify-<app>/SKILL.md`, slot `<VERIFY_PORT_BASE>` for driving by hand, slot `<another VERIFY_PORT_BASE>` for journeys.
 > Write the report to `<project>/.scratch/.wave-review/<feature>/wave-<n>.md`.
 
 ## Reviewer rules
@@ -43,7 +43,8 @@ Write the result as one `Scope:` line in the brief: the depth (wide, focused or 
    Then look across the wave: two tickets touching the same component, CSS rule, locale key, query or contract can break each other even when each is fine alone.
    The output is a list of affected places: screens, states, viewports, themes and locales where a changed rule shows, API responses and their consumers, seeds and jobs, each with why it is affected.
    A place the blast radius finds outside the `Scope:` line is retested too, with one line saying why the scope missed it.
-2. **Retest those places, and only those.** Launch the project's verify stack on the integration branches (one slot; `--api-only` when nothing in the list is a screen) and exercise each affected place the way a user or caller would.
+2. **Retest those places, and only those.** First run the journeys of every affected feature (the files `<repo>/journeys/<feature>-*`, so the ones this wave added count) with the verify skill's `scripts/journeys.sh`, in the brief's journeys slot; a green journey is the evidence for its steps (`~/.claude/skills/scout/references/journeys.md`).
+   Then launch the project's verify stack on the integration branches (one slot; `--api-only` when nothing in the list is a screen) and exercise by hand each affected place no green journey proves, and the look of every affected screen, the way a user or caller would.
    A UI place: the screen at the viewports, themes and locales the blast radius named, plus its empty, loading or error state when the change touched it.
    A server place: the API response and the screen or consumer that reads it.
    The ticket's own acceptance criteria are part of the list.
@@ -55,8 +56,8 @@ Write the result as one `Scope:` line in the brief: the depth (wide, focused or 
 Report shape (`wave-<n>.md`):
 
 - the splash list: each affected place, why, and which ticket's change reaches it;
-- per affected place: `pass` or `fail`, with what was retested;
-- findings, worst first: what is wrong, where, steps, evidence path, expected result, whether it is a regression from this wave or older, and its severity:
+- per affected place: `pass` or `fail`, with what was retested and whether a journey (its file) or a hand drive proved it;
+- findings, worst first: what is wrong, where, steps, evidence path, expected result, whether it is a regression from this wave or older, the journey that should have caught it (or none covers the path), and its severity:
   - `bug`: a feature does not work, a state gets stuck or is unreachable, the wrong screen or flow, data loss, a crash, content hidden or cut so the user cannot read or tap it, an acceptance criterion of the ticket fails, a perf budget is missed;
   - `polish`: everything else (an edge a few pixels off, a sliver, a line break, spacing, a corner peek);
 - out-of-scope defects seen on the way, kept apart from the wave's own findings.
@@ -65,8 +66,9 @@ Report shape (`wave-<n>.md`):
 
 Findings never become new tickets (decided 2026-11-22): a run that filed a fix ticket per finding chained seven fix tickets on one component, each fix reviewed and refiled, about 9 hours for pixel edges.
 
-- **`bug` on code this wave wrote: fix it inside this wave.** Append the defects under `## Fix round` in the original ticket, launch one implementer on that ticket (same brief, pointing at the fix round), merge, and stamp the new SHA in the ticket. The next wave waits for it.
+- **`bug` on code this wave wrote: fix it inside this wave.** Append the defects under `## Fix round` in the original ticket, launch one implementer on that ticket (same brief, pointing at the fix round), merge, recheck its `tests` (`grind.sh recheck --fresh`), and stamp the new SHA in the ticket. The next wave waits for it.
   Before writing the fix round's Expected, open the code that decides the defect and list every case it can take (each enum value or branch, for example every reason a call can reach no AI provider); Expected covers each case, or names those left as a question for the human. A fix round that named only the reason the reviewer saw was rebuilt, re-reviewed, and still went to the human for the other two.
+  A `bug` on a user path also asks, in the fix round, for the journey assertion that catches it, red on the old code first (`journeys.md` "When they disagree"): into the journey that missed it, or a new journey when the path is one `journeys.md` says gets one.
   When the defect is two places disagreeing on one value, write the fix round as the rule and its owner (`every place that shows <value> takes it from <owner>; the old copies go`), with the places found so far as examples, and read the implementer's `copies_left` before merging.
   Review the fix round once, limited to its diff. A `bug` still left after that one round sets the ticket `needs-human` with the defect in the file; never run a second fix round on your own. `polish` from that re-review goes to `POLISH.md`.
 - **`polish` on code this wave wrote: append it to `.scratch/<feature>/POLISH.md`** (one numbered entry per defect: ticket, what, steps, evidence path, expected). It runs once, as one ticket, in the final gates (drive step 5).

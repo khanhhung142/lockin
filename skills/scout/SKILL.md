@@ -1,6 +1,6 @@
 ---
 name: scout
-description: "Generate a project-local verify-<app> skill that launches the real app, drives it the way a user does, and captures evidence, plus a feature map (one file per user-facing feature). Use for /scout, 'make a verify skill for this repo', or when a project has no scripted way to prove UI, CLI or API behaviour."
+description: "Generate a project-local verify-<app> skill that launches the real app, drives it the way a user does, and captures evidence, plus a feature map (one file per user-facing feature) and scripted journeys (regression tests of each feature's main path on the real stack). Use for /scout, 'make a verify skill for this repo', or when a project has no scripted way to prove UI, CLI or API behaviour."
 disable-model-invocation: true
 ---
 
@@ -64,6 +64,8 @@ Write `SKILL.md` with frontmatter (`name: verify-<app>` and a `description` that
   Never kill by process name; kill the PIDs this run recorded.
   Never stop an instance the run reused instead of starting.
   Cleanup removes instances and scratch state, never the evidence, and never shared-infra containers or volumes.
+- **Journeys**: the runner `scripts/journeys.sh <path>...` (paths from the project folder, as the map writes them), which always launches a slot and database of its own and never reuses a running instance, runs each journey from the checkout `VERIFY_<REPO>_DIR` names, sets `JOURNEY_RUN_ID`, cleans up and exits non-zero on any red; how to run one journey, a feature's journeys (from its `Journeys:` line), and all of them (`FULL=1`, which the `test-guard` hook requires).
+  The rules for what journeys cover, where they live and how they split the work with agent verify are in `~/.claude/skills/scout/references/journeys.md`; link it, do not copy it.
 - **Helpers**: every script the skill ships is executable, and its invocation is shown in the skill body.
   A helper the reader has to reverse-engineer is not a helper.
 
@@ -73,16 +75,27 @@ Create `features/README.md` plus one file per user-facing feature you can identi
 Follow the shape in [`references/feature-map-example/`](references/feature-map-example/): a README index (baseline preconditions, driving conventions, proof and skip reporting) and one file per feature.
 Each feature file answers, from the user's point of view: what the feature is, how to reach it, how to drive it with the harness, and what observable end state proves it works.
 The four H2s are `Sub-features`, `How to get to it (user POV)`, `Driving it with <harness>`, and `Gotchas`.
-The shape is enforced, not suggested: `node ~/.claude/skills/scout/scripts/check-feature-map.mjs <skill-dir>/features` must exit 0 before step 4 (README H2s, every file linked, four H2s in order, `Preconditions:`, labeled steps ending in `Proof.`, no source paths).
+The shape is enforced, not suggested: `node ~/.claude/skills/scout/scripts/check-feature-map.mjs <skill-dir>/features` must exit 0, or 3 while no journey is written yet, before step 3b (README H2s, every file linked, four H2s in order, `Preconditions:`, labeled steps ending in `Proof.`, no source paths), and exit 0 after it (a `Journeys:` line in every Driving section, naming files that exist).
 If the seed data lacks a precondition a journey needs, the journey reports a failure and the reason goes in that feature's `Gotchas`.
 Never weaken a journey to make it pass.
 The map is the repo's maintained verification source; a proof that drives one convenient entry point is incomplete when the map lists others.
+
+## 3b. Write the journeys
+
+For every feature file, write the journeys `references/journeys.md` asks for ("What gets a journey"), in the repo that owns the surface each starts from, under `journeys/`, with that repo's test tools and a journey-only config.
+Follow its writing rules: elements by role and name, data the journey makes with run-unique names, waits on visible state, no sleeps, retries 0.
+Name them on the feature file's `Journeys:` line.
+In a single-repo project they are committed with the skill on the `chore/verify-<app>` branch; in a multi-repo project each repo's journeys are their own commit on a `chore/journeys` branch off that repo's base branch, never pushed without the user's go.
+Prove them in step 4 with those branches checked out, but leave the map's `Journeys:` lines out of the map until the journeys are on every base branch (the user merges them): before that, implementers cut from the base branch would be told to run files they do not have.
+A journey that needs a precondition the seed lacks is not weakened: it fails, and the reason goes in the feature's `Gotchas` until the seed has it.
 
 ## 4. Prove the generated skill before handing it over
 
 Run its own instructions end to end once: launch, doctor, drive one mapped feature, capture evidence, clean up.
 After cleanup, confirm the evidence still exists at the named location; a cleanup that eats the proof fails this step.
 Fix what fails, and run the generated cleanup after every failed iteration too, so broken attempts do not strand processes and ports.
+Run every journey through `scripts/journeys.sh` twice: both runs green.
+Then show each journey red once, on a scratch copy that breaks the end state it asserts (a changed expected value, or the service it needs stopped), and throw the copy away: a journey that cannot fail proves nothing.
 A generated skill that was never executed is a draft, not a deliverable.
 If you proved it in a stand-in for the real target, list every setup step the stand-in did that the target will not; those stay unverified.
 

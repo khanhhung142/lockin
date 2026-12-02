@@ -51,7 +51,7 @@ Older sessions, logs and project notes still use the names from before the renam
 | `writing-for-agents` | - | How to write documents agents read. |
 | `splash` | `blast-radius` | What a change breaks beyond its diff. |
 | `spar` | `interrogate` | Cross-model adversarial review (`grind/references/spar.md` was `interrogate.md`). |
-| `scout` | `create-verification-skill` | Generate a project `verify-<app>` skill and feature map. |
+| `scout` | `create-verification-skill` | Generate a project `verify-<app>` skill, feature map and journeys. |
 | `rescout` | `maintain-verification-skill` | Keep that verify skill honest, scoped and weekly. |
 | `ref` | `structural-tests` | Turn prose rules into tests and lint rules. |
 
@@ -97,7 +97,7 @@ Run the ones that cover what you touched.
 python3 hooks/<hook>.py --selftest                       # each hook you changed
 (cd pi/extensions/lockin && node --test)                 # pi extension
 for f in install.sh skills/*/*.sh skills/*/scripts/*.sh; do bash -n "$f"; done   # shell syntax
-node skills/scout/scripts/check-feature-map.mjs skills/scout/references/feature-map-example
+node skills/scout/scripts/check-feature-map.mjs skills/scout/references/feature-map-example --root skills/scout/references/journey-example
 ./install.sh --check                                     # nothing MISSING or STALE
 grep -rn "skills/<old-name>/" . ~/AGENTS.md             # after a rename: no hits
 ```

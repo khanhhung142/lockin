@@ -5,7 +5,7 @@ The per-ticket brief each implementer subagent gets, and why its rules exist.
 ## Brief template
 
 Spawn `subagent_type: implementer` (model `opus` unless arena picks another).
-The agent file (`~/.claude/agents/implementer.md`, from the lockin pack) carries every stable rule: worktree isolation, `tdd`, verify-once with targeted tests, the `test-guard` hook, shared infra, the UI and perf gates, business-vs-technical questions, DECISIONS.md, FLAKY.md, the commit, and the return shape.
+The agent file (`~/.claude/agents/implementer.md`, from the lockin pack) carries every stable rule: worktree isolation, `tdd`, targeted tests reported as rerunnable commands, the `test-guard` hook, shared infra, the UI and perf gates, business-vs-technical questions, DECISIONS.md, FLAKY.md, the commit, and the return shape.
 The brief carries only what changes per ticket:
 
 > Ticket `<NN>`: `<ticket path>`. Spec: `<spec path>`.
@@ -17,7 +17,8 @@ Never paste the spec, other tickets, or the agent's rules into the brief.
 
 ## Why these rules (do not relax them)
 
-- **Verify-once** is the single biggest time saver: the 30h run re-ran the same `go vet`/`go test` 3-4x per ticket (implementer, reviewer, smoke, parent). One trusted run per ticket + one full suite at the very end.
+- **Two targeted runs per ticket, no more**: the 30h run re-ran the same `go vet`/`go test` 3-4x per ticket (implementer, reviewer, smoke, parent). Now the implementer runs them once, the orchestrator reruns the reported commands once after the merge (`grind.sh recheck`, because a self-report is not proof; Hung, 2026-12-02), and the full suite runs once at the very end.
+- **Journeys beside agent verify** (Hung, 2026-12-02): an agent retesting by hand only finds what it thinks to look at; a scripted journey reruns every shipped path every time. Each owns its own checks, and a disagreement is settled in code or a ticket, never by editing the inconvenient side (`~/.claude/skills/scout/references/journeys.md`).
 - **Worktree isolation** was designed but skipped in the slow run; all subagents wrote to one detached `HEAD` and stomped shared files, spawning repeated "align mock" rework. Isolation is not optional when the wave has more than one implementer.
 - **Share the runtime**: parallel implementers each rebuilding the services their ticket never touches waste build time and disk, so unchanged services run once per commit and are reused by name.
   One-of-a-kind resources are held per command: in one mobile app run, two implementers waited over an hour on an emulator lease that a third held across its edit cycles.

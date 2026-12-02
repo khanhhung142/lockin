@@ -35,9 +35,23 @@ When it adds or changes something a user sees, say so in the return (`docs: user
 
 Run typecheck and only the tests that cover what you changed: the packages you touched and the e2e specs for the screens you touched.
 They must be green.
-This is the only verification the unit gets: report the command and its result as evidence, and never ask the caller to re-run anything.
+Report each command exactly as you ran it, runnable from the repo root (no `cd` into your worktree): grind reruns every one of them itself on the integration branch after the merge, and a command that is red there sends the unit back as a fix round.
 Never run the whole suite; the `test-guard` hook blocks it, and the full suite runs once in the final gate.
-A test that was already flaky before your change gets skipped (`test.fixme` or `t.Skip("flaky: <reason>")`), one line in `<feature dir>/FLAKY.md`, and you move on.
+A test that was already flaky before your change (a journey excepted, see Journeys) gets skipped (`test.fixme` or `t.Skip("flaky: <reason>")`), one line in `<feature dir>/FLAKY.md`, and you move on.
+
+## Journeys
+
+Journeys are the scripted user paths on the real stack; the rules are in `~/.claude/skills/scout/references/journeys.md`, read it when your unit touches a user path.
+When the project has none yet (no `scripts/journeys.sh` in its verify skill), skip this section and say so in `journeys`.
+The journeys of a feature are the files `<repo>/journeys/<feature>-*` across the project's repos.
+Run those of every feature your unit touches with `<project>/.agents/skills/verify-<app>/scripts/journeys.sh <path>...` (absolute runner path, journey paths from the project folder), on the integration tip before you change code and again at the end, and list the end commands in `tests` without any `VERIFY_<REPO>_DIR=`: grind points the runner at the merged checkouts itself.
+A journey already red on the tip before your change is not yours: a `<id> - follow-up for <repo>: journey <file> red before this unit` line in DECISIONS.md, left out of `tests`.
+When your unit changes behaviour a journey asserts, update that journey in the same commit, and name the old and new behaviour in the acceptance proof.
+When it adds a path `journeys.md` says gets a journey (a sub-feature's main path, money, permissions, sign-in, data loss), add the journey in the same commit.
+A fix round for a defect on a user path adds the assertion that catches it to the journey first, red on the old code, then fixes the code.
+A journey your change turns red without meaning to is a regression to fix; never edit a journey to turn it green when your unit did not mean to change that behaviour.
+A journey in another repo that your unit's intended change turns red is a `<id> - follow-up for <repo>: journey <file> asserts <old>, now <new>` line in DECISIONS.md, not an edit there; leave it out of `tests` and name it in `journeys`.
+A flaky journey is never skipped by the flaky-test rule of "Verify once": one line in `FLAKY.md` and `<id> - follow-up for <repo>: flaky journey <file>, cause so far <what>` in DECISIONS.md.
 
 ## Gates
 
@@ -87,11 +101,12 @@ One screen, this shape, nothing else:
 - shipped: one line, what now works end to end
 - blocked_reason: only when blocked
 - shape: the organizing structure you chose, one line
-- tests: the exact targeted commands and pass or fail
+- tests: the exact targeted commands, one per line, runnable from the repo root, and pass or fail
 - acceptance: each acceptance box of the unit (the ticket's, or its fix round's) in file order: `proven` with its proof (the command and result, or the screenshot path), or `open` with what is missing; grind ticks only the proven ones
 - ui_gate: `pass` with viewports checked, `fail` with what is wrong, or `n/a`
 - perf: `baseline -> treatment` with the metric, or `n/a`
 - decisions: count of lines you added to DECISIONS.md, one line each
 - copies_left: when the unit unifies a rule, each place still computing it its own way and why, or none
+- journeys: each journey file you ran, changed or added, with `ran`, `changed: <old -> new behaviour>`, `added`, `red before this unit` or `red, expected until <repo> follows up`; or `none yet` when the project has no journeys
 - flaky: tests you skipped, or none
 - alternatives: only when the brief says arena run, the other shapes you considered and why you rejected each, at most 5 lines
