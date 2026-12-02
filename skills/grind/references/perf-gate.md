@@ -35,9 +35,3 @@ The implementer fills all four in the ticket file under a `## Perf` heading befo
 - Treatment crosses the fail line and you can fix it without changing behaviour: fix it, re-measure, record both runs.
 - Treatment crosses the fail line and fixing it would change behaviour or scope: return `blocked`.
   Accepting a budget miss is a business question for the user, never a default.
-
-## Why
-
-The `multi-phase-plan` playbook treats a PR as verified only when its unit, live and perf boxes are all checked, with the trunk baseline measured first.
-Grind used to push all perf checks to the final gate, so a regression introduced in wave 1 surfaced only after every later ticket built on top of it, and the culprit was hard to find.
-A per-ticket probe that is scoped to one package keeps verify-once cheap and catches the regression at the ticket that caused it.

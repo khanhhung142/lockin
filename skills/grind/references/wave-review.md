@@ -1,7 +1,7 @@
 # Wave review
 
 An independent check of the wave that just merged, run by the orchestrator before the next wave starts.
-It checks only what this wave changed and what that change can break (decided 2026-11-20): first the blast radius of each implementer's work, then a real retest of exactly those places.
+It checks only what this wave changed and what that change can break: first the blast radius of each implementer's work, then a real retest of exactly those places.
 It is not a fixed screenshot matrix and not a tour of the whole app.
 
 ## Secrecy
@@ -17,7 +17,7 @@ Implementers must not know a review follows, so they prove their work as if nobo
 
 ## Sizing (orchestrator, before spawning)
 
-The review's depth is a judgement per wave, made by you before you spawn the reviewer (decided 2026-11-23): one run reviewed a one-line fix on the same 16-cell matrix (2 viewports x 2 themes x 2 font scales x 2 orientations) as a new feature, and the reviews took as long as the builds.
+The review's depth is a judgement per wave, made by you before you spawn the reviewer.
 Read the wave's merge diffs and the implementers' results, then size the review from:
 
 - **Size and kind of change**: a new screen or flow, a shared component, or a core path (the product's speed budget, money, security, data) earns a wide review; a contained fix or copy change earns its own items plus direct regressions.
@@ -64,14 +64,14 @@ Report shape (`wave-<n>.md`):
 
 ## Orchestrator, after the report
 
-Findings never become new tickets (decided 2026-11-22): a run that filed a fix ticket per finding chained seven fix tickets on one component, each fix reviewed and refiled, about 9 hours for pixel edges.
+Findings never become new tickets.
 
 - **`bug` on code this wave wrote: fix it inside this wave.** Append the defects under `## Fix round` in the original ticket, launch one implementer on that ticket (same brief, pointing at the fix round), merge, recheck its `tests` (`grind.sh recheck --fresh`), and stamp the new SHA in the ticket. The next wave waits for it.
-  Before writing the fix round's Expected, open the code that decides the defect and list every case it can take (each enum value or branch, for example every reason a call can reach no AI provider); Expected covers each case, or names those left as a question for the human. A fix round that named only the reason the reviewer saw was rebuilt, re-reviewed, and still went to the human for the other two.
+  Before writing the fix round's Expected, open the code that decides the defect and list every case it can take (each enum value or branch, for example every reason a call can reach no AI provider); Expected covers each case, or names those left as a question for the human.
   A `bug` on a user path also asks, in the fix round, for the journey assertion that catches it, red on the old code first (`journeys.md` "When they disagree"): into the journey that missed it, or a new journey when the path is one `journeys.md` says gets one.
   When the defect is two places disagreeing on one value, write the fix round as the rule and its owner (`every place that shows <value> takes it from <owner>; the old copies go`), with the places found so far as examples, and read the implementer's `copies_left` before merging.
   Review the fix round once, limited to its diff. A `bug` still left after that one round sets the ticket `needs-human` with the defect in the file; never run a second fix round on your own. `polish` from that re-review goes to `POLISH.md`.
-- **`polish` on code this wave wrote: append it to `.scratch/<feature>/POLISH.md`** (one numbered entry per defect: ticket, what, steps, evidence path, expected). It runs once, as one ticket, in the final gates (drive step 5).
+- **`polish` on code this wave wrote: append it to `.scratch/<feature>/POLISH.md`** (one numbered entry per defect: ticket, what, steps, evidence path, expected). It runs once, as one ticket, in the final gates' fix wave (grind step 5.4).
   When you create `POLISH.md`, end it with a `## Cleanup` section (the template below); the polish ticket is not done until every line of it is done or marked `kept: <reason>`.
 - **An older defect seen on the way** follows the grind "Scope" rule: `needs-triage`, asked at the end of the run.
 - The final `POLISH.md` ticket is reviewed once; whatever is left is reported to the human, never refiled.

@@ -64,7 +64,7 @@ Write `SKILL.md` with frontmatter (`name: verify-<app>` and a `description` that
   Never kill by process name; kill the PIDs this run recorded.
   Never stop an instance the run reused instead of starting.
   Cleanup removes instances and scratch state, never the evidence, and never shared-infra containers or volumes.
-- **Journeys**: the runner `scripts/journeys.sh <path>...` (paths from the project folder, as the map writes them), which always launches a slot and database of its own and never reuses a running instance, runs each journey from the checkout `VERIFY_<REPO>_DIR` names, sets `JOURNEY_RUN_ID`, cleans up and exits non-zero on any red; how to run one journey, a feature's journeys (from its `Journeys:` line), and all of them (`FULL=1`, which the `test-guard` hook requires).
+- **Journeys**: the runner `scripts/journeys.sh` exactly as `journeys.md` "Where journeys live" specifies; show how to run one journey, a feature's, and all (`FULL=1`).
   The rules for what journeys cover, where they live and how they split the work with agent verify are in `~/.claude/skills/scout/references/journeys.md`; link it, do not copy it.
 - **Helpers**: every script the skill ships is executable, and its invocation is shown in the skill body.
   A helper the reader has to reverse-engineer is not a helper.
@@ -82,12 +82,10 @@ The map is the repo's maintained verification source; a proof that drives one co
 
 ## 3b. Write the journeys
 
-For every feature file, write the journeys `references/journeys.md` asks for ("What gets a journey"), in the repo that owns the surface each starts from, under `journeys/`, with that repo's test tools and a journey-only config.
-Follow its writing rules: elements by role and name, data the journey makes with run-unique names, waits on visible state, no sleeps, retries 0.
+For every feature file, write the journeys `references/journeys.md` asks for, following its "Where journeys live" and writing rules.
 Name them on the feature file's `Journeys:` line.
 In a single-repo project they are committed with the skill on the `chore/verify-<app>` branch; in a multi-repo project each repo's journeys are their own commit on a `chore/journeys` branch off that repo's base branch, never pushed without the user's go.
 Prove them in step 4 with those branches checked out, but leave the map's `Journeys:` lines out of the map until the journeys are on every base branch (the user merges them): before that, implementers cut from the base branch would be told to run files they do not have.
-A journey that needs a precondition the seed lacks is not weakened: it fails, and the reason goes in the feature's `Gotchas` until the seed has it.
 
 ## 4. Prove the generated skill before handing it over
 

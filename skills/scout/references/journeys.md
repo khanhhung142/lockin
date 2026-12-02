@@ -23,7 +23,7 @@ It still looks at the screens a journey passes through when the change touches h
 
 - The main path of each sub-feature in the feature map.
 - Every path that moves money, grants or checks permissions, signs in, or can lose data.
-- Every defect agent verify found on a user path, once fixed: the journey that would have caught it (see "When they disagree").
+- Every defect agent verify found on one of the paths above, once fixed: the assertion that would have caught it (see "When they disagree").
 
 A journey asserts the observable end state (what the user sees, what the caller gets back, the stored side effect read through the product) and nothing about how the code got there.
 
@@ -50,7 +50,7 @@ A journey asserts the observable end state (what the user sees, what the caller 
 ## Flaky journeys
 
 A journey that fails once and passes on a rerun is a defect, not noise, and is never skipped quietly.
-It gets one line in the feature dir's `FLAKY.md` and a `needs-triage` ticket with the cause found so far; an implementer asks for that ticket with a `follow-up for <repo>` line in `DECISIONS.md` instead of filing it.
+It gets one line in the feature dir's `FLAKY.md` and a `needs-triage` ticket with the cause found so far.
 Quarantine it (the test tool's skip, with the ticket number in the reason) only when the cause is outside the work at hand; every report that runs all journeys lists the quarantined ones.
 
 ## When they disagree
@@ -70,7 +70,6 @@ The journey is the record of what the product promises, and a disagreement is re
 
 ## When two changes touch the same journey
 
-- One file per journey keeps unrelated changes apart: two tickets that add journeys to one feature touch different files and run in parallel.
 - Two tickets that change the behaviour one journey asserts are two builds on one assumption, so they never run side by side: one waits until the other has merged.
 - A merge conflict in a journey is resolved by behaviour, not by side: the merged journey asserts both intended changes, and the merged branch runs it before the ticket is done.
 - A ticket edits only the journeys whose behaviour it changes, and first runs its features' journeys on the tip it starts from.
@@ -78,17 +77,6 @@ The journey is the record of what the product promises, and a disagreement is re
   A journey its own change turns red without meaning to is a regression it fixes.
 - A ticket whose intended change turns red a journey in another repo cannot edit that repo: the journey's update is a ticket in the owning repo, blocked by the change.
   Until that ticket merges, the journey is expected red: it is left out of the changing ticket's tests and named in its report, and nothing else may be red.
-  Every journey is green before the final gates start.
-
-## When journeys run
-
-| Who | Runs | When |
-| --- | --- | --- |
-| A ticket's builder | its features' journeys, on the tip before the change, then after it | before reporting; the orchestrator reruns the same commands on the merged branch |
-| Final gate | every journey, `FULL=1` | in the verify step, then again with the full suites on the final code |
-| Rescout | every journey on the base branches | in the live pass, before driving by hand |
-
-A red journey on the base branch with no ticket that changed its behaviour is a product regression: a `needs-triage` ticket with the run's output, never a journey edit.
 
 ## A project without journeys yet
 

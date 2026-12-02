@@ -23,7 +23,6 @@ A project folder that is itself a git repo is the single-repo case: everything b
 
 - Every ticket carries one `**Repo:** <repo-dir>` line and touches only that repo.
   A ticket that needs two repos is split before the run (technical decision, log it in `DECISIONS.md`), with the consumer ticket `Blocked by` the provider ticket.
-- `grind.sh check <feature-dir>` fails on a missing, unknown or multi-valued `Repo:`; run it in step 1 and fix the tickets before any wave.
 - A change to a contract (proto, OpenAPI, event schema, shared DB schema, shared library) is its own ticket in the repo that owns the contract, and the consumers are blocked by it.
   The wave checkpoint's blocking first steps list it.
 - Contracts change backward-compatibly, so each repo's MR can merge on its own, provider first.
@@ -33,7 +32,6 @@ A project folder that is itself a git repo is the single-repo case: everything b
 - Create the integration branch in each touched repo before the first wave (`grind.sh repos <feature-dir>` lists them).
 - Each implementer's brief names its repo; it creates its worktree inside that repo, at `<project>/.worktrees/<repo>/<NN>-<slug>`, off that repo's integration branch.
 - Disjoint repos are independent workstreams by construction; two tickets in the same repo follow the normal shared-file rules.
-- Repos a ticket does not change run once, at their checked-out commit, and every implementer of the wave shares that instance (implementer `Infra`); only the repo under change is built from the worktree.
 - Merge each finished ticket into its own repo's integration branch.
   Ticket status lives in the ticket file on disk; it is committed only when `.scratch/` sits inside a git repo.
 - Resume reads ticket statuses plus `git log feature/<feature>` in every touched repo.
@@ -47,8 +45,6 @@ In the order of SKILL.md step 5: review, spec coverage and verification first, t
 - Spec coverage: one `spec-auditor` that gets every touched repo and its integration branch.
 - Verification: the project's `verify-<project>` skill at `<project>/.agents/skills/`, with every touched repo checked out at its integration branch.
   Verifying one repo alone is not a pass for a cross-repo feature.
-- Journeys (`~/.claude/skills/scout/references/journeys.md`) live in the repo that owns the surface each starts from, so a ticket's intended change can turn red a journey in another repo: that journey's update is a ticket in the owning repo, blocked by the change; the journey is expected red only until it merges, and the final gates wait for every journey to be green.
-- Full suite (`FULL=1`): once per touched repo, on its integration branch, after the fix wave.
 
 ## Shipping
 

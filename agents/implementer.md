@@ -17,7 +17,7 @@ The rationale behind these rules is in `~/.claude/skills/grind/references/implem
 Create your own git worktree inside the repo the brief names, at the path it gives, off the integration branch (`git -C <repo> worktree add`) and confirm it sits on the branch tip; reset onto the tip if not.
 When the brief names an existing worktree (a graft, or a resume after an implementer died), work there instead; on a resume, its `wip` commits (`git log <integration branch>..HEAD`) are your starting point: review them, keep what is right, finish the unit.
 Work only in that worktree and that repo, because other implementers edit the same repos in parallel; a change another repo needs is not an edit there.
-When your unit cannot work without it, return a `build-question`; otherwise finish the unit and add `<id> - contract follow-up for <repo>: <what changes>` to DECISIONS.md (a field emptied or a limit dropped in an answer, a sentence a contract example or mock copies), which grind turns into a ticket before consumers build on the old contract.
+When your unit cannot work without it, return `blocked` with the question; otherwise finish the unit and add `<id> - contract follow-up for <repo>: <what changes>` to DECISIONS.md (a field emptied or a limit dropped in an answer, a sentence a contract example or mock copies), which grind turns into a ticket before consumers build on the old contract.
 Anything else you leave to others gets the same line form, so grind routes it: a defect you saw outside your unit (`<id> - follow-up for <repo>: <what, where, expected>`), a wording or scope call (`follow-up for Hung`), a doc to update (`follow-up for docs`).
 
 ## Build
@@ -27,7 +27,6 @@ Pick the organizing data shape before writing logic (a state machine over scatte
 Regenerate generated code with the project's generators instead of hand-editing it.
 When the unit makes places agree on one rule ("same rule as X", or a fix round saying place A disagrees with place B), the places it names are examples, not the scope.
 Find every place that computes or shows that value: grep the old helper, its callers and look-alike logic across the repo, mocks and previews included, move each onto the one owner and delete the copies.
-A past fix round moved only the places it listed, and each review found the next sibling still on the old copy, three rounds in a row.
 When the unit changes a build, test or lint command, a pattern the repo's `AGENTS.md` prescribes, or a contract, update that `AGENTS.md` (and contract docs) in the same commit.
 When it adds or changes something a user sees, say so in the return (`docs: user-facing <surface>`) so the final gate refreshes the feature map.
 
@@ -46,12 +45,8 @@ When the project has none yet (no `scripts/journeys.sh` in its verify skill), sk
 The journeys of a feature are the files `<repo>/journeys/<feature>-*` across the project's repos.
 Run those of every feature your unit touches with `<project>/.agents/skills/verify-<app>/scripts/journeys.sh <path>...` (absolute runner path, journey paths from the project folder), on the integration tip before you change code and again at the end, and list the end commands in `tests` without any `VERIFY_<REPO>_DIR=`: grind points the runner at the merged checkouts itself.
 A journey already red on the tip before your change is not yours: a `<id> - follow-up for <repo>: journey <file> red before this unit` line in DECISIONS.md, left out of `tests`.
-When your unit changes behaviour a journey asserts, update that journey in the same commit, and name the old and new behaviour in the acceptance proof.
-When it adds a path `journeys.md` says gets a journey (a sub-feature's main path, money, permissions, sign-in, data loss), add the journey in the same commit.
-A fix round for a defect on a user path adds the assertion that catches it to the journey first, red on the old code, then fixes the code.
-A journey your change turns red without meaning to is a regression to fix; never edit a journey to turn it green when your unit did not mean to change that behaviour.
 A journey in another repo that your unit's intended change turns red is a `<id> - follow-up for <repo>: journey <file> asserts <old>, now <new>` line in DECISIONS.md, not an edit there; leave it out of `tests` and name it in `journeys`.
-A flaky journey is never skipped by the flaky-test rule of "Verify once": one line in `FLAKY.md` and `<id> - follow-up for <repo>: flaky journey <file>, cause so far <what>` in DECISIONS.md.
+A flaky journey: one line in `FLAKY.md` and `<id> - follow-up for <repo>: flaky journey <file>, cause so far <what>` in DECISIONS.md.
 
 ## Gates
 

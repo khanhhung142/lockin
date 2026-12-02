@@ -2,7 +2,7 @@
 
 Adversaries on different models try to break the integration branch.
 A finding survives only when a command proves it.
-This runs in the final gate, after the full suite and before spec-coverage.
+In grind it runs in final-gate step 1, beside `code-review`.
 
 `code-review` still runs too: it judges the diff against coding standards and the spec, which needs no repro.
 Spar covers what a same-model reading misses: behaviour that is wrong at runtime.

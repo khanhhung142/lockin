@@ -1,6 +1,6 @@
 # Spec phase - harden before you drive
 
-Most "missed requirement" failures are born before Grind runs: in a spec built on a misunderstood core concept, or on sources that contradict each other. Drive faithfully builds whatever the spec says - so the spec is where to spend the care. This is guidance for the `/to-spec` + `/to-tickets` step; it does not replace those skills, it sharpens how you use them.
+Most "missed requirement" failures are born before Grind runs: in a spec built on a misunderstood core concept, or on sources that contradict each other. Grind faithfully builds whatever the spec says - so the spec is where to spend the care. This is guidance for the `/to-spec` + `/to-tickets` step; it does not replace those skills, it sharpens how you use them.
 
 ## 1. Lock the core concept's behaviour first
 
@@ -10,7 +10,7 @@ Use the `tactics` skill on the **core behaviour specifically**: "when X happens,
 
 ## 2. Collapse conflicting sources into one spec
 
-The past runs shipped a 5-tier precedence stack (ADRs > docs > spec > ticket, plus wireframe-wins-over-spec) with known live contradictions (e.g. frontend guide vs ADR-0002 on where notices appear). Every contradiction handed to a subagent is a coin-flip on which it follows.
+Every contradiction handed to a subagent is a coin-flip on which it follows.
 
 Resolve contradictions **at spec time**, with the user, into a single authoritative spec. The spec is the one source of truth the tickets derive from. If a source doc is wrong, fix it or mark it superseded - don't leave two live truths.
 
@@ -24,7 +24,7 @@ Carry this distinction into the tickets (the implementer brief enforces it at bu
 
 ## 4. UI is a first-class requirement, captured here
 
-In the past runs UI philosophy (minimal-text, 3-second comprehension, red-box push) and information architecture (drill-through by entity) were injected by the user mid-session, not captured by the spec template. Capture them in the spec:
+Capture the UI philosophy and the information architecture in the spec:
 
 - the UI principles the screens must honour;
 - the screen list / IA, with which detail lives on the main view vs a drill-through;
@@ -37,4 +37,4 @@ Thin or absent UI acceptance criteria are why UI shipped cluttered and incomplet
 A spec written from the contract, the ADRs and memory describes the system as it was. Before Gate 2, check two things on the base branch:
 
 - **Every existing thing the spec names** (a screen element, field, dialog, endpoint, job): open the code that renders or serves it, not a contract description or an older doc, and confirm it is there. A story built on a price list picker the console had removed months earlier sent its ticket to `needs-human` mid-run.
-- **Every new precedence or resolve rule, walked through existing data**: rows that already hold a value, and rows whose current source stops providing it later. Each outcome must match every user story. A resolve order that "never changes an existing price" still let a third-party source replace an official price once the official source dropped the model; a wave review found it, and it cost a decision, a fix ticket and a second fix after interrogate.
+- **Every new precedence or resolve rule, walked through existing data**: rows that already hold a value, and rows whose current source stops providing it later. Each outcome must match every user story. A resolve order that "never changes an existing price" still let a third-party source replace an official price once the official source dropped the model; a wave review found it, and it cost a decision, a fix ticket and a second fix after spar.

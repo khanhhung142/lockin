@@ -16,6 +16,9 @@ Change the environment so a change that looks right from one file is right for t
 - `/replay grind <feature>`: every session of a grind run, plus `.scratch/<feature>/` (DECISIONS.md, FLAKY.md, WAVES.md, spar findings, ticket files).
 - `/replay --since <2w>`: every session in the window for the current workspace. This is the mode that finds repeat mistakes.
 - `/replay correction`: the correction the user just gave in this session, plus earlier sessions with the same mistake (`session_search` or grep the session logs).
+- `/replay trends`: the monthly check that the harness shrinks as models improve.
+  Run `scripts/session-trends.py --telegram` (prompts and agent hours per day, P50/P90 turn length, steady projects, lockin pack size), then a prune pass over the lockin pack: text one file repeats from another, history and "a past run did X" stories, and rules whose mistake no session of the last two months repeated.
+  Apply the first two; list the rules, and the `genre` playbooks `genre.sh report` shows unused for two months, for the user to delete.
 - `report` after any of the above: present findings only, apply nothing.
   Only the user asks for `report`; every automatic run applies.
 
