@@ -53,15 +53,15 @@ Single-owner work (a bug, a refactor, a perf issue, an investigation) skips the 
 | `lockin` | Sticky mode and router; every message goes through the flow above. |
 | `warmup` | One-time project setup: project and repo `AGENTS.md`, glossary and ADRs, shared-infra DB seed, a `verify-<project>` skill, `design-rules.md`. |
 | `tactics` | Shapes a plan or feature with the user, one round of questions at a time, each with a recommended answer. |
-| `grind` | Resumable multi-ticket orchestrator: waves, worktrees, verify-once, UI and perf gates, arena, spar, spec coverage, replay report. |
+| `grind` | Resumable multi-ticket orchestrator: waves, worktrees, per-ticket recheck, UI and perf gates, arena, spar, spec coverage, replay report. |
 | `playbook` | 23 step-by-step playbooks for single-owner work, with usage logging for pruning (`playbook.sh report`). |
 | `replay` | Mines sessions for repeated mistakes and fixes each at the highest level that works. |
 | `lore` | Why something is the way it is, cited from commits, MRs, ADRs and decision logs. |
 | `quickscope` | How a feature behaves in a given case, answered fast from the deployed code, with a paste-ready reply for the asker. |
 | `splash` | What a change could break outside its diff, with the one safety fact proven by running code. |
 | `spar` | Adversaries on different models try to break a change; a finding survives only when a command proves it. |
-| `scout` | Generates a project `verify-<app>` skill that drives the real app, plus a feature map. |
-| `rescout` | Keeps the verify skill and feature map honest; runs scoped after a grind and fully every week. |
+| `scout` | Generates a project `verify-<app>` skill that drives the real app, plus a feature map and scripted journeys (regression on the real stack, beside agent verify). |
+| `rescout` | Keeps the verify skill, feature map and journeys honest; runs scoped after a grind and fully every week. |
 | `ref` | Turns prose rules (AGENTS.md, docs, design rules) into fast deterministic tests or lint rules. |
 
 Building blocks the skills above call:
@@ -83,7 +83,7 @@ Building blocks the skills above call:
 | Path | What |
 | --- | --- |
 | `agents/` | Named subagents the skills spawn: `implementer`, `adversary`, `judge`, `claim-checker`, `source-reader`, `spec-auditor`. |
-| `hooks/test_guard.py` | Blocks whole-suite test runs unless prefixed with `FULL=1`. |
+| `hooks/test_guard.py` | Blocks whole-suite test runs (every journey included) unless prefixed with `FULL=1`, and full suites started side by side. |
 | `hooks/mr_guard.py` | Blocks pushes and MRs into `main`/`master`. |
 | `hooks/worktree_guard.py` | Blocks `git -C <repo> worktree add <relative path>`, which would land the worktree inside the repo. |
 | `hooks/checkout_guard.py` | Blocks branch switches in a repo's main checkout; agents read other branches with `git show` or a worktree. |
