@@ -89,7 +89,7 @@ Building blocks the skills above call:
 | `hooks/checkout_guard.py` | Blocks branch switches in a repo's main checkout; agents read other branches with `git show` or a worktree. |
 | `hooks/disk_guard.py` | Blocks `go clean -cache/-modcache` and deleting `~/Library/Caches/go-build` or `~/go/pkg/mod`. |
 | `hooks/lockin_mode.py` | Keeps `/lockin` sticky in Claude Code. |
-| `pi/extensions/lockin` | pi: the `subagent` tool (single, parallel, chain; a model per agent) and sticky `/lockin`. |
+| `pi/extensions/lockin` | pi: the `subagent` tool (single, parallel, chain; a model per agent) and sticky `/lockin`, which inlines the lockin skill, the playbook rules and the docs check on activation so turning it on costs one model call. |
 | `pi/extensions/guards.ts` | pi: runs the five guard hooks before every bash call, like Claude Code and Cursor. |
 | `pi/extensions/questionnaire.ts` | pi: the `questionnaire` tool (options UI, tabs, returns "no answer" after `timeoutMinutes`); grind asks blocking questions through it. |
 | `install.sh` | Symlinks everything into `~/.claude`, `~/.pi/agent`, `~/.cursor` and `~/.agents/hooks`, and wires the hooks. |

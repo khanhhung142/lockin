@@ -8,11 +8,11 @@ disable-model-invocation: true
 
 Lockin mode stays on for the rest of the session until the user types `/lockin off`.
 While it is on, route every message through the table below, run the routed skill or playbook step by step, and stop at each gate for the user.
-The rules every route follows (questions, reversible vs irreversible, subagents, verify on the real surface, targeted tests, infra, numbers, root causes, candor) are the "Rules for every playbook" section of `~/.claude/skills/genre/SKILL.md`; read it once when lockin mode turns on.
+The rules every route follows (questions, reversible vs irreversible, subagents, verify on the real surface, targeted tests, infra, numbers, root causes, candor) are the "Rules for every playbook" section of `~/.claude/skills/genre/SKILL.md`; read it once when lockin mode turns on, unless the activation message already includes it (pi inlines it).
 
 ## Turning it on
 
-Run `node ~/.claude/skills/warmup/scripts/check-project-docs.mjs <project folder>` once.
+Run `node ~/.claude/skills/warmup/scripts/check-project-docs.mjs <project folder>` once; in pi the activation message already carries its output, so use that instead.
 `FAIL` lines are wrong facts in the docs: fix them first when the fix is technical (a moved path), ask the user when it is business (a branch).
 Mention `warn` lines in the first reply and offer the fix they name.
 

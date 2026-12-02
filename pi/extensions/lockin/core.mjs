@@ -460,18 +460,33 @@ export function reminderText(skillPath) {
 	return `LOCKIN MODE ACTIVE. Route this message per the lockin skill (${skillPath}): classify, log, follow the playbook or /grind, todo first.`;
 }
 
-export function activationText(skillPath) {
-	return `Lockin mode was just turned on for this session. Before doing anything else, use the read tool to load ${skillPath} in full; it defines the lockin workflow you must follow from now on.`;
+/**
+ * First-run text. Whatever the extension could prepare is inlined (`skillText`, `rulesText`, `docsCheck`),
+ * so turning lockin on costs no extra model round trips; without `skillText` the agent reads the path.
+ */
+export function activationText(skillPath, { skillText, rulesText, docsCheck } = {}) {
+	if (!skillText) {
+		return `Lockin mode was just turned on for this session. Before doing anything else, use the read tool to load ${skillPath} in full; it defines the lockin workflow you must follow from now on.`;
+	}
+	const parts = [
+		`Lockin mode was just turned on for this session. The lockin skill (${skillPath}) is below in full; it defines the workflow you must follow from now on, so do not read it again.`,
+		`<lockin_skill>\n${skillText.trim()}\n</lockin_skill>`,
+	];
+	if (rulesText) parts.push(`The "Rules for every playbook" section it tells you to read is included too, so do not read it either.\n\n<playbook_rules>\n${rulesText.trim()}\n</playbook_rules>`);
+	if (docsCheck) parts.push(`The "Turning it on" docs check already ran; its output is below, so do not run it again.\n\n<docs_check>\n${docsCheck.trim()}\n</docs_check>`);
+	return parts.join("\n\n");
 }
 
-/**
- * Text to inject before a user-started run, or undefined.
- * `state` = { enabled, pendingActivation }; only runs started by a user message get it.
- */
-export function injectionFor(state, messageType, skillPath) {
+/** The "## Rules for every playbook" section of the genre skill, up to the next "## " heading. */
+export function rulesSection(genreSkillText) {
+	const m = String(genreSkillText ?? "").match(/^## Rules for every playbook\n[\s\S]*?(?=^## |(?![\s\S]))/m);
+	return m ? m[0].trim() : "";
+}
+
+export function injectionFor(state, messageType, skillPath, inline) {
 	if (!state.enabled || messageType !== "user") return undefined;
 	const parts = [];
-	if (state.pendingActivation) parts.push(activationText(skillPath));
+	if (state.pendingActivation) parts.push(activationText(skillPath, inline));
 	parts.push(reminderText(skillPath));
 	return parts.join("\n\n");
 }

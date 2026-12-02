@@ -74,32 +74,34 @@ test("lockin mode: on with task, sticky reminder, off", async () => {
 	const h = harness();
 	const ctx = h.ctx();
 	h.handlers.session_start({}, ctx);
-	assert.equal(h.handlers.before_agent_start({ messageType: "user", prompt: "hi" }), undefined);
+	assert.equal(h.handlers.before_agent_start({ messageType: "user", prompt: "hi" }, { cwd: home }), undefined);
 
 	await h.commands["lockin"].handler("fix the login bug", ctx);
 	assert.deepEqual(h.entries.at(-1).data, { enabled: true });
 	assert.deepEqual(h.sent, [{ text: "fix the login bug", opts: undefined }]);
 	assert.equal(h.status.lockin, "lockin");
 
-	const first = h.handlers.before_agent_start({ messageType: "user", prompt: "fix the login bug" });
+	const first = h.handlers.before_agent_start({ messageType: "user", prompt: "fix the login bug" }, { cwd: home });
 	assert.equal(first.message.customType, "lockin-reminder");
 	assert.equal(first.message.display, false);
-	assert.match(first.message.content, /use the read tool to load .*skills\/lockin\/SKILL\.md/);
+	assert.match(first.message.content, /<lockin_skill>\n---\nname: lockin\n[\s\S]*<\/lockin_skill>/);
+	assert.match(first.message.content, /<playbook_rules>\n## Rules for every playbook\n/);
+	assert.match(first.message.content, /<docs_check>\n[\s\S]*<\/docs_check>/);
 	assert.match(first.message.content, /LOCKIN MODE ACTIVE/);
 
-	const second = h.handlers.before_agent_start({ messageType: "user", prompt: "next" });
+	const second = h.handlers.before_agent_start({ messageType: "user", prompt: "next" }, { cwd: home });
 	assert.doesNotMatch(second.message.content, /just turned on/);
 	assert.match(second.message.content, /^LOCKIN MODE ACTIVE\. Route this message per the lockin skill \(.*SKILL\.md\): classify, log, follow the playbook or \/grind, todo first\.$/);
 	assert.equal(h.handlers.before_agent_start({ messageType: "custom", message: {} }), undefined);
 
 	// Re-running /lockin while on does not ask for another skill read.
 	await h.commands["lockin"].handler("another task", ctx);
-	assert.doesNotMatch(h.handlers.before_agent_start({ messageType: "user" }).message.content, /just turned on/);
+	assert.doesNotMatch(h.handlers.before_agent_start({ messageType: "user" }, { cwd: home }).message.content, /just turned on/);
 
 	await h.commands["lockin"].handler("off", ctx);
 	assert.deepEqual(h.entries.at(-1).data, { enabled: false });
 	assert.equal(h.status.lockin, undefined);
-	assert.equal(h.handlers.before_agent_start({ messageType: "user", prompt: "x" }), undefined);
+	assert.equal(h.handlers.before_agent_start({ messageType: "user", prompt: "x" }, { cwd: home }), undefined);
 });
 
 test("lockin mode: no task just arms it; resume restores it; busy agent gets followUp", async () => {
@@ -112,7 +114,7 @@ test("lockin mode: no task just arms it; resume restores it; busy agent gets fol
 	const resumed = harness();
 	resumed.handlers.session_start({}, resumed.ctx({ branch: [{ type: "custom", customType: "lockin-mode", data: { enabled: true } }] }));
 	assert.equal(resumed.status.lockin, "lockin");
-	assert.match(resumed.handlers.before_agent_start({ messageType: "user" }).message.content, /just turned on/);
+	assert.match(resumed.handlers.before_agent_start({ messageType: "user" }, { cwd: home }).message.content, /just turned on/);
 
 	const busy = harness();
 	await busy.commands["lockin"].handler("task while busy", busy.ctx({ isIdle: () => false }));
@@ -120,7 +122,7 @@ test("lockin mode: no task just arms it; resume restores it; busy agent gets fol
 
 	const viaSkill = harness();
 	viaSkill.handlers.input({ text: "/skill:lockin do x" }, viaSkill.ctx());
-	const injected = viaSkill.handlers.before_agent_start({ messageType: "user" }).message.content;
+	const injected = viaSkill.handlers.before_agent_start({ messageType: "user" }, { cwd: home }).message.content;
 	assert.doesNotMatch(injected, /just turned on/, "skill command already loads the skill");
 	assert.match(injected, /LOCKIN MODE ACTIVE/);
 });

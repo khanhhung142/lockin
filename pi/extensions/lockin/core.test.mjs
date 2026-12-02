@@ -233,4 +233,16 @@ test("lockin: args, entries, injection", () => {
 	assert.match(first, /^Lockin mode was just turned on/);
 	assert.match(first, /use the read tool to load \/repo\/skills\/lockin\/SKILL.md/);
 	assert.match(first, /LOCKIN MODE ACTIVE/);
+	const inlined = core.injectionFor({ enabled: true, pendingActivation: true }, "user", skill, { skillText: "# Lockin mode\nRULES\n" });
+	assert.match(inlined, /<lockin_skill>\n# Lockin mode\nRULES\n<\/lockin_skill>/);
+	assert.match(inlined, /do not read it again/);
+	assert.doesNotMatch(inlined, /use the read tool/);
+	const genre = "# Genre\n\n## Playbooks\nT\n\n## Rules for every playbook\n\n- R1\n- R2\n\n## Skills\nX\n";
+	assert.equal(core.rulesSection(genre), "## Rules for every playbook\n\n- R1\n- R2");
+	assert.equal(core.rulesSection("## Rules for every playbook\n- last section\n"), "## Rules for every playbook\n- last section");
+	assert.equal(core.rulesSection("no rules"), "");
+	const both = core.injectionFor({ enabled: true, pendingActivation: true }, "user", skill, { skillText: "S", rulesText: core.rulesSection(genre), docsCheck: "docs ok\n" });
+	assert.match(both, /<playbook_rules>\n## Rules for every playbook\n\n- R1\n- R2\n<\/playbook_rules>/);
+	assert.match(both, /<docs_check>\ndocs ok\n<\/docs_check>/);
+	assert.doesNotMatch(inlined, /docs_check/);
 });

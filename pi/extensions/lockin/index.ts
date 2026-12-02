@@ -14,7 +14,7 @@
  * Guards (test_guard, mr_guard) live in ../guards.ts, not here.
  */
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
@@ -29,6 +29,8 @@ import * as core from "./core.mjs";
 const REPO_ROOT = path.resolve(path.dirname(fs.realpathSync(fileURLToPath(import.meta.url))), "../../..");
 const LOCKIN_AGENTS_DIR = path.join(REPO_ROOT, "agents");
 const SKILL_PATH = path.join(REPO_ROOT, "skills", "lockin", "SKILL.md");
+const GENRE_SKILL_PATH = path.join(REPO_ROOT, "skills", "genre", "SKILL.md");
+const DOCS_CHECK = path.join(REPO_ROOT, "skills", "warmup", "scripts", "check-project-docs.mjs");
 const USER_AGENTS_DIR = path.join(os.homedir(), ".pi", "agent", "agents");
 const MODELS_CONFIG = path.join(os.homedir(), ".agents", "lockin", "models.json");
 const DEPTH_ENV = "LOCKIN_SUBAGENT_DEPTH";
@@ -386,8 +388,19 @@ export default function (pi: ExtensionAPI) {
 		return { action: "continue" } as const;
 	});
 
-	pi.on("before_agent_start", (event) => {
-		const text = core.injectionFor(state, event.messageType, SKILL_PATH);
+	/** Everything the first lockin run would otherwise spend tool round trips on: the skill, the playbook rules, the docs check. */
+	const activationInline = (cwd: string) => {
+		const r = spawnSync("node", [DOCS_CHECK, cwd], { encoding: "utf8", timeout: 20_000 });
+		return {
+			skillText: fs.readFileSync(SKILL_PATH, "utf8"),
+			rulesText: core.rulesSection(fs.readFileSync(GENRE_SKILL_PATH, "utf8")),
+			docsCheck: r.error ? undefined : `${r.stdout ?? ""}${r.stderr ?? ""}`,
+		};
+	};
+
+	pi.on("before_agent_start", (event, ctx) => {
+		const inline = state.enabled && state.pendingActivation && event.messageType === "user" ? activationInline(ctx.cwd) : undefined;
+		const text = core.injectionFor(state, event.messageType, SKILL_PATH, inline);
 		if (!text) return undefined;
 		state.pendingActivation = false;
 		return { message: { customType: "lockin-reminder", content: text, display: false } };
