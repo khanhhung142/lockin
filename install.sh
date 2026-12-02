@@ -71,6 +71,7 @@ want = [("PreToolUse", "Bash", "python3 $HOME/.agents/hooks/test_guard.py --clau
         ("PreToolUse", "Bash", "python3 $HOME/.agents/hooks/mr_guard.py --claude"),
         ("PreToolUse", "Bash", "python3 $HOME/.agents/hooks/worktree_guard.py --claude"),
         ("PreToolUse", "Bash", "python3 $HOME/.agents/hooks/checkout_guard.py --claude"),
+        ("PreToolUse", "Bash", "python3 $HOME/.agents/hooks/disk_guard.py --claude"),
         ("UserPromptSubmit", None, "python3 $HOME/.agents/hooks/lockin_mode.py --claude")]
 for event, matcher, cmd in want:
     entries = hooks.setdefault(event, [])
@@ -87,7 +88,7 @@ if changed and not check: save(p, d)
 # Cursor: guards before shell commands.
 p = f"{H}/.cursor/hooks.json"; d = load(p) or {"version": 1, "hooks": {}}; changed = False
 b = d.setdefault("hooks", {}).setdefault("beforeShellExecution", [])
-for g in ("test_guard", "mr_guard", "worktree_guard", "checkout_guard"):
+for g in ("test_guard", "mr_guard", "worktree_guard", "checkout_guard", "disk_guard"):
     cmd = f"python3 {H}/.agents/hooks/{g}.py --cursor"
     if not any(h.get("command") == cmd for h in b):
         print(f"  {'MISSING' if check else 'added'} Cursor beforeShellExecution: {cmd}"); changed = True

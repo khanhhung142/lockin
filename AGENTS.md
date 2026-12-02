@@ -10,7 +10,7 @@ lockin is a set of instructions (skills), helper agents, safety hooks and small 
 A human types `/lockin <task>`, and the `lockin` skill decides which step comes next: plan (`tactics`), spec, tickets, build (`grind`), prove, ship, learn (`replay`).
 Agents may decide technical questions alone and log them; business questions (what users see, do or pay) always go to the user.
 Gates are points where the agent stops and waits for the user: behaviour confirmed, spec reviewed, go to build, go to push.
-Hooks stop the most expensive mistakes mechanically instead of trusting prose: whole-suite test runs, pushes to `main`, worktrees in the wrong place, branch switches in the user's checkout.
+Hooks stop the most expensive mistakes mechanically instead of trusting prose: whole-suite test runs, pushes to `main`, worktrees in the wrong place, branch switches in the user's checkout, deleting the Go caches.
 
 ## How the pieces connect
 

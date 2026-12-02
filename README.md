@@ -84,12 +84,13 @@ Building blocks the skills above call:
 | --- | --- |
 | `agents/` | Named subagents the skills spawn: `implementer`, `adversary`, `judge`, `claim-checker`, `source-reader`, `spec-auditor`. |
 | `hooks/test_guard.py` | Blocks whole-suite test runs (every journey included) unless prefixed with `FULL=1`, and full suites started side by side. |
-| `hooks/mr_guard.py` | Blocks pushes and MRs into `main`/`master`. |
+| `hooks/mr_guard.py` | Blocks pushes and MRs into `main`/`master`, including pushing a checked-out `main` as `HEAD`; a repo the user lands by direct merge opts out with `git config lockin.land merge`. |
 | `hooks/worktree_guard.py` | Blocks `git -C <repo> worktree add <relative path>`, which would land the worktree inside the repo. |
 | `hooks/checkout_guard.py` | Blocks branch switches in a repo's main checkout; agents read other branches with `git show` or a worktree. |
+| `hooks/disk_guard.py` | Blocks `go clean -cache/-modcache` and deleting `~/Library/Caches/go-build` or `~/go/pkg/mod`. |
 | `hooks/lockin_mode.py` | Keeps `/lockin` sticky in Claude Code. |
 | `pi/extensions/lockin` | pi: the `subagent` tool (single, parallel, chain; a model per agent) and sticky `/lockin`. |
-| `pi/extensions/guards.ts` | pi: runs the four guard hooks before every bash call, like Claude Code and Cursor. |
+| `pi/extensions/guards.ts` | pi: runs the five guard hooks before every bash call, like Claude Code and Cursor. |
 | `pi/extensions/questionnaire.ts` | pi: the `questionnaire` tool (options UI, tabs, returns "no answer" after `timeoutMinutes`); grind asks blocking questions through it. |
 | `install.sh` | Symlinks everything into `~/.claude`, `~/.pi/agent`, `~/.cursor` and `~/.agents/hooks`, and wires the hooks. |
 
