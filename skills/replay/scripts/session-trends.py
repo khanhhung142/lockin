@@ -39,7 +39,7 @@ def schedule(install, day=1, hour=9):
     with open(PLIST, "wb") as f:
         plistlib.dump({
             "Label": LABEL,
-            "ProgramArguments": [sys.executable, os.path.realpath(__file__), "--telegram", "--remind"],
+            "ProgramArguments": ["/usr/bin/env", "python3", os.path.realpath(__file__), "--telegram", "--remind"],
             "StartCalendarInterval": {"Day": day, "Hour": hour, "Minute": 0},
             "EnvironmentVariables": {"HOME": os.path.expanduser("~"), "PATH": os.environ.get("PATH", "/usr/bin:/bin")},
             "StandardOutPath": log, "StandardErrorPath": log,
