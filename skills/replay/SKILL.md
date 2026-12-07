@@ -18,8 +18,12 @@ Change the environment so a change that looks right from one file is right for t
   It starts with `~/.claude/skills/replay/scripts/recur.py`, which scores every logged class that carries a `Signature:` as STOPPED, BLOCKED-N or RECURRED (with session:line) and lists `replay/*` and `retro/*` branches nobody merged.
   A class that RECURRED moves one level up the ladder below, and an unmerged fix branch is merged or reported before anything new is built.
 - `/replay correction`: the correction the user just gave in this session, plus earlier sessions with the same mistake (`session_search` or grep the session logs).
+- `/replay ram`: the host keeps running out of memory or swapping.
+  Start from `node scripts/ram.ts report --since 14d`: GB-hours per owner (`agent:<project>`, `orphan:<project>`, `vm:qemu`, `vm:vz`, apps), who led while under pressure, and orphans alive an hour or more.
+  The samples come from `node scripts/ram.ts schedule` (every 5 minutes, report to Telegram every Monday); with no samples yet, schedule it and report what one `ram.ts sample` shows now.
+  Treat each heavy owner an agent started as a candidate class: an orphan whose tool should stop it, a VM sized past what the host can spare (a vz VM never gives back memory its guest once touched), a server one session spawns per copy.
 - `/replay trends`: the monthly check that the harness shrinks as models improve.
-  Run `scripts/session-trends.py --telegram` (prompts and agent hours per day, P50/P90 turn length, steady projects, lockin pack size), then a prune pass over the lockin pack: text one file repeats from another, history and "a past run did X" stories, and rules whose mistake no session of the last two months repeated.
+  Run `scripts/session-trends.py --telegram` and `node scripts/ram.ts report --since 30d` (prompts and agent hours per day, P50/P90 turn length, steady projects, lockin pack size), then a prune pass over the lockin pack: text one file repeats from another, history and "a past run did X" stories, and rules whose mistake no session of the last two months repeated.
   Apply the first two; list the rules, and the `genre` playbooks `genre.sh report` shows unused for two months, for the user to delete.
 - `report` after any of the above: present findings only, apply nothing.
   Only the user asks for `report`; every automatic run applies.

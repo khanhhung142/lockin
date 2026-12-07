@@ -68,6 +68,7 @@ Renaming them silently orphans existing data, so they kept their old names on pu
 | `~/.agents/lockin/retro/` | `replay` log and backups | Holds the existing change log and the backups used to revert. |
 | `~/.agents/lockin/maintain/` | `rescout/scripts/weekly.sh` logs | Existing weekly run logs. |
 | `lockin.rescout.<project>` | launchd label | Installed plists in `~/Library/LaunchAgents`. |
+| `lockin.ram-sample`, `lockin.ram-report`, `~/.agents/lockin/ram/` | launchd labels, samples | `replay/scripts/ram.ts schedule`; the report reads every past sample there. |
 | `lockin.session-trends` | launchd label | Monthly `replay/scripts/session-trends.py --telegram --remind`. |
 | `maintain-<date>.md` | rescout notes in each project's `.scratch/verify-<app>/` | `check-project-docs.mjs` dates the last full pass from these files. |
 | `<project>/.worktrees/<repo>/maintain-weekly` | weekly worktrees | Reused between runs. |

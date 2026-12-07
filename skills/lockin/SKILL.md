@@ -28,6 +28,7 @@ Pick the first row that matches.
 
 | Signal | Route |
 | --- | --- |
+| The machine is slow, swapping or out of RAM | `node ~/.claude/skills/replay/scripts/ram.ts report --since 14d`, then `/replay ram`. |
 | A progress ask about running work: what is it doing, is it stuck, how long left | `~/.claude/skills/grind/grind.sh live .scratch/<feature>`, and answer from its output before any `ps` or `lsof`. |
 | A release ask: what to deploy, which SQL or config changes, what a version holds | `~/.claude/skills/genre/scripts/repos.sh status <version-branch> [repo...]` (branch, open MRs, unmerged feature branches), then `~/.claude/skills/genre/scripts/release-diff.sh`, inside `genre.sh show release-prep`. |
 | Merge or push one branch into another across repos | `~/.claude/skills/genre/scripts/repos.sh merge [--push] <src> <dst> [repo...]`, inside `genre.sh show branch-sync`. |
