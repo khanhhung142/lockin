@@ -10,8 +10,11 @@
 #   grind.sh frontier <feature-dir>          ready ticket numbers (blockers all done), one per line
 #   grind.sh set      <ticket-file> <status> stamp the Status line (done refuses an open "- [ ]" box or a ticked one without Proof)
 #   grind.sh tick     <ticket-file> <n> <proof> tick acceptance box n (1-based, file order) and put "  Proof: <proof>" under it
-#   grind.sh recheck  [--fresh] <ticket-file> <dir> <cmd>...  rerun the implementer's commands in <dir> (the integration
+#   grind.sh tick     <ticket-file> --from-evidence  tick each row "<n>\t<proof>" of evidence/<NN>/acceptance.tsv (the
+#                                            implementer writes it); a box already ticked keeps its proof
+#   grind.sh recheck  [--fresh] <ticket-file> <dir> [<cmd>...]  rerun the implementer's commands in <dir> (the integration
 #                                            worktree, after the merge); appends to evidence/<NN>/recheck.log, ends "recheck: pass|fail";
+#                                            with no <cmd>, the lines of evidence/<NN>/tests.sh (blank and # lines skipped);
 #                                            skips journeys.sh commands (journeys run once, at the final gates' last step)
 #   grind.sh new      <feature-dir> <slug>   file a ticket at the next free number, atomically (another session may file
 #                                            in the same dir at once); prints the new file's path
@@ -240,7 +243,24 @@ cmd_new(){
 dup_numbers(){ { ls "$(issues_dir "$1")" 2>/dev/null || true; } | { grep -E '^[0-9]+-.*\.md$' || true; } \
   | awk -F- '{n=$1+0; s[n]=s[n] " " $0; c[n]++} END{for (n in c) if (c[n]>1) print n ":" s[n]}'; }
 
+# The orchestrator retyped implementers' proofs and commands into its own scripts, and one slip dropped an ANDROID_HOME=
+# prefix for a false red (hanbubble v2, retro 2026-12-07); the implementer's evidence files are read as written.
+tick_from_evidence(){
+  local f=$1 tsv n proof total bad
+  tsv="$(feature_of "$f")/evidence/$(num_of "$f")/acceptance.tsv"
+  [ -s "$tsv" ] || { echo "no $tsv (the implementer writes one row \"<box n>\t<proof>\" per proven box)" >&2; return 1; }
+  total=$(grep -cE "$BOX" "$f" || true)
+  bad=$(awk -F'\t' -v t="$total" 'NF && !($1 ~ /^[0-9]+$/ && $1 >= 1 && $1 <= t && $2 ~ /[^[:space:]]/) {print FNR": "$0}' "$tsv")
+  [ -z "$bad" ] || { echo "$tsv: rows need \"<box n, 1-$total>\t<proof>\"; nothing ticked:" >&2; echo "$bad" >&2; return 1; }
+  while IFS=$'\t' read -r n proof || [ -n "$n" ]; do
+    [ -n "$n" ] || continue
+    if grep -E "$BOX" "$f" | sed -n "${n}p" | grep -q '\[[xX]\]'; then echo "box $n already ticked, its proof kept"; continue; fi
+    cmd_tick "$f" "$n" "$proof"
+  done < "$tsv"
+}
+
 cmd_tick(){
+  [ "${2:-}" = --from-evidence ] && { tick_from_evidence "$1"; return; }
   local f=$1 n=$2; shift 2; local proof="$*"
   [ -n "$proof" ] || { echo "usage: grind.sh tick <ticket-file> <n> <proof>" >&2; return 1; }
   local total; total=$(grep -cE "$BOX" "$f" || true)
@@ -255,9 +275,15 @@ cmd_tick(){
 
 cmd_recheck(){
   local fresh=0; [ "${1:-}" = --fresh ] && { fresh=1; shift; }
-  local f=$1 dir=$2; shift 2
-  [ $# -ge 1 ] && [ -d "$dir" ] || { echo "usage: grind.sh recheck [--fresh] <ticket-file> <dir> <cmd>..." >&2; return 1; }
-  local ev; ev="$(feature_of "$f")/evidence/$(num_of "$f")"; mkdir -p "$ev"
+  local f=${1:-} dir=${2:-}; shift 2 2>/dev/null || true
+  [ -f "$f" ] && [ -d "$dir" ] || { echo "usage: grind.sh recheck [--fresh] <ticket-file> <dir> [<cmd>...]" >&2; return 1; }
+  local ev l; ev="$(feature_of "$f")/evidence/$(num_of "$f")"
+  if [ $# = 0 ]; then
+    [ -f "$ev/tests.sh" ] || { echo "no commands given and no $ev/tests.sh (the implementer writes its tests field there)" >&2; return 1; }
+    while IFS= read -r l || [ -n "$l" ]; do case "$l" in ''|'#'*) ;; *) set -- "$@" "$l" ;; esac; done < "$ev/tests.sh"
+    [ $# -ge 1 ] || { echo "$ev/tests.sh has no command" >&2; return 1; }
+  fi
+  mkdir -p "$ev"
   local log="$ev/recheck.log" verdict=pass code c
   for c in "$@"; do
     # The orchestrator decides which checkouts a rerun reads; a command naming its own would prove the implementer's tree.
@@ -442,6 +468,7 @@ cmd_check(){
 # (.scratch tracked on the integration branch, hanbubble v2).
 cmd_selftest(){
   local self t fails=0 p fd tk out
+  set +e  # a failing command is a FAIL line below, not the end of the selftest
   self="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; t=$(cd "$(mktemp -d)" && pwd -P)
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   ok(){ echo "ok   $*"; }
@@ -493,6 +520,18 @@ cmd_selftest(){
   GRIND_LOCKIN_REPO=$lk "$self" reread "$fd" >/dev/null
   out=$(GRIND_LOCKIN_REPO=$lk "$self" status "$fd" 2>&1); ! has NOTICE && ok "D reread clears the notice" || bad "D reread: $out"
 
+  # H. the implementer's evidence files drive recheck and tick, commands run as written
+  fd=$t/normal/.scratch/feat; tk=$(ticket "$fd" 03); printf -- '- [ ] second\n' >> "$tk"; mkdir -p "$fd/evidence/03"
+  out=$("$self" recheck "$tk" "$t/normal" 2>&1) && bad "H recheck with no command and no tests.sh must fail" || { has "tests.sh" && ok "H recheck with no tests.sh names the file" || bad "H no tests.sh: $out"; }
+  printf '# targeted\n\nFOO_HOME=/x sh -c '"'"'test "$FOO_HOME" = /x'"'"'\ntrue\n' > "$fd/evidence/03/tests.sh"
+  out=$("$self" recheck "$tk" "$t/normal" 2>&1); [ "$(grep -c '^\$ ' "$fd/evidence/03/recheck.log")" = 2 ] && has "recheck: pass" \
+    && ok "H recheck reads tests.sh, env prefix kept" || bad "H recheck tests.sh: $out $(cat "$fd/evidence/03/recheck.log")"
+  printf '1\tran it\n' > "$fd/evidence/03/acceptance.tsv"; "$self" tick "$tk" --from-evidence >/dev/null
+  printf '1\tran it\n2\tsaw it\n' > "$fd/evidence/03/acceptance.tsv"; out=$("$self" tick "$tk" --from-evidence 2>&1)
+  [ "$(grep -c 'Proof:' "$tk")" = 2 ] && grep -q '  Proof: saw it' "$tk" && has "box 1 already ticked" && ok "H tick --from-evidence ticks each row once" || bad "H tick: $out $(cat "$tk")"
+  printf '1\tran it\n7\tno such box\n' > "$fd/evidence/03/acceptance.tsv"; out=$("$self" tick "$tk" --from-evidence 2>&1) \
+    && bad "H a row naming a missing box must fail" || { has "2: 7" && ok "H tick --from-evidence refuses a row naming a missing box" || bad "H missing box: $out"; }
+
   rm -rf "$t"
   [ "$fails" = 0 ] && echo "selftest ok" || { echo "selftest: $fails failed"; return 1; }
 }
@@ -512,5 +551,5 @@ case "${1:-}" in
   check)    cmd_check "$2" ;;
   live)     cmd_live "$2" ;;
   finish)   cmd_finish "$2" "${3:-}" ;;
-  *) echo "usage: grind.sh {selftest|status <dir>|reread <dir>|live <dir>|finish <dir> [branch]|frontier <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|recheck [--fresh] <ticket-file> <dir> <cmd>...|repos <dir>|check <dir>}"; exit 1 ;;
+  *) echo "usage: grind.sh {selftest|status <dir>|reread <dir>|live <dir>|finish <dir> [branch]|frontier <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|repos <dir>|check <dir>}"; exit 1 ;;
 esac
