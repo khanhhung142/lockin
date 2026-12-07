@@ -10,6 +10,10 @@ Blocks `git checkout <branch|commit>`, `git checkout -b/-B/--detach/--orphan`, `
 main checkout and the branch would change. Allows file restores (`git checkout -- f`, `git checkout <ref> <path>`),
 linked worktrees, no-ops (already on that branch), and an explicit `ALLOW_CHECKOUT=1` prefix (the user asked for it).
 
+Also blocks `git stash` (push, pop, apply, drop, clear...; `list` and `show` pass) in a repo with more than one worktree:
+the stash is one stack for every worktree, so a pop can take another agent's entry (customer-ui-refresh 08 popped 05's,
+2026-12-05) or lint-staged's backup. `ALLOW_STASH=1` lets it through.
+
 Modes (stdin = the tool's hook JSON), same contract as test_guard.py and worktree_guard.py:
   --claude   PreToolUse:  {"tool_input": {"command": ...}, "cwd": ...} -> exit 2 + stderr to block
   --cursor   beforeShellExecution: {"command": ..., "cwd": ...} -> stdout {"permission": ...}
@@ -56,6 +60,11 @@ def is_main_checkout(d):
     return gd is not None and gd == cd
 
 
+def worktrees(d):
+    out = git(d, "worktree", "list", "--porcelain") or ""
+    return sum(1 for line in out.splitlines() if line.startswith("worktree "))
+
+
 def switch_target(sub, args, d):
     """The ref the command would switch to ('' for a new or detached branch), or None when it changes no branch."""
     if "--" in args:
@@ -96,7 +105,7 @@ def verdict(cmd: str, cwd: str):
             p = expand(toks[1], env)
             cwd = os.path.normpath(os.path.join(cwd, p)) if p and cwd else None
             continue
-        if env.get("ALLOW_CHECKOUT") == "1" or toks[0] != "git" or cwd is None:
+        if toks[0] != "git" or cwd is None:
             continue
         j, d = 1, cwd
         while j < len(toks) and toks[j].startswith("-"):  # git's own options
@@ -106,6 +115,13 @@ def verdict(cmd: str, cwd: str):
                 j += 2
                 continue
             j += 2 if toks[j] in ("-c", "--git-dir", "--work-tree") else 1
+        if j < len(toks) and toks[j] == "stash" and d and os.path.isdir(d) and env.get("ALLOW_STASH") != "1":
+            sub = next((t for t in toks[j + 1:] if not t.startswith("-")), "push")
+            if sub not in ("list", "show") and worktrees(d) > 1:
+                return ("stash", git(d, "rev-parse", "--show-toplevel") or d, " ".join(toks[j:]))
+            continue
+        if env.get("ALLOW_CHECKOUT") == "1":
+            continue
         if j >= len(toks) or toks[j] not in ("checkout", "switch") or d is None or not os.path.isdir(d):
             continue
         target = switch_target(toks[j], toks[j + 1:], d)
@@ -119,6 +135,11 @@ def verdict(cmd: str, cwd: str):
 
 
 def message(hit):
+    if hit[0] == "stash":
+        return (f"checkout-guard: `git {hit[2]}` in {hit[1]}: the stash is one stack shared by every worktree of the repo, so a pop "
+                f"can take another agent's entry or lint-staged's backup. Park work as a wip commit on your own branch, or "
+                f"`git diff > /tmp/<name>.patch && git checkout -- .` and `git apply` it later; to run old code, "
+                f"`git worktree add --detach /tmp/<name> <ref>`. If the user asked for the stash, prefix the command with ALLOW_STASH=1.")
     repo, current, sub = hit
     return (f"checkout-guard: `git {sub}` would switch {repo} off `{current or 'its HEAD'}`; that is the user's main checkout. "
             f"Read another branch with `git show <ref>:<path>` or `git grep <pattern> <ref>`; build, test or merge in a worktree "
@@ -145,7 +166,7 @@ def main():
     except Exception:
         hit = None  # fail open: a guard bug must never block the agent's shell
     if mode == "--cursor":
-        out = {"permission": "deny", "agent_message": message(hit), "user_message": "checkout-guard: branch switch in a main checkout"} if hit else {"permission": "allow"}
+        out = {"permission": "deny", "agent_message": message(hit), "user_message": "checkout-guard: " + ("git stash in a repo with worktrees" if hit[0] == "stash" else "branch switch in a main checkout")} if hit else {"permission": "allow"}
         print(json.dumps(out))
         return 0
     if hit:
@@ -181,6 +202,12 @@ def selftest():
         ("git checkout -b chore/x", fe),
         ("git checkout --detach dev", fe),
         ("git -C web-frontend switch -c tmp", proj),
+        # stash in a repo with worktrees: the evidence's forms
+        ("git stash", wt),
+        ("git stash -q -- ent/ && go test ./internal/ ; git stash pop -q", fe),
+        (f"cd {wt} && git stash -q 2>/dev/null; git checkout -q 4f783a7 -- src", proj),
+        ("git -C web-frontend stash pop", proj),
+        ("git stash apply stash@{1}", wt),
     ]
     allow = [
         ("git checkout -q release/v1.0", fe),  # already there
@@ -193,6 +220,10 @@ def selftest():
         ("git -C $r checkout dev", proj),  # unresolved: fail open
         ("git -C web-frontend show dev:src/routeTree.gen.ts", proj),
         ("grep -n 'git checkout dev' notes.md", proj),
+        ("git stash list", wt),
+        ("git -C web-frontend stash show -p stash@{0}", proj),
+        ("git -C api-server stash", proj),  # one worktree only
+        ("ALLOW_STASH=1 git stash pop", wt),
     ]
     for c, d in block:
         assert verdict(c, d), f"should block: {c}"

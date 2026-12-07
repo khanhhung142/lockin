@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Block `git -C <repo> worktree add <relative path>`, and any `git worktree add` on a nearly full disk.
+"""Block `git -C <repo> worktree add <relative path>`, a worktree named by a bare ticket number (`12-usage`),
+and any `git worktree add` on a nearly full disk.
 Shared by Claude Code, Cursor and pi.
 
 With `-C <repo>`, git resolves a relative worktree path against <repo>, not the shell's cwd,
@@ -48,20 +49,44 @@ def _worktree_adds(cmd: str):
                 yield repo, toks[j + 2:]
 
 
+def _path(rest):
+    """The worktree path among the tokens after `worktree add`, or None."""
+    k = 0
+    while k < len(rest) and rest[k].startswith("-"):
+        k += 2 if rest[k] in VALUE_OPTS else 1
+    return rest[k] if k < len(rest) else None
+
+
 def verdict(cmd: str):
     for repo, rest in _worktree_adds(cmd):
         if repo in (None, "."):
             continue
-        toks, k = rest, 0
-        while k < len(toks) and toks[k].startswith("-"):
-            k += 2 if toks[k] in VALUE_OPTS else 1
-        if k >= len(toks):
-            continue
-        path = toks[k]
-        if path.startswith(("/", "~", "$", "..")):
+        path = _path(rest)
+        if not path or path.startswith(("/", "~", "$", "..")):
             continue
         return repo, path
     return None
+
+
+# A worktree named by ticket number alone (`.worktrees/<repo>/12-usage`) collides with every other feature's ticket 12
+# in that repo; a cleanup filtered on `^[0-9]{2}-` then removed another feature's ten worktrees (retro 2026-12-04).
+NUMBERED = re.compile(r"^\d{1,3}-")
+
+
+def numbered(cmd: str):
+    """The path of a `worktree add` whose last path segment starts with a bare ticket number, else None."""
+    for _, rest in _worktree_adds(cmd):
+        path = _path(rest)
+        if path and NUMBERED.match(os.path.basename(path.rstrip("/"))):
+            return path
+    return None
+
+
+def numbered_message(path):
+    leaf = os.path.basename(path.rstrip("/"))
+    return (f"worktree-guard: `{leaf}` starts with a bare ticket number, which another feature's ticket of the same number "
+            f"shares in this repo, so a cleanup by name removes the other feature's worktrees too. "
+            f"Name it after the feature: `<feature>-{leaf}` (grind: `<project>/.worktrees/<repo>/<feature>-<NN>-<slug>`).")
 
 
 def free_gb():
@@ -81,7 +106,8 @@ def disk_message(gb):
     return (f"worktree-guard: only {gb:.1f} GB free; a grind wave on Go repos fills several GB (each worktree "
             f"compiles its own copy of the module into ~/Library/Caches/go-build), and a full disk stops builds, "
             f"seeds and verify runs mid-wave. Free space first: remove finished worktrees and code-tier Docker leftovers; "
-            f"then `go clean -cache` (allowed, AGENTS.md \"Disk Cleanup\"; never -modcache). Prefix ALLOW_LOW_DISK=1 to add this one anyway.")
+            f"then `go clean -cache` once no Go build or test runs (disk_guard refuses it beside one: other agents' rechecks "
+            f"read that cache; never -modcache). Prefix ALLOW_LOW_DISK=1 to add this one anyway.")
 
 
 def message(hit):
@@ -105,6 +131,9 @@ def main():
         cmd = (data.get("tool_input") or {}).get("command", "") if mode == "--claude" else data.get("command", "")
     hit = verdict(cmd or "")
     msg = message(hit) if hit else None
+    if not msg:
+        path = numbered(cmd or "")
+        msg = numbered_message(path) if path else None
     if not msg:
         gb = low_disk(cmd or "")
         msg = disk_message(gb) if gb is not None else None
@@ -132,7 +161,7 @@ def selftest():
         'git -C api-server worktree add -q -b chore/x "$PWD/.worktrees/api-server/x" version/v1.2',
         "git -C /abs/repo worktree add /abs/project/.worktrees/repo/x",
         "git -C $r worktree add -q $w chore/lockin-prep",
-        "git -C . worktree add -q .worktrees/15-translate -b t15 app-v1",
+        "git -C . worktree add -q .worktrees/15-translate -b t15 app-v1",  # numbered: blocked by numbered(), below
         "git worktree add -q .worktrees/34-unlock-polish -b t34 app-v1",
         "git -C repo worktree remove --force .worktrees/repo/x",
         "git -C repo worktree list",
@@ -143,6 +172,26 @@ def selftest():
         assert verdict(c), f"should block: {c}"
     for c in allow:
         assert not verdict(c), f"should allow: {c} (got {verdict(c)})"
+    # bare ticket numbers: the journeys and calls-archive grind runs both made .worktrees/ai-ops-server/01-... (retro 2026-12-04)
+    numbered_block = [
+        "cd /w/ai-ops && git -C ai-ops-server worktree add -q -b journeys-01-server-foundation "
+        "/w/ai-ops/.worktrees/ai-ops-server/01-server-foundation chore/journeys",
+        'git -C ai-ops-server worktree add "$PWD/.worktrees/ai-ops-server/13-list-filters" -b ca13 feature/calls-archive',
+        "git -C . worktree add -q .worktrees/15-translate -b t15 app-v1",
+        "git worktree add -q .worktrees/34-unlock-polish/ -b t34 app-v1",
+    ]
+    numbered_allow = [
+        "git -C ai-ops-server worktree add -q -b journeys-01-x /w/ai-ops/.worktrees/ai-ops-server/journeys-01-server-foundation v",
+        'git -C ai-ops-server worktree add "$PWD/.worktrees/ai-ops-server/cw55-wallet-deadlock" feature/customer-wallet',
+        "git -C r worktree add /w/.worktrees/r/2026-12-04-snapshot main",
+        "git -C $r worktree add -q $w chore/lockin-prep",
+        "git -C r worktree remove /w/.worktrees/r/01-server-foundation",
+        "ls .worktrees/ai-ops-server/01-server-foundation",
+    ]
+    for c in numbered_block:
+        assert numbered(c), f"should block a numbered worktree: {c}"
+    for c in numbered_allow:
+        assert not numbered(c), f"should allow: {c} (got {numbered(c)})"
     # disk floor: the strict-model run created its integration worktrees at 4.9 GB free (retro 2026-11-29)
     past = ('cd /w/ai-ops; P=$PWD; git -C ai-ops-server worktree add -q $P/.worktrees/ai-ops-server/integration-strict-model '
             'feature/strict-model && git -C ai-ops-admin-frontend worktree add -q $P/.worktrees/ai-ops-admin-frontend/x feature/strict-model')
@@ -154,7 +203,7 @@ def selftest():
     for c in ("git -C repo worktree remove --force .worktrees/repo/x", "git -C repo worktree list", "go build ./...",
               "grep -n 'git -C repo worktree add .worktrees/x' notes.md"):
         assert low_disk(c, low) is None, f"no worktree add: {c}"
-    print(f"selftest ok: {len(block)} blocked, {len(allow)} allowed, disk floor ok")
+    print(f"selftest ok: {len(block)} blocked, {len(allow)} allowed, {len(numbered_block)} numbered names blocked, disk floor ok")
     return 0
 
 

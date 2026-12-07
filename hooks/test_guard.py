@@ -34,11 +34,13 @@ RULES = [
     (re.compile(r"\bmake\s+(?:[^;&|]*\s)?(?:test|e2e|test-all|test-e2e)(?=\s|$|[;&|)])"), "make test/e2e (whole suite)"),
 ]
 PW = re.compile(r"\bplaywright\s+test\b([^;&|]*)")
-# The verify skill's journey runner (scout/references/journeys.md): targeted means it names a journey file.
-# journeys.sh where it runs (command position: line start, after ;&|( , an env assignment or a launcher), not as an
-# argument of grep, cat or chmod.
-JOURNEYS = re.compile(r"(?:^|[;&|(\n]|\b(?:nohup|bash|sh|zsh|env|time|exec|caffeinate(?:\s+-\w+)*)\s|[A-Za-z_]\w*=\S*\s)"
-                      r"\s*[^\s;&|()]*journeys\.sh\b([^;&|\n]*)")
+# The verify skill's journey runner (scout/references/journeys.md). The runner itself refuses a call that names no
+# journey file without FULL=1 (it sees the expanded arguments, the hook does not), so the hook only counts an
+# untargeted FULL=1 call as a whole suite for the side-by-side rule. journeys.sh where it runs (command position:
+# line start, after ;&|( , an env assignment or a launcher word), not as an argument of grep, ls or `bash -n`, the
+# tail of `launch.sh`, or the value of `J=.../journeys.sh` (retro 2026-12-04: 16 blocks in one grind run).
+JOURNEYS = re.compile(r"(?:^|[;&|(\n]|(?<![\w./-])(?:nohup|bash|sh|zsh|env|time|exec|caffeinate(?:\s+-\w+)*)\s|[A-Za-z_]\w*=\S*\s)"
+                      r"\s*[^\s;&|()=]*journeys\.sh\b([^;&|\n]*)")
 # One journey file: a plain path (no glob, no substitution) ending in .spec.<ext>, .test.<ext> or _test.<ext>.
 JOURNEY_FILE = re.compile(r"[^\s*?\[\]$`<>]+(?:\.spec\.|\.test\.|_test\.)\w+")
 REDIRECT = re.compile(r"^\d*(?:>>?|<|&>)")
@@ -100,8 +102,6 @@ def verdict(cmd: str):
             return f"PARALLEL:{n}"
         _log("FULL", cmd)
         return None
-    if not _journeys_targeted(cmd):
-        return "JOURNEYS"
     cmd = QUOTED.sub("''", cmd)
     for rx, what in RULES:
         if rx.search(cmd):
@@ -187,16 +187,7 @@ def _log(kind, cmd):
         pass
 
 
-JOURNEYS_NOTE = (
-    "journeys.sh names no journey file. Pass the journeys of the features you touched, paths as the feature map writes them "
-    "(`journeys.sh web/journeys/wallet-top-up.spec.ts`); every journey runs only in a final gate or rescout, as "
-    "`FULL=1 journeys.sh` (~/.claude/skills/scout/references/journeys.md)."
-)
-
-
 def message(what):
-    if what == "JOURNEYS":
-        return f"test-guard: blocked. {JOURNEYS_NOTE}"
     if what == "FULL_GO":
         return f"test-guard: blocked. {FULL_GO_NOTE}"
     if what.startswith("PARALLEL:"):
@@ -248,15 +239,6 @@ def selftest():
         "cat <<-EOF > x\n\tFULL=1 is in the note\n\tEOF\nmake test",
         "grep -E \"a|FULL=1\" x; go test ./...",
         "git commit -m 'FULL=1 make test passed' && make test",
-        ".agents/skills/verify-x/scripts/journeys.sh",
-        "VERIFY_PORT_BASE=19000 .agents/skills/verify-x/scripts/journeys.sh --slot 2",
-        "S/journeys.sh > journeys/out.log",
-        "S/journeys.sh > web/journeys/a.spec.ts.log",
-        "S/journeys.sh --out /tmp/journeys/run1",
-        "S/journeys.sh web/journeys/*",
-        "S/journeys.sh $(ls web/journeys/*.spec.ts)",
-        "(cd w && nohup S/journeys.sh > j.log 2>&1 &)",
-        "VERIFY_PORT_BASE=19000 bash .agents/skills/verify-x/scripts/journeys.sh",
     ]
     allow = [
         "go test ./internal/middleware/ -run '^TestTraceHeader$'",
@@ -290,6 +272,15 @@ def selftest():
         "grep -n journeys.sh README.md",
         "python3 hooks/test_guard.py --check '(cd srv && FULL=1 make test; FULL=1 S/journeys.sh > j.log) &'",
         "bash -n .agents/skills/verify-x/scripts/journeys.sh && chmod +x scripts/journeys.sh",
+        # The runner refuses a call with no journey file unless FULL=1 (scout journeys.md); it sees what `$F` expands to.
+        "S/journeys.sh $F > j.log 2>&1",
+        "F=$(ls web/journeys/a-*.spec.ts); VERIFY_X_DIR=$W .agents/skills/verify-x/scripts/journeys.sh $F",
+        # retro 2026-12-04: blocked in the journeys grind run though nothing ran the runner
+        "cd scripts; grep -n 'MYSQL_USER' lib.sh launch.sh journeys.sh | head -20; bash -n lib.sh launch.sh",
+        "cd scripts && for f in launch.sh journeys.sh; do echo \"== $f\"; grep -n TZ \"$f\"; done",
+        "cd /w && W=$PWD/.worktrees; J=$PWD/.agents/skills/verify-x/scripts/journeys.sh; ls $W/a/journeys",
+        "cd /w; J=.agents/skills/verify-x/scripts/journeys.sh\n($J srv/journeys/runner-smoke_test.go > a.log 2>&1) &\nwait",
+        "ls; wc -l launch.sh journeys.sh; grep -n -i 'disk' launch.sh journeys.sh",
     ]
     for c in block:
         assert verdict(c), f"should block: {c}"
@@ -320,6 +311,7 @@ def selftest():
         f"(cd web2 && FULL=1 nohup sh -c 'FULL=1 pnpm test; FULL=1 E2E_PORT=4291 pnpm e2e' > c.log 2>&1 &)\necho started",
         "FULL=1 make test & FULL=1 pnpm e2e",
         "FULL=1 make test & FULL=1 S/journeys.sh",
+        "FULL=1 make test & FULL=1 bash S/journeys.sh > j.log",
     ]
     for c in parallel:
         assert (verdict(c) or "").startswith("PARALLEL:"), f"should block parallel suites: {c!r} (got {verdict(c)})"

@@ -5,9 +5,11 @@
  *   and one command that starts several FULL=1 suites side by side.
  * - mr_guard.py: blocks MRs into main/master and direct pushes to main/master, unless the repo set `git config lockin.land merge`.
  * - worktree_guard.py: blocks `git -C <repo> worktree add <relative path>`, which lands the worktree inside the repo,
- *   and any worktree add below 10 GB free disk.
- * - checkout_guard.py: blocks branch switches (`git checkout <branch>`, `git switch`) in a repo's main checkout.
- * - disk_guard.py: blocks deleting the Go build and module caches.
+ *   a worktree named by a bare ticket number (`12-usage`, shared with other features), and any worktree add below 10 GB free disk.
+ * - checkout_guard.py: blocks branch switches (`git checkout <branch>`, `git switch`) in a repo's main checkout, and
+ *   `git stash` in a repo with more than one worktree.
+ * - disk_guard.py: blocks deleting the Go module cache, and the build cache while a Go build or test runs.
+ * - phone_guard.py: blocks raw `adb shell input` to a real phone; the project's driver checks the app in front first.
  * Rules live in the Python scripts, not here; a new global guard is one more name in GUARDS.
  */
 
@@ -17,7 +19,7 @@ import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const HOOKS = join(homedir(), ".agents", "hooks");
-const GUARDS = ["test_guard.py", "mr_guard.py", "worktree_guard.py", "checkout_guard.py", "disk_guard.py"];
+const GUARDS = ["test_guard.py", "mr_guard.py", "worktree_guard.py", "checkout_guard.py", "disk_guard.py", "phone_guard.py"];
 
 export default function (pi: ExtensionAPI) {
 	pi.on("tool_call", async (event) => {

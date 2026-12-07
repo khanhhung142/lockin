@@ -83,14 +83,15 @@ Building blocks the skills above call:
 | Path | What |
 | --- | --- |
 | `agents/` | Named subagents the skills spawn: `implementer`, `adversary`, `judge`, `claim-checker`, `source-reader`, `spec-auditor`. |
-| `hooks/test_guard.py` | Blocks whole-suite test runs (every journey included) unless prefixed with `FULL=1`, and full suites started side by side. |
+| `hooks/test_guard.py` | Blocks whole-suite test runs unless prefixed with `FULL=1`, and full suites (every journey included) started side by side; `journeys.sh` itself refuses a run that names no journey file without `FULL=1`. |
 | `hooks/mr_guard.py` | Blocks pushes and MRs into `main`/`master`, including pushing a checked-out `main` as `HEAD`; a repo the user lands by direct merge opts out with `git config lockin.land merge`. |
-| `hooks/worktree_guard.py` | Blocks `git -C <repo> worktree add <relative path>`, which would land the worktree inside the repo. |
-| `hooks/checkout_guard.py` | Blocks branch switches in a repo's main checkout; agents read other branches with `git show` or a worktree. |
-| `hooks/disk_guard.py` | Blocks `go clean -cache/-modcache` and deleting `~/Library/Caches/go-build` or `~/go/pkg/mod`. |
+| `hooks/worktree_guard.py` | Blocks `git -C <repo> worktree add <relative path>`, which would land the worktree inside the repo, a worktree named by a bare ticket number (`12-usage`, which another feature's ticket 12 shares), and any worktree add below 10 GB free disk. |
+| `hooks/checkout_guard.py` | Blocks branch switches in a repo's main checkout (agents read other branches with `git show` or a worktree), and `git stash` in a repo with more than one worktree (one stack for all of them). |
+| `hooks/disk_guard.py` | Blocks `go clean -modcache` and deleting `~/go/pkg/mod`, and clearing the Go build cache (`go clean -cache`, `~/Library/Caches/go-build`) while a Go build or test runs, since that run then fails to import. |
+| `hooks/phone_guard.py` | Blocks raw `adb shell input` (keyevent, tap, swipe, text) to a real phone, which can land in the owner's open app; emulators are exempt, and the project driver (`hb`) checks the app in front first. |
 | `hooks/lockin_mode.py` | Keeps `/lockin` sticky in Claude Code. |
 | `pi/extensions/lockin` | pi: the `subagent` tool (single, parallel, chain; a model per agent) and sticky `/lockin`, which inlines the lockin skill, the playbook rules and the docs check on activation so turning it on costs one model call. |
-| `pi/extensions/guards.ts` | pi: runs the five guard hooks before every bash call, like Claude Code and Cursor. |
+| `pi/extensions/guards.ts` | pi: runs the six guard hooks before every bash call, like Claude Code and Cursor. |
 | `pi/extensions/questionnaire.ts` | pi: the `questionnaire` tool (options UI, tabs, returns "no answer" after `timeoutMinutes`); grind asks blocking questions through it. |
 | `install.sh` | Symlinks everything into `~/.claude`, `~/.pi/agent`, `~/.cursor` and `~/.agents/hooks`, and wires the hooks. |
 
