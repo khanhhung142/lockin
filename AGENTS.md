@@ -10,7 +10,7 @@ lockin is a set of instructions (skills), helper agents, safety hooks and small 
 A human types `/lockin <task>`, and the `lockin` skill decides which step comes next: plan (`tactics`), spec, tickets, build (`grind`), prove, ship, learn (`replay`).
 Agents may decide technical questions alone and log them; business questions (what users see, do or pay) always go to the user.
 Gates are points where the agent stops and waits for the user: behaviour confirmed, spec reviewed, go to build, go to push.
-Hooks stop the most expensive mistakes mechanically instead of trusting prose: whole-suite test runs, pushes to `main`, worktrees in the wrong place, branch switches in the user's checkout, deleting the Go caches.
+Hooks stop the most expensive mistakes mechanically instead of trusting prose: whole-suite test runs, pushes to `main`, worktrees in the wrong place, branch switches in the user's checkout, deleting the Go caches, blind long sleeps.
 
 ## How the pieces connect
 
@@ -19,6 +19,8 @@ Hooks stop the most expensive mistakes mechanically instead of trusting prose: w
 - **Agents** (`agents/*.md`) are subagent roles the skills spawn with a short brief; each file carries the role's stable rules and its return shape.
 - **Hooks** (`hooks/*.py`) are plain Python scripts shared by Claude Code, Cursor and pi.
   Each supports `--claude`, `--cursor`, `--check <command>` (pi) and `--selftest`.
+  `hooks/overrides.py` is their shared helper for reasoned overrides (`ALLOW_LOW_DISK="<reason>"`, `ALLOW_SLEEP="<reason>"`), logged to `~/.agents/hooks/overrides.log`.
+- **bin** (`bin/*`) are helper commands agents call directly, linked into `~/.agents/bin` (`waitfor.sh`).
 - **pi extensions** (`pi/extensions/`) give pi what Claude Code has natively: subagents, sticky mode, guards, a questions UI.
 - **`install.sh`** symlinks every skill into `~/.claude/skills`, `~/.pi/agent/skills` and `~/.cursor/skills`, agents into `~/.claude/agents` and `~/.cursor/agents`, hooks into `~/.agents/hooks`, and extensions into `~/.pi/agent/extensions`.
   It wires the hooks into `~/.claude/settings.json` and `~/.cursor/hooks.json`, and removes dangling links that point into this repo.
@@ -98,6 +100,10 @@ Run the ones that cover what you touched.
 ```sh
 python3 hooks/<hook>.py --selftest                       # each hook you changed
 (cd pi/extensions/lockin && node --test)                 # pi extension
+bash skills/grind/grind.sh selftest && python3 skills/grind/metrics.py --selftest   # grind
+python3 skills/replay/scripts/recur.py --selftest        # replay scorer
+bash skills/genre/scripts/repos.sh --selftest && bash skills/genre/scripts/release-diff.sh --selftest
+bin/waitfor.sh --selftest
 for f in install.sh skills/*/*.sh skills/*/scripts/*.sh; do bash -n "$f"; done   # shell syntax
 node skills/scout/scripts/check-feature-map.mjs skills/scout/references/feature-map-example --root skills/scout/references/journey-example
 ./install.sh --check                                     # nothing MISSING or STALE
@@ -106,5 +112,5 @@ grep -rn "skills/<old-name>/" . ~/AGENTS.md             # after a rename: no hit
 
 ## Committing
 
-The maintainer reviews and commits this repo.
-Leave changes uncommitted, and list what changed and what you did not check.
+Commit each change locally on `main` with a message naming what it fixes, and list what changed and what you did not check.
+Never push without the maintainer's go.

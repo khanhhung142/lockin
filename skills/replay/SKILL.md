@@ -90,7 +90,8 @@ Other angles still apply when choosing the change: navigation pointers for slow 
 ## Apply
 
 - One commit per class in the affected repo, on a `replay/<date>-<class>` branch in its own worktree (never the checked-out tree another agent may be using), never pushed without the user's go.
-- Files outside git (lockin skills in the lockin repo, project-level `AGENTS.md`, `~/.claude/CLAUDE.md`, `~/AGENTS.md`): copy the file to `~/.agents/lockin/retro/backups/<YYYYMMDD-HHMMSS>/` with its full path before editing.
+- The lockin pack itself (`~/Desktop/myprj/lockin`, live by symlink from its main checkout): one local commit per class on `main`, never pushed without the user's go (Hung, 2026-12-07); a change too big to land in place is built on a `replay/<date>-<class>` branch in a worktree outside the repo and merged into `main` in the same run, since an unmerged fix never reaches an agent.
+- Files outside git (project-level `AGENTS.md`, `~/.claude/CLAUDE.md`, `~/AGENTS.md`, `~/.pi/agent/extensions/memory`): copy the file to `~/.agents/lockin/retro/backups/<YYYYMMDD-HHMMSS>/` with its full path before editing.
 - Append every applied change to `~/.agents/lockin/retro/log.md`: date, scope, class, evidence, level, file or branch, and the revert (backup path or `git branch -D`).
   Give each new `- Class:` bullet an indented `Signature: <regex>` line on the next line whenever a regex over a bash command or a user message can see the mistake, and check it against the evidence command with `recur.py`; a class no regex can see gets none.
   The user reverts from there; nothing applied is unrecoverable.

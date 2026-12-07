@@ -53,9 +53,9 @@ Single-owner work (a bug, a refactor, a perf issue, an investigation) skips the 
 | `lockin` | Sticky mode and router; every message goes through the flow above. |
 | `warmup` | One-time project setup: project and repo `AGENTS.md`, glossary and ADRs, shared-infra DB seed, a `verify-<project>` skill, `design-rules.md`. |
 | `tactics` | Shapes a plan or feature with the user, one round of questions at a time, each with a recommended answer. |
-| `grind` | Resumable multi-ticket orchestrator: waves, worktrees, per-ticket recheck, UI and perf gates, arena, spar, spec coverage, replay report. |
+| `grind` | Resumable multi-ticket orchestrator: waves, worktrees, per-ticket recheck, UI and perf gates, arena, spar, spec coverage, replay report; `grind.sh metrics` counts fix rounds and defects that got past the per-ticket gates. |
 | `genre` | Classifies single-owner work into one of 26 genres, each with a step-by-step playbook, with usage logging for pruning (`genre.sh report`). |
-| `replay` | Mines sessions for repeated mistakes and fixes each at the highest level that works. |
+| `replay` | Mines sessions for repeated mistakes and fixes each at the highest level that works; `recur.py` scores whether each logged fix stopped its mistake (STOPPED, BLOCKED, RECURRED) and lists fix branches nobody merged. |
 | `lore` | Why something is the way it is, cited from commits, MRs, ADRs and decision logs. |
 | `quickscope` | How a feature behaves in a given case, answered fast from the deployed code, with a paste-ready reply for the asker. |
 | `splash` | What a change could break outside its diff, with the one safety fact proven by running code. |
@@ -93,7 +93,7 @@ Building blocks the skills above call:
 | `bin/waitfor.sh` | `waitfor.sh --pid <pid> \| --log <file> --until <regex> \| --port <n> --timeout <s>`: returns as soon as the process exits, the line appears or the port answers, prints the elapsed time and the log tail; exit 124 on timeout. Linked to `~/.agents/bin/`. |
 | `hooks/overrides.py` | Not a hook: the `ALLOW_<X>="<reason>"` override parsing and the `overrides.log` writer the guards share. |
 | `hooks/lockin_mode.py` | Keeps `/lockin` sticky in Claude Code. |
-| `pi/extensions/lockin` | pi: the `subagent` tool (single, parallel, chain; a model per agent) and sticky `/lockin`, which inlines the lockin skill, the playbook rules and the docs check on activation so turning it on costs one model call. |
+| `pi/extensions/lockin` | pi: the `subagent` tool (single, parallel, chain; a model per agent) and sticky `/lockin`, which inlines the lockin skill, the playbook rules and the docs check on activation so turning it on costs one model call. Subagent sessions are saved under `~/.pi/agent/sessions/subagents/<parent id>/`, and the Mac is kept awake (`caffeinate -i`) while agents run, on battery only above 30%. |
 | `pi/extensions/guards.ts` | pi: runs the seven guard hooks before every bash call, like Claude Code and Cursor. |
 | `pi/extensions/questionnaire.ts` | pi: the `questionnaire` tool (options UI, tabs, returns "no answer" after `timeoutMinutes`); grind asks blocking questions through it. |
 | `install.sh` | Symlinks everything into `~/.claude`, `~/.pi/agent`, `~/.cursor`, `~/.agents/hooks` and `~/.agents/bin`, and wires the hooks. |
