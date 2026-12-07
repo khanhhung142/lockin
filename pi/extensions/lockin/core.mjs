@@ -289,6 +289,49 @@ export function resolveModel({ requested, agentModel, aliases = {}, parentModel 
 }
 
 // ---------------------------------------------------------------------------
+// Child sessions
+// ---------------------------------------------------------------------------
+
+/** A pi session id: only [A-Za-z0-9._-], starting and ending alphanumeric. */
+function sessionSlug(value) {
+	return String(value ?? "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "");
+}
+
+/**
+ * pi flags that save a child's session as `<sessionsRoot>/subagents/<parent id>/<time>_<agent>-<rand>.jsonl`,
+ * named after its agent, so a long run stays replayable (a grind run left 54 subagent-hours with no transcript, retro 2026-12-07).
+ * session-trends.py globs `sessions/*\/*.jsonl` (top level only), so these children stay out of Hung's per-day numbers.
+ */
+export function sessionArgs(sessionsRoot, parentId, agentName, rand) {
+	const name = agentName || "default";
+	const dir = path.join(sessionsRoot, "subagents", sessionSlug(parentId) || "no-parent");
+	return ["--session-dir", dir, "--session-id", `${sessionSlug(name) || "default"}-${rand}`, "--name", name];
+}
+
+// ---------------------------------------------------------------------------
+// Keep the Mac awake while agents run
+// ---------------------------------------------------------------------------
+
+export const AWAKE_IDLE_RELEASE_MS = 2 * 60_000;
+export const POWER_RECHECK_MS = 5 * 60_000;
+export const BATTERY_FLOOR_PERCENT = 30;
+
+/** `pmset -g batt` -> { ac, percent }. Anything but 'Battery Power' counts as plugged in; no battery line leaves percent undefined. */
+export function parsePower(text) {
+	const m = String(text ?? "").match(/(\d+)%/);
+	return { ac: !/'Battery Power'/.test(text ?? ""), percent: m ? Number(m[1]) : undefined };
+}
+
+/**
+ * Hold `caffeinate -i` while an agent runs or ran within the last 2 min, the Mac idle-slept mid-run even on AC (retro 2026-12-07).
+ * Hung's rule: on battery only while the charge is above 30%.
+ */
+export function holdAwake({ running, lastBusyAt, now, power }) {
+	const busy = running || (lastBusyAt !== undefined && now - lastBusyAt < AWAKE_IDLE_RELEASE_MS);
+	return Boolean(busy && (power.ac || power.percent === undefined || power.percent > BATTERY_FLOOR_PERCENT));
+}
+
+// ---------------------------------------------------------------------------
 // Request shape and scheduling
 // ---------------------------------------------------------------------------
 

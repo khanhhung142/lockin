@@ -272,3 +272,49 @@ test("writeAsk: a brief asking for a file, the briefs five spec-auditor runs got
 		"write findings as plain defects into the ticket",
 	]) assert.equal(core.writeAsk(brief), undefined, brief);
 });
+
+test("sessionArgs: each child saves its session under subagents/<parent id>, named and id'd after its agent", () => {
+	const root = "/h/.pi/agent/sessions";
+	assert.deepEqual(core.sessionArgs(root, "019a-parent", "spec-auditor", "ab12cd34"), [
+		"--session-dir", "/h/.pi/agent/sessions/subagents/019a-parent",
+		"--session-id", "spec-auditor-ab12cd34",
+		"--name", "spec-auditor",
+	]);
+	assert.deepEqual(core.sessionArgs(root, undefined, undefined, "ab12cd34"), [
+		"--session-dir", "/h/.pi/agent/sessions/subagents/no-parent",
+		"--session-id", "default-ab12cd34",
+		"--name", "default",
+	]);
+	// pi refuses a session id outside [A-Za-z0-9._-] or not starting and ending alphanumeric; a parent id never escapes the dir.
+	const odd = core.sessionArgs(root, "../x y", "_my agent!", "ab12cd34");
+	assert.equal(odd[1], "/h/.pi/agent/sessions/subagents/x-y");
+	assert.equal(odd[3], "my-agent-ab12cd34");
+	assert.equal(odd[5], "_my agent!");
+	assert.equal(core.sessionArgs(root, "", "", "ab12cd34")[1], "/h/.pi/agent/sessions/subagents/no-parent");
+});
+
+test("parsePower: pmset -g batt on AC, on battery, and on a Mac without a battery", () => {
+	assert.deepEqual(core.parsePower("Now drawing from 'AC Power'\n -InternalBattery-0 (id=22544483)\t100%; charged; 0:00 remaining present: true\n"), { ac: true, percent: 100 });
+	assert.deepEqual(core.parsePower("Now drawing from 'Battery Power'\n -InternalBattery-0 (id=22544483)\t27%; discharging; 1:02 remaining present: true\n"), { ac: false, percent: 27 });
+	assert.deepEqual(core.parsePower("Now drawing from 'AC Power'\n"), { ac: true, percent: undefined });
+	assert.deepEqual(core.parsePower(""), { ac: true, percent: undefined }, "unreadable pmset: assume plugged in");
+});
+
+test("holdAwake: busy (a run now, or one within 2 min) and on AC or battery above 30% (Hung's rule, retro 2026-12-07)", () => {
+	const now = 10 * 60_000;
+	const ac = { ac: true, percent: 12 };
+	const at = (percent) => ({ ac: false, percent });
+	const idle = { running: false, lastBusyAt: undefined, now };
+	const busy = { running: true, lastBusyAt: now, now };
+	for (const [state, power, want] of [
+		[busy, ac, true],
+		[busy, at(31), true],
+		[busy, at(30), false],
+		[busy, at(5), false],
+		[busy, { ac: false, percent: undefined }, true],
+		[idle, ac, false],
+		[{ running: false, lastBusyAt: now - 119_000, now }, ac, true],
+		[{ running: false, lastBusyAt: now - 120_000, now }, ac, false],
+		[{ running: false, lastBusyAt: now - 60_000, now }, at(20), false],
+	]) assert.equal(core.holdAwake({ ...state, power }), want, JSON.stringify({ state, power }));
+});

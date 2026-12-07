@@ -1,4 +1,4 @@
-// Stand-in for `pi --mode json --print --no-session ...` used by index.test.mjs.
+// Stand-in for `pi --mode json --print --session-dir ...` used by index.test.mjs.
 // Echoes its argv back as one assistant message_end event and tracks concurrency in FAKE_PI_DIR.
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -23,6 +23,10 @@ const echo = {
 	prompt: prompt ? fs.readFileSync(prompt, "utf8") : null,
 	cwd: process.cwd(),
 	depth: process.env.LOCKIN_SUBAGENT_DEPTH,
+	sessionDir: flag("--session-dir") ?? null,
+	sessionId: flag("--session-id") ?? null,
+	name: flag("--name") ?? null,
+	noSession: args.includes("--no-session"),
 };
 if (task === "FAIL") {
 	console.log(JSON.stringify({ type: "message_end", message: { role: "assistant", content: [], stopReason: "error", errorMessage: "boom" } }));

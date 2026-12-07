@@ -56,7 +56,7 @@ function harness() {
 		cwd: extra.cwd ?? home,
 		model: { provider: "parentprov", id: "parent-model" },
 		modelRegistry: { getAvailable: () => [{ provider: "anthropic", id: "claude-opus-5-5" }, { provider: "anthropic", id: "claude-sonnet-5" }] },
-		sessionManager: { getBranch: () => extra.branch ?? h.entries },
+		sessionManager: { getBranch: () => extra.branch ?? h.entries, getSessionId: () => extra.sessionId ?? "parent-1234" },
 		isIdle: () => true,
 		ui: { setStatus: (k, v) => (h.status[k] = v), notify: (m) => h.notes.push(m), confirm: async () => extra.confirm ?? true },
 		...extra,
@@ -68,7 +68,7 @@ test("registers subagent tool, lockin command and the needed events", () => {
 	const h = harness();
 	assert.ok(h.tools.subagent);
 	assert.ok(h.commands["lockin"]);
-	for (const e of ["session_start", "input", "before_agent_start"]) assert.equal(typeof h.handlers[e], "function");
+	for (const e of ["session_start", "input", "before_agent_start", "agent_start", "agent_settled", "session_shutdown"]) assert.equal(typeof h.handlers[e], "function");
 	assert.equal(h.handlers.tool_call, undefined, "no guard duplication: guards.ts owns tool_call guards");
 });
 
@@ -129,6 +129,42 @@ test("lockin mode: no task just arms it; resume restores it; busy agent gets fol
 	assert.match(injected, /LOCKIN MODE ACTIVE/);
 });
 
+test("keep awake: an agent run holds one caffeinate -w <pi pid>, a child process never does, shutdown releases it", { skip: process.platform !== "darwin" && "macOS only" }, async () => {
+	const { execFileSync } = await import("node:child_process");
+	const held = () => {
+		try {
+			return execFileSync("pgrep", ["-f", `^caffeinate -i -w ${process.pid}$`], { encoding: "utf8" }).trim().split("\n").length;
+		} catch {
+			return 0;
+		}
+	};
+	const settle = () => new Promise((r) => setTimeout(r, 300));
+	const child = harness();
+	process.env.LOCKIN_SUBAGENT_DEPTH = "1";
+	try {
+		child.handlers.agent_start({}, child.ctx());
+		await settle();
+		assert.equal(held(), 0, "a subagent runs inside its parent's run, which holds it");
+	} finally {
+		delete process.env.LOCKIN_SUBAGENT_DEPTH;
+	}
+	const h = harness();
+	h.handlers.agent_start({}, h.ctx());
+	h.handlers.agent_start({}, h.ctx());
+	await settle();
+	// This Mac may be on battery under 30%, where Hung's rule releases it; core.holdAwake covers that case.
+	const { parsePower, holdAwake } = await import("./core.mjs");
+	const power = parsePower(execFileSync("pmset", ["-g", "batt"], { encoding: "utf8" }));
+	const want = holdAwake({ running: true, now: Date.now(), power }) ? 1 : 0;
+	assert.equal(held(), want, `one caffeinate for the process (power ${JSON.stringify(power)})`);
+	h.handlers.agent_settled({ aborted: false }, h.ctx());
+	await settle();
+	assert.equal(held(), want, "kept for 2 min after the run settles");
+	h.handlers.session_shutdown({ reason: "quit" }, h.ctx());
+	await settle();
+	assert.equal(held(), 0);
+});
+
 // ---------------------------------------------------------------- subagent, via fake pi children
 function setupProject() {
 	const repo = fs.mkdtempSync(path.join(os.tmpdir(), "lockin-repo-"));
@@ -162,6 +198,10 @@ test("subagent single: agent prompt, read-only tools, alias model, config create
 	assert.match(echo.prompt, /^You scout\.\n\nYou are a read-only agent/);
 	assert.equal(echo.depth, "1");
 	assert.equal(res.usage.totalTokens, 12);
+	assert.equal(echo.noSession, false, "children keep their session (retro 2026-12-07)");
+	assert.equal(echo.sessionDir, path.join(home, ".pi", "agent", "sessions", "subagents", "parent-1234"));
+	assert.match(echo.sessionId, /^scout-[0-9a-f]{8}$/);
+	assert.equal(echo.name, "scout");
 	const cfg = JSON.parse(fs.readFileSync(path.join(home, ".agents", "lockin", "models.json"), "utf8"));
 	assert.equal(cfg.aliases.fable, "anthropic/claude-opus-5-5", "no fable model known: falls back to opus");
 });
@@ -183,6 +223,8 @@ test("subagent: no agent inherits parent model; per-task cwd", async () => {
 	const echo = JSON.parse(res.content[0].text);
 	assert.equal(echo.model, "parentprov/parent-model");
 	assert.equal(echo.prompt, null);
+	assert.match(echo.sessionId, /^default-[0-9a-f]{8}$/);
+	assert.equal(echo.name, "default");
 	assert.equal(fs.realpathSync(echo.cwd), fs.realpathSync(path.join(repo, "wt")));
 });
 
@@ -247,7 +289,7 @@ test("subagent live view: running updates carry stats, renderers draw Claude Cod
 	assert.equal(live.results[0].activity, "read src/app.ts");
 
 	const theme = { fg: (_c, s) => s, bold: (s) => s };
-	const draw = (c) => c.render(200).join("\n").replace(/ +$/gm, "");
+	const draw = (c) => c.render(1000).join("\n").replace(/ +$/gm, "");
 	assert.match(draw(h.tools.subagent.renderCall({ task: "look around\nmore" }, theme)), /Subagent\(pi\) look around$/);
 	assert.match(draw(h.tools.subagent.renderResult({ details: live }, { expanded: false }, theme, { args: {} })), /⎿  read src\/app\.ts\n\s+1 tool use · 0 tokens · \d+s/);
 	const done = draw(h.tools.subagent.renderResult(res, { expanded: false }, theme, { args: {} }));
