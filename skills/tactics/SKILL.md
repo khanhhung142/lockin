@@ -34,6 +34,10 @@ Facts are your job, decisions are the user's.
 When a question needs a fact from the code, files or tools, send a subagent to find it instead of asking.
 Only the questions that depend on that fact wait for it; ask the rest of the round now.
 
+A reading is not a fact.
+When you interpret someone else's words (a PM's message, a forwarded request), offer your reading as one option and ask which they meant; never build the next questions on it.
+A behaviour you found in docs or code may be switched off in production by config or a flag: say where you read it and ask whether it is live before a question depends on it.
+
 When a new term, a shifted meaning or a hard-to-reverse decision comes up, record it with the `domain-modeling` skill (glossary, ADR) in the same round.
 
 You are done when no decision is left open and nothing is silently assumed.
