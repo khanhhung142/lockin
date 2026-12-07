@@ -5,6 +5,7 @@ This covers merging one branch into others, syncing environment branches (dev, s
 Every push needs the user's go.
 
 1. `git fetch` every repo involved, and work only from `origin/<branch>`; the local checkout of a shared branch is stale or dirty until proven otherwise.
+   `~/.claude/skills/genre/scripts/repos.sh status [--base <ref>] <target> [repo...]` shows per repo what the target holds against its base, the open MRs into it and the recent `feature/*` branches with commits it lacks; put those in the plan as moves or as known gaps.
 2. Write the plan as one table and confirm it with the user before moving anything: repo, source, target, method (merge, cherry-pick, new branch from), and the base a new branch starts from.
    A new branch, a hotfix included, starts from the branch that runs where the fix goes (usually `origin/main` for prod), never from the current checkout.
 3. Do each move in a worktree off the target.
