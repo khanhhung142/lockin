@@ -24,6 +24,8 @@
 #                                            each busy worktree's branch and last commit, ticket counts, a rough ETA
 #   grind.sh finish   <feature-dir> [branch] remove the integration worktree(s) (branch feature/<feature> or <feature>,
 #                                            or the one named) and done tickets' worktrees, when clean and idle; branches stay
+#   grind.sh reread   <feature-dir>          record the lockin commit as loaded, after re-reading the pack files status,
+#                                            frontier and set name in a NOTICE (pi loads skills once per session)
 #   grind.sh selftest                        exercise the commands on temp git repos (both feature dir layouts)
 #   grind.sh check    <feature-dir>          fail unless every ticket names exactly one existing repo,
 #                                            or when a feature-dir file mentions the hidden wave review,
@@ -82,6 +84,28 @@ blockers_of(){ # numbers on the Blocked by line; empty if None
   local line; line=$(grep -iE '^\**Blocked by:' "$1" | head -1 || true)
   echo "$line" | grep -qi none && return 0
   echo "$line" | grep -oE '[0-9]+' || true
+}
+
+# pi loads skills once per session, so a 19 h orchestrator never saw the pack edits made mid-run (hanbubble v2, retro
+# 2026-12-07). The feature dir keeps the lockin commit its run loaded; status, frontier and set name what changed since.
+LOCKIN_REPO=${GRIND_LOCKIN_REPO:-$(git -C "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" rev-parse --show-toplevel 2>/dev/null || true)}
+PACK_PATHS=(skills/grind agents skills/scout/references/journeys.md)
+lockin_head(){ [ -n "$LOCKIN_REPO" ] && git -C "$LOCKIN_REPO" rev-parse HEAD 2>/dev/null; }
+pack_notice(){
+  local fd=$1 f head old changed; f="$1/.lockin-rev"
+  [ -d "$fd" ] && head=$(lockin_head) || return 0
+  [ -s "$f" ] || { echo "$head" > "$f"; return 0; }
+  old=$(head -1 "$f"); [ "$old" != "$head" ] || return 0
+  changed=$(git -C "$LOCKIN_REPO" diff --name-only "$old" HEAD -- "${PACK_PATHS[@]}" 2>/dev/null | sed "s|^|  $LOCKIN_REPO/|") \
+    || changed="  every file under ${PACK_PATHS[*]} in $LOCKIN_REPO (recorded commit $old is not in its history)"
+  [ -n "$changed" ] || return 0
+  { echo "NOTICE: the lockin pack changed since this run loaded it ($old):"; echo "$changed"
+    echo "re-read them, then grind.sh reread $fd"; } >&2
+}
+cmd_reread(){
+  local head; [ -d "${1:-}" ] || { echo "usage: grind.sh reread <feature-dir>" >&2; return 1; }
+  head=$(lockin_head) || { echo "no lockin git repo found beside grind.sh" >&2; return 1; }
+  echo "$head" > "$1/.lockin-rev"; echo "recorded lockin $head as loaded"
 }
 
 cmd_status(){
@@ -454,15 +478,31 @@ cmd_selftest(){
   finish_ticket "$tk" "$p/app"; out=$("$self" set "$tk" done 2>&1)
   has "removed worktree $p/.worktrees/app/feat-01-x" && [ ! -d "$p/.worktrees/app/feat-01-x" ] && ok "B multi-repo: set done removes the merged ticket worktree" || bad "B multi-repo: $out"
 
+  # D. a pack edit made after the run loaded the pack is named until reread
+  local lk=$t/lockin; git init -q -b main "$lk"; mkdir -p "$lk/skills/grind" "$lk/agents"
+  echo a > "$lk/skills/grind/SKILL.md"; echo a > "$lk/README.md"; git -C "$lk" add -A; git -C "$lk" commit -qm init
+  fd=$t/normal/.scratch/feat; rm -f "$fd/.lockin-rev"
+  out=$(GRIND_LOCKIN_REPO=$lk "$self" status "$fd" 2>&1)
+  [ "$(cat "$fd/.lockin-rev")" = "$(git -C "$lk" rev-parse HEAD)" ] && ! has NOTICE && ok "D first use records the lockin commit, no notice" || bad "D first use: $out"
+  echo b > "$lk/README.md"; git -C "$lk" commit -qam readme
+  out=$(GRIND_LOCKIN_REPO=$lk "$self" status "$fd" 2>&1); ! has NOTICE && ok "D a change outside the run's pack files: no notice" || bad "D readme: $out"
+  echo b > "$lk/skills/grind/SKILL.md"; git -C "$lk" commit -qam skill
+  out=$(GRIND_LOCKIN_REPO=$lk "$self" frontier "$fd" 2>&1); has NOTICE && has "$lk/skills/grind/SKILL.md" && has "grind.sh reread $fd" \
+    && ok "D frontier names the changed pack file" || bad "D frontier: $out"
+  out=$(GRIND_LOCKIN_REPO=$lk "$self" frontier "$fd" 2>/dev/null); [ -z "$out" ] && ok "D the notice stays off frontier's stdout" || bad "D stdout: $out"
+  GRIND_LOCKIN_REPO=$lk "$self" reread "$fd" >/dev/null
+  out=$(GRIND_LOCKIN_REPO=$lk "$self" status "$fd" 2>&1); ! has NOTICE && ok "D reread clears the notice" || bad "D reread: $out"
+
   rm -rf "$t"
   [ "$fails" = 0 ] && echo "selftest ok" || { echo "selftest: $fails failed"; return 1; }
 }
 
 case "${1:-}" in
   selftest) cmd_selftest ;;
-  status)   cmd_status "$2" ;;
-  frontier) cmd_frontier "$2" ;;
-  set)      cmd_set "$2" "$3" ;;
+  status)   pack_notice "$2"; cmd_status "$2" ;;
+  frontier) pack_notice "$2"; cmd_frontier "$2" ;;
+  set)      pack_notice "$(feature_of "$2")"; cmd_set "$2" "$3" ;;
+  reread)   cmd_reread "${2:-}" ;;
   tick)     shift; cmd_tick "$@" ;;
   recheck)  shift; cmd_recheck "$@" ;;
   new)      cmd_new "$2" "$3" ;;
@@ -472,5 +512,5 @@ case "${1:-}" in
   check)    cmd_check "$2" ;;
   live)     cmd_live "$2" ;;
   finish)   cmd_finish "$2" "${3:-}" ;;
-  *) echo "usage: grind.sh {selftest|status <dir>|live <dir>|finish <dir> [branch]|frontier <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|recheck [--fresh] <ticket-file> <dir> <cmd>...|repos <dir>|check <dir>}"; exit 1 ;;
+  *) echo "usage: grind.sh {selftest|status <dir>|reread <dir>|live <dir>|finish <dir> [branch]|frontier <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|recheck [--fresh] <ticket-file> <dir> <cmd>...|repos <dir>|check <dir>}"; exit 1 ;;
 esac
