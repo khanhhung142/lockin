@@ -35,6 +35,8 @@ When it adds or changes something a user sees, say so in the return (`docs: user
 Run typecheck and only the tests that cover what you changed: the packages you touched and the e2e specs for the screens you touched.
 They must be green.
 Report each command exactly as you ran it, runnable from the repo root (no `cd` into your worktree): grind reruns every one of them itself on the integration branch after the merge, and a command that is red there sends the unit back as a fix round.
+When the brief names a feature dir, write the same commands, typecheck and lint included, one per line to `<feature dir>/evidence/<id>/tests.sh`, and each proven acceptance box as a row `<box n>\t<proof>` (n counts the ticket file's boxes in file order) to `<feature dir>/evidence/<id>/acceptance.tsv`, `<id>` being the ticket's number as its file name writes it.
+grind reruns and ticks from these files as written, so a line keeps every prefix it needs (`ANDROID_HOME=... ./gradlew ...`); a fix round rewrites both with the whole set.
 When the unit changes a rule other code relies on (a limit, a validation, an error's code or field, a shared component's behaviour, a contract), grep the repo's tests for the old value, route or message and add every test that asserts it to your targeted set; otherwise the final full suite finds them red, one bisect each.
 A check you add that sweeps for a class of defect (an overflow or language gate, a text sweep, a structure test) starts out green, so prove it red: plant one defect it targets in a scratch copy, see it fail, and say so in `tests`.
 Every skip list, allowed list or exemption you give it (an ignored ellipsis, a skipped selector, a reload that hides a resize) names in a comment the case it lets through.
@@ -100,8 +102,8 @@ One screen, this shape, nothing else:
 - shipped: one line, what now works end to end
 - blocked_reason: only when blocked
 - shape: the organizing structure you chose, one line
-- tests: the exact targeted commands, one per line, runnable from the repo root, and pass or fail
-- acceptance: each acceptance box of the unit (the ticket's, or its fix round's) in file order: `proven` with its proof (the command and result, or the screenshot path), or `open` with what is missing; grind ticks only the proven ones
+- tests: the exact targeted commands, one per line, runnable from the repo root, and pass or fail; the same lines as `evidence/<id>/tests.sh`
+- acceptance: each acceptance box of the unit (the ticket's, or its fix round's) in file order: `proven` with its proof (the command and result, or the screenshot path), or `open` with what is missing; grind ticks only the proven ones, the rows of `evidence/<id>/acceptance.tsv`
 - ui_gate: `pass` with viewports checked, `fail` with what is wrong, or `n/a`
 - perf: `baseline -> treatment` with the metric, or `n/a`
 - decisions: count of lines you added to DECISIONS.md, one line each

@@ -7,7 +7,10 @@
 
 Per month: prompts per active day, agent hours per day (summed across parallel sessions), P50/P90 minutes from a
 prompt to the agent's last message before the next prompt, projects worked on 5+ days, and the pack's Markdown lines
-at month end. Subagent work is not counted: Claude Code sidechains are skipped and pi subagents run with --no-session.
+at month end. Subagent work is not counted: Claude Code sidechains are skipped, and pi saves subagent sessions under
+sessions/subagents/<parent>/, outside the sessions/*/*.jsonl glob.
+Then a `grind.sh metrics --all` table (gate metrics of grind runs) per project folder with .scratch/*/issues that a
+session worked in during those months.
 --telegram also sends the table through ~/.agents/hooks/notify.py say (the user's Telegram bot); --remind adds a line asking
 for the prune pass (the monthly launchd job uses it).
 """
@@ -139,6 +142,54 @@ def pack_lines(repo, month):
     return str(n)
 
 
+def session_cwds(since):
+    """Working dirs of the Claude Code and pi sessions written since <since> (epoch seconds)."""
+    out = set()
+    for f in glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl")) + \
+            glob.glob(os.path.expanduser("~/.pi/agent/sessions/*/*.jsonl")):
+        if os.path.getmtime(f) < since:
+            continue
+        with open(f, errors="ignore") as fh:
+            for i, line in enumerate(fh):
+                if i > 50:
+                    break
+                if '"cwd"' in line:
+                    try:
+                        out.add(json.loads(line)["cwd"])
+                        break
+                    except (ValueError, KeyError):
+                        continue
+    return out
+
+
+def grind_projects(cwds):
+    """Project folders holding .scratch/<feature>/issues: a session in a worktree or a child repo counts for its project."""
+    out = set()
+    stop = os.path.expanduser("~")
+    for d in cwds:
+        d = d.split("/.worktrees/")[0]
+        while d and d != stop and d != "/":
+            if glob.glob(os.path.join(d, ".scratch", "*", "issues")):
+                out.add(d)
+                break
+            d = os.path.dirname(d)
+    return sorted(out)
+
+
+def grind_metrics(months):
+    """grind.sh metrics --all per project worked on since the first shown month; empty when there is none."""
+    if not months:
+        return ""
+    grind = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "grind", "grind.sh")
+    since = datetime.strptime(months[0], "%Y-%m").timestamp()
+    parts = []
+    for proj in grind_projects(session_cwds(since)):
+        r = subprocess.run(["bash", grind, "metrics", "--all", proj], capture_output=True, text=True)
+        if r.returncode == 0 and not r.stdout.rstrip().splitlines()[-1].startswith("0 features"):
+            parts.append(f"grind metrics: {proj.replace(os.path.expanduser('~'), '~')}\n{r.stdout.rstrip()}")
+    return "\n\n".join(parts)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--months", type=int, default=6)
@@ -156,7 +207,8 @@ def main():
     for start, sec, proj in claude_turns() + pi_turns():
         by[start.strftime("%Y-%m")].append((start, sec, proj))
     rows = ["month    prompts/day  agent-h/day  p50m  p90m  projects5d  pack-lines"]
-    for m in sorted(by)[-a.months:]:
+    shown = sorted(by)[-a.months:]
+    for m in shown:
         t = by[m]
         days = len({x[0].date() for x in t})
         d = sorted(x[1] for x in t)
@@ -168,6 +220,9 @@ def main():
         rows.append(f"{m}  {len(t) / days:11.0f}  {sum(d) / 3600 / days:11.1f}  {q(.5):4.1f}  {q(.9):4.1f}"
                     f"  {steady:10}  {pack_lines(pack, m):>10}")
     report = "\n".join(rows)
+    gm = grind_metrics(shown)
+    if gm:
+        report += "\n\n" + gm
     print(report)
     if a.telegram:
         notify = os.path.expanduser("~/.agents/hooks/notify.py")

@@ -10,8 +10,11 @@
 #   grind.sh frontier <feature-dir>          ready ticket numbers (blockers all done), one per line
 #   grind.sh set      <ticket-file> <status> stamp the Status line (done refuses an open "- [ ]" box or a ticked one without Proof)
 #   grind.sh tick     <ticket-file> <n> <proof> tick acceptance box n (1-based, file order) and put "  Proof: <proof>" under it
-#   grind.sh recheck  [--fresh] <ticket-file> <dir> <cmd>...  rerun the implementer's commands in <dir> (the integration
+#   grind.sh tick     <ticket-file> --from-evidence  tick each row "<n>\t<proof>" of evidence/<NN>/acceptance.tsv (the
+#                                            implementer writes it); a box already ticked keeps its proof
+#   grind.sh recheck  [--fresh] <ticket-file> <dir> [<cmd>...]  rerun the implementer's commands in <dir> (the integration
 #                                            worktree, after the merge); appends to evidence/<NN>/recheck.log, ends "recheck: pass|fail";
+#                                            with no <cmd>, the lines of evidence/<NN>/tests.sh (blank and # lines skipped);
 #                                            skips journeys.sh commands (journeys run once, at the final gates' last step)
 #   grind.sh new      <feature-dir> <slug>   file a ticket at the next free number, atomically (another session may file
 #                                            in the same dir at once); prints the new file's path
@@ -21,9 +24,16 @@
 #                                            the hidden review's paths cut from text files; prints each path to cite
 #   grind.sh repos    <feature-dir>          repos the tickets touch (multi-repo projects)
 #   grind.sh live     <feature-dir>          what runs now: processes inside the project's worktrees (longest first),
-#                                            each busy worktree's branch and last commit, ticket counts, a rough ETA
+#                                            each busy worktree's branch and last commit, the Mac's sleep periods since the
+#                                            oldest of them started (macOS), pi subagent sessions written in the last 2 h
+#                                            with their last tool call, ticket counts, a rough ETA
 #   grind.sh finish   <feature-dir> [branch] remove the integration worktree(s) (branch feature/<feature> or <feature>,
 #                                            or the one named) and done tickets' worktrees, when clean and idle; branches stay
+#   grind.sh reread   <feature-dir>          record the lockin commit as loaded, after re-reading the pack files status,
+#                                            frontier and set name in a NOTICE (pi loads skills once per session)
+#   grind.sh metrics  <feature-dir>... | --all <project-dir>  gate metrics per feature (tickets, done, fix rounds,
+#                                            rechecks, flaky, waves, review findings, spar, questions) and totals; read-only
+#   grind.sh selftest                        exercise the commands on temp git repos (both feature dir layouts)
 #   grind.sh check    <feature-dir>          fail unless every ticket names exactly one existing repo,
 #                                            or when a feature-dir file mentions the hidden wave review,
 #                                            or a DECISIONS.md follow-up has no route ("-> ticket NN", POLISH N, QUESTIONS N, docs sync),
@@ -81,6 +91,28 @@ blockers_of(){ # numbers on the Blocked by line; empty if None
   local line; line=$(grep -iE '^\**Blocked by:' "$1" | head -1 || true)
   echo "$line" | grep -qi none && return 0
   echo "$line" | grep -oE '[0-9]+' || true
+}
+
+# pi loads skills once per session, so a 19 h orchestrator never saw the pack edits made mid-run (hanbubble v2, retro
+# 2026-12-07). The feature dir keeps the lockin commit its run loaded; status, frontier and set name what changed since.
+LOCKIN_REPO=${GRIND_LOCKIN_REPO:-$(git -C "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" rev-parse --show-toplevel 2>/dev/null || true)}
+PACK_PATHS=(skills/grind agents skills/scout/references/journeys.md)
+lockin_head(){ [ -n "$LOCKIN_REPO" ] && git -C "$LOCKIN_REPO" rev-parse HEAD 2>/dev/null; }
+pack_notice(){
+  local fd=$1 f head old changed; f="$1/.lockin-rev"
+  [ -d "$fd" ] && head=$(lockin_head) || return 0
+  [ -s "$f" ] || { echo "$head" > "$f"; return 0; }
+  old=$(head -1 "$f"); [ "$old" != "$head" ] || return 0
+  changed=$(git -C "$LOCKIN_REPO" diff --name-only "$old" HEAD -- "${PACK_PATHS[@]}" 2>/dev/null | sed "s|^|  $LOCKIN_REPO/|") \
+    || changed="  every file under ${PACK_PATHS[*]} in $LOCKIN_REPO (recorded commit $old is not in its history)"
+  [ -n "$changed" ] || return 0
+  { echo "NOTICE: the lockin pack changed since this run loaded it ($old):"; echo "$changed"
+    echo "re-read them, then grind.sh reread $fd"; } >&2
+}
+cmd_reread(){
+  local head; [ -d "${1:-}" ] || { echo "usage: grind.sh reread <feature-dir>" >&2; return 1; }
+  head=$(lockin_head) || { echo "no lockin git repo found beside grind.sh" >&2; return 1; }
+  echo "$head" > "$1/.lockin-rev"; echo "recorded lockin $head as loaded"
 }
 
 cmd_status(){
@@ -179,10 +211,12 @@ cmd_set(){
 # A done ticket's worktree is dead weight (a node_modules or Go build copy each): the journeys run held 53 GB of them
 # and ran the disk under 1 GB, and the cleanup by name that followed removed another feature's worktrees (retro
 # 2026-12-04). Removed here, by the ticket's own name, once clean and merged elsewhere; the branch stays.
+# The root is home_of, as for live and finish: with project_of a feature dir inside a worktree found nothing, and 67
+# merged worktrees held 32 GB (hanbubble v2, retro 2026-12-07).
 drop_worktrees(){
   local fd feat n proj repo w own why
-  fd=$(feature_of "$1"); feat=$(basename "$fd"); n=$(num_of "$1"); proj=$(project_of "$fd"); repo=$(repo_of "$1")
-  for w in "$proj/.worktrees/$repo/$feat-$n-"* "$proj/.worktrees/$feat-$n-"*; do
+  fd=$(feature_of "$1"); feat=$(basename "$fd"); n=$(num_of "$1"); proj=$(home_of "$fd"); repo=$(repo_of "$1")
+  for w in ${repo:+"$proj/.worktrees/$repo/$feat-$n-"*} "$proj/.worktrees/$feat-$n-"*; do
     [ -d "$w" ] && git -C "$w" rev-parse --is-inside-work-tree >/dev/null 2>&1 || continue
     own=$(git -C "$w" symbolic-ref -q --short HEAD || true); why=""
     [ -z "$(git -C "$w" status --porcelain)" ] || why="uncommitted or untracked files"
@@ -213,7 +247,24 @@ cmd_new(){
 dup_numbers(){ { ls "$(issues_dir "$1")" 2>/dev/null || true; } | { grep -E '^[0-9]+-.*\.md$' || true; } \
   | awk -F- '{n=$1+0; s[n]=s[n] " " $0; c[n]++} END{for (n in c) if (c[n]>1) print n ":" s[n]}'; }
 
+# The orchestrator retyped implementers' proofs and commands into its own scripts, and one slip dropped an ANDROID_HOME=
+# prefix for a false red (hanbubble v2, retro 2026-12-07); the implementer's evidence files are read as written.
+tick_from_evidence(){
+  local f=$1 tsv n proof total bad
+  tsv="$(feature_of "$f")/evidence/$(num_of "$f")/acceptance.tsv"
+  [ -s "$tsv" ] || { echo "no $tsv (the implementer writes one row \"<box n>\t<proof>\" per proven box)" >&2; return 1; }
+  total=$(grep -cE "$BOX" "$f" || true)
+  bad=$(awk -F'\t' -v t="$total" 'NF && !($1 ~ /^[0-9]+$/ && $1 >= 1 && $1 <= t && $2 ~ /[^[:space:]]/) {print FNR": "$0}' "$tsv")
+  [ -z "$bad" ] || { echo "$tsv: rows need \"<box n, 1-$total>\t<proof>\"; nothing ticked:" >&2; echo "$bad" >&2; return 1; }
+  while IFS=$'\t' read -r n proof || [ -n "$n" ]; do
+    [ -n "$n" ] || continue
+    if grep -E "$BOX" "$f" | sed -n "${n}p" | grep -q '\[[xX]\]'; then echo "box $n already ticked, its proof kept"; continue; fi
+    cmd_tick "$f" "$n" "$proof"
+  done < "$tsv"
+}
+
 cmd_tick(){
+  [ "${2:-}" = --from-evidence ] && { tick_from_evidence "$1"; return; }
   local f=$1 n=$2; shift 2; local proof="$*"
   [ -n "$proof" ] || { echo "usage: grind.sh tick <ticket-file> <n> <proof>" >&2; return 1; }
   local total; total=$(grep -cE "$BOX" "$f" || true)
@@ -228,9 +279,15 @@ cmd_tick(){
 
 cmd_recheck(){
   local fresh=0; [ "${1:-}" = --fresh ] && { fresh=1; shift; }
-  local f=$1 dir=$2; shift 2
-  [ $# -ge 1 ] && [ -d "$dir" ] || { echo "usage: grind.sh recheck [--fresh] <ticket-file> <dir> <cmd>..." >&2; return 1; }
-  local ev; ev="$(feature_of "$f")/evidence/$(num_of "$f")"; mkdir -p "$ev"
+  local f=${1:-} dir=${2:-}; shift 2 2>/dev/null || true
+  [ -f "$f" ] && [ -d "$dir" ] || { echo "usage: grind.sh recheck [--fresh] <ticket-file> <dir> [<cmd>...]" >&2; return 1; }
+  local ev l; ev="$(feature_of "$f")/evidence/$(num_of "$f")"
+  if [ $# = 0 ]; then
+    [ -f "$ev/tests.sh" ] || { echo "no commands given and no $ev/tests.sh (the implementer writes its tests field there)" >&2; return 1; }
+    while IFS= read -r l || [ -n "$l" ]; do case "$l" in ''|'#'*) ;; *) set -- "$@" "$l" ;; esac; done < "$ev/tests.sh"
+    [ $# -ge 1 ] || { echo "$ev/tests.sh has no command" >&2; return 1; }
+  fi
+  mkdir -p "$ev"
   local log="$ev/recheck.log" verdict=pass code c
   for c in "$@"; do
     # The orchestrator decides which checkouts a rerun reads; a command naming its own would prove the implementer's tree.
@@ -297,10 +354,66 @@ machine(){
   fi
 }
 
+# Sleep periods in a `pmset -g log` on stdin from <start> ("YYYY-MM-DD HH:MM:SS", local): from the first "Entering Sleep"
+# to the next full Wake, maintenance dark wakes inside; "start<TAB>end<TAB>why". The Mac idle-slept mid-run on AC and
+# two analyses blamed the emulator for the lost hours (retro 2026-12-07).
+sleeps(){ awk -v s="$1" '
+  substr($0, 1, 19) < s { next }
+  $4 == "Sleep" && /Entering Sleep/ { if (z == "") { z = substr($0, 1, 19); w = "?"
+      if (match($0, /due to .[^'"'"']*/)) w = substr($0, RSTART + 8, RLENGTH - 8)
+      if (match($0, /Using [A-Za-z]+/)) w = w ", " substr($0, RSTART + 6, RLENGTH - 6) }; next }
+  ($4 == "Wake" && $5 != "Requests") || /to FullWake/ { if (z != "") { print z "\t" substr($0, 1, 19) "\t" w; z = "" } }
+  END { if (z != "") print z "\tnow\t" w }'; }
+epoch(){ date -j -f '%Y-%m-%d %H:%M:%S' "$1" +%s 2>/dev/null || date -d "$1" +%s; }
+print_sleeps(){ # <start> <file holding sleeps' output>
+  local a b w tot=0 m
+  echo "== Mac sleep since the oldest process started ($1)"
+  [ -s "$2" ] || { echo "none"; return; }
+  while IFS=$'\t' read -r a b w; do
+    if [ "$b" = now ]; then m=$(( ($(date +%s) - $(epoch "$a")) / 60 )); else m=$(( ($(epoch "$b") - $(epoch "$a")) / 60 )); fi
+    tot=$((tot + m)); printf 'asleep %s -> %-19s %5s min  %s\n' "$a" "$b" "$m" "$w"
+  done < "$2"
+  echo "asleep $tot min in all: work in that time stood still, not slow"
+}
+
+# pi subagents save their sessions under sessions/subagents/<parent session id>/<time>_<agent>-<rand>.jsonl; with
+# --no-session, 54 subagent-hours of one run left nothing to look at (retro 2026-12-07). One line per file written in
+# the last 2 h: agent, parent, age of its last entry, its last tool call.
+SUBAGENT_SESSIONS=${GRIND_SUBAGENT_SESSIONS:-$HOME/.pi/agent/sessions/subagents}
+subagents(){ [ -d "$SUBAGENT_SESSIONS" ] || return 0
+  find "$SUBAGENT_SESSIONS" -name '*.jsonl' -mmin -120 2>/dev/null | python3 -c '
+import json, os, re, sys, time
+from datetime import datetime
+rows = []
+for f in sys.stdin.read().split():
+    agent = re.sub(r"(-[0-9a-f]{8})?\.jsonl$", "", os.path.basename(f).split("_", 1)[-1])
+    last, tool = None, "-"
+    for line in open(f, errors="ignore"):
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        last = o.get("timestamp", last)
+        for c in (o.get("message") or {}).get("content") or []:
+            if isinstance(c, dict) and c.get("type") == "toolCall":
+                a = c.get("arguments") or {}
+                a = a.get("command") if isinstance(a.get("command"), str) else json.dumps(a, ensure_ascii=False)
+                tool = c.get("name", "?") + ": " + " ".join(a.split())[:80]
+    age = int(time.time() - datetime.fromisoformat(last.replace("Z", "+00:00")).timestamp()) // 60 if last else "?"
+    rows.append((str(age), agent, os.path.basename(os.path.dirname(f))[:12], tool))
+for age, agent, parent, tool in sorted(rows, key=lambda r: int(r[0]) if r[0].isdigit() else 1e9):
+    print(f"{agent:<16} parent {parent:<12} last entry {age:>4} min ago  {tool}")
+'; }
+
 # "What is the grind doing / how long left" cost 39-66 tool calls per answer, six times in two weeks (retro 2026-12-06).
 cmd_live(){
   local fd proj wt hits now; fd=$(cd "$1" && pwd -P); proj=$(home_of "$fd"); wt="$proj/.worktrees/"; now=$(date +%s)
   hits=$(cwds | awk -v p="$wt" '{c=$0; sub(/^[0-9]+ /, "", c)} index(c,p)==1')
+  # pmset -g log takes ~15 s, so it reads in the background while the rest prints
+  local oldest start sl=""; oldest=$(printf '%s\n' "$hits" | while read -r pid _; do if [ -n "$pid" ]; then ps -o etime= -p "$pid" 2>/dev/null | xargs | secs; fi; done | sort -n | tail -1)
+  if [ -n "$oldest" ] && command -v pmset >/dev/null; then
+    start=$(date -r $((now - oldest)) '+%Y-%m-%d %H:%M:%S'); sl=$(mktemp); (pmset -g log 2>/dev/null | sleeps "$start" > "$sl") &
+  fi
   machine
   echo "== processes in $wt (longest first; sleep = waiting on a background job)"
   if [ -z "$hits" ]; then echo "none"; else
@@ -310,10 +423,14 @@ cmd_live(){
       printf '%s\t%-11s %-7s %-44s %s\n' "$(echo "$e" | secs)" "$e" "$pid" "${cwd#"$wt"}" "$a"
     done | sort -t$'\t' -k1,1nr | cut -f2- | head -40
     echo "== busy worktrees"
-    printf '%s\n' "$hits" | while read -r _ cwd; do git -C "$cwd" rev-parse --show-toplevel 2>/dev/null; done | sort -u | while read -r w; do
+    # a process whose cwd was a since-removed worktree (adb, an emulator) has no toplevel; under pipefail it ended live here
+    printf '%s\n' "$hits" | while read -r _ cwd; do git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || true; done | sort -u | while read -r w; do
       printf '%-44s %-32s last commit %s\n' "${w#"$wt"}" "$(git -C "$w" branch --show-current)" "$(git -C "$w" log -1 --format='%cr: %s' | cut -c1-70)"
     done
   fi
+  echo "== pi subagent sessions written in the last 2 h ($SUBAGENT_SESSIONS)"
+  local sa; sa=$(subagents); echo "${sa:-none}"
+  if [ -n "$sl" ]; then wait; print_sleeps "$start" "$sl"; rm -f "$sl"; fi
   echo "== tickets"
   local dir f n s; dir=$(issues_dir "$fd")
   for f in "$dir"/[0-9]*.md; do [ -e "$f" ] && status_of "$f"; done | sort | uniq -c | sort -rn
@@ -323,10 +440,10 @@ cmd_live(){
   for f in "$dir"/[0-9]*.md; do
     [ -e "$f" ] || continue; n=$(num_of "$f"); s=$(status_of "$f")
     if is_done "$f"; then
-      t=$(grep -h '^# recheck ' "$fd/evidence/$n/recheck.log" 2>/dev/null | tail -1 | awk '{print $3}')
+      t=$( (grep -h '^# recheck ' "$fd/evidence/$n/recheck.log" 2>/dev/null || true) | tail -1 | awk '{print $3}')  # older tickets have no log
       t=$( [ -n "$t" ] && date -j -f %Y-%m-%dT%H:%M:%S "$t" +%s 2>/dev/null || true)
       if [ -n "$t" ] && [ $((now - t)) -lt 86400 ]; then k=$((k + 1)); { [ -z "$first" ] || [ "$t" -lt "$first" ]; } && first=$t; fi
-    elif ! echo "$s" | grep -qiE 'human|triage'; then left=$((left + 1)); fi
+    elif ! echo "$s" | grep -qiE 'human|triage|wontfix|won.t|cancel'; then left=$((left + 1)); fi
   done
   if [ "$left" = 0 ]; then echo "ETA: no buildable ticket left (final gates, or waiting on needs-human)"
   elif [ "$k" -ge 2 ] && [ $((now - first)) -gt 0 ]; then
@@ -411,10 +528,113 @@ cmd_check(){
   return "$bad"
 }
 
+# Temp repos only; each layout a real run uses: the feature dir in the main checkout, and inside a worktree
+# (.scratch tracked on the integration branch, hanbubble v2).
+cmd_selftest(){
+  local self t fails=0 p fd tk out
+  set +e  # a failing command is a FAIL line below, not the end of the selftest
+  self="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; t=$(cd "$(mktemp -d)" && pwd -P)
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  ok(){ echo "ok   $*"; }
+  bad(){ echo "FAIL $*"; fails=$((fails + 1)); }
+  has(){ printf '%s\n' "$out" | grep -qF -- "$1"; }
+  ticket(){ mkdir -p "$1/issues"; printf '# %s\n\n**Status:** in-progress\n**Blocked by:** None\n\n- [ ] it works\n' "$2" > "$1/issues/$2-x.md"; echo "$1/issues/$2-x.md"; }
+  # a ticket worktree <dir> of <repo> off <base>, one commit, fast-forwarded into the checkout <into> when given
+  ticket_wt(){ local repo=$1 w=$2 base=$3 into=${4:-} name; name=$(basename "$2")
+    git -C "$repo" worktree add -q -b "$name" "$w" "$base"
+    echo "$name" > "$w/$name.txt"; git -C "$w" add -A; git -C "$w" commit -qm "$name"
+    [ -z "$into" ] || git -C "$into" merge -q --ff-only "$name"; }
+  finish_ticket(){ "$self" tick "$1" 1 selftest >/dev/null && "$self" recheck "$1" "$2" true >/dev/null; }
+
+  # B. normal layout: feature dir in the main checkout
+  p=$t/normal; git init -q -b main "$p"; git -C "$p" commit -q --allow-empty -m init; printf '.scratch/\n.worktrees/\n' > "$p/.git/info/exclude"
+  fd=$p/.scratch/feat; tk=$(ticket "$fd" 01); ticket_wt "$p" "$p/.worktrees/feat-01-x" main "$p"
+  finish_ticket "$tk" "$p"; out=$("$self" set "$tk" done 2>&1)
+  has "removed worktree $p/.worktrees/feat-01-x" && [ ! -d "$p/.worktrees/feat-01-x" ] && ok "B normal layout: set done removes the merged ticket worktree" || bad "B normal layout: $out"
+  tk=$(ticket "$fd" 02); ticket_wt "$p" "$p/.worktrees/feat-02-x" main
+  finish_ticket "$tk" "$p"; out=$("$self" set "$tk" done 2>&1)
+  has "kept worktree $p/.worktrees/feat-02-x: its HEAD is on no other branch" && ok "B normal layout: an unmerged ticket worktree stays" || bad "B unmerged: $out"
+
+  # B. feature dir inside a worktree: ticket worktrees sit under the main checkout's .worktrees/
+  p=$t/inwt; git init -q -b main "$p"; git -C "$p" commit -q --allow-empty -m init; printf '.worktrees/\n' > "$p/.git/info/exclude"
+  git -C "$p" worktree add -q -b v2 "$p/.worktrees/v2" main
+  fd=$p/.worktrees/v2/.scratch/v2; tk=$(ticket "$fd" 01); git -C "$p/.worktrees/v2" add -A; git -C "$p/.worktrees/v2" commit -qm tickets
+  ticket_wt "$p" "$p/.worktrees/v2-01-x" v2 "$p/.worktrees/v2"
+  finish_ticket "$tk" "$p/.worktrees/v2"; out=$("$self" set "$tk" done 2>&1)
+  has "removed worktree $p/.worktrees/v2-01-x" && [ ! -d "$p/.worktrees/v2-01-x" ] && ok "B feature dir in a worktree: set done removes the merged ticket worktree" || bad "B in worktree: $out"
+
+  # B. multi-repo project (the project folder is no git repo): <project>/.worktrees/<repo>/<feature>-<NN>-*
+  p=$t/multi; git init -q -b main "$p/app"; git -C "$p/app" commit -q --allow-empty -m init
+  fd=$p/.scratch/feat; tk=$(ticket "$fd" 01); printf '**Repo:** app\n' >> "$tk"; ticket_wt "$p/app" "$p/.worktrees/app/feat-01-x" main "$p/app"
+  finish_ticket "$tk" "$p/app"; out=$("$self" set "$tk" done 2>&1)
+  has "removed worktree $p/.worktrees/app/feat-01-x" && [ ! -d "$p/.worktrees/app/feat-01-x" ] && ok "B multi-repo: set done removes the merged ticket worktree" || bad "B multi-repo: $out"
+
+  # D. a pack edit made after the run loaded the pack is named until reread
+  local lk=$t/lockin; git init -q -b main "$lk"; mkdir -p "$lk/skills/grind" "$lk/agents"
+  echo a > "$lk/skills/grind/SKILL.md"; echo a > "$lk/README.md"; git -C "$lk" add -A; git -C "$lk" commit -qm init
+  fd=$t/normal/.scratch/feat; rm -f "$fd/.lockin-rev"
+  out=$(GRIND_LOCKIN_REPO=$lk "$self" status "$fd" 2>&1)
+  [ "$(cat "$fd/.lockin-rev")" = "$(git -C "$lk" rev-parse HEAD)" ] && ! has NOTICE && ok "D first use records the lockin commit, no notice" || bad "D first use: $out"
+  echo b > "$lk/README.md"; git -C "$lk" commit -qam readme
+  out=$(GRIND_LOCKIN_REPO=$lk "$self" status "$fd" 2>&1); ! has NOTICE && ok "D a change outside the run's pack files: no notice" || bad "D readme: $out"
+  echo b > "$lk/skills/grind/SKILL.md"; git -C "$lk" commit -qam skill
+  out=$(GRIND_LOCKIN_REPO=$lk "$self" frontier "$fd" 2>&1); has NOTICE && has "$lk/skills/grind/SKILL.md" && has "grind.sh reread $fd" \
+    && ok "D frontier names the changed pack file" || bad "D frontier: $out"
+  out=$(GRIND_LOCKIN_REPO=$lk "$self" frontier "$fd" 2>/dev/null); [ -z "$out" ] && ok "D the notice stays off frontier's stdout" || bad "D stdout: $out"
+  GRIND_LOCKIN_REPO=$lk "$self" reread "$fd" >/dev/null
+  out=$(GRIND_LOCKIN_REPO=$lk "$self" status "$fd" 2>&1); ! has NOTICE && ok "D reread clears the notice" || bad "D reread: $out"
+
+  # H. the implementer's evidence files drive recheck and tick, commands run as written
+  fd=$t/normal/.scratch/feat; tk=$(ticket "$fd" 03); printf -- '- [ ] second\n' >> "$tk"; mkdir -p "$fd/evidence/03"
+  out=$("$self" recheck "$tk" "$t/normal" 2>&1) && bad "H recheck with no command and no tests.sh must fail" || { has "tests.sh" && ok "H recheck with no tests.sh names the file" || bad "H no tests.sh: $out"; }
+  printf '# targeted\n\nFOO_HOME=/x sh -c '"'"'test "$FOO_HOME" = /x'"'"'\ntrue\n' > "$fd/evidence/03/tests.sh"
+  out=$("$self" recheck "$tk" "$t/normal" 2>&1); [ "$(grep -c '^\$ ' "$fd/evidence/03/recheck.log")" = 2 ] && has "recheck: pass" \
+    && ok "H recheck reads tests.sh, env prefix kept" || bad "H recheck tests.sh: $out $(cat "$fd/evidence/03/recheck.log")"
+  printf '1\tran it\n' > "$fd/evidence/03/acceptance.tsv"; "$self" tick "$tk" --from-evidence >/dev/null
+  printf '1\tran it\n2\tsaw it\n' > "$fd/evidence/03/acceptance.tsv"; out=$("$self" tick "$tk" --from-evidence 2>&1)
+  [ "$(grep -c 'Proof:' "$tk")" = 2 ] && grep -q '  Proof: saw it' "$tk" && has "box 1 already ticked" && ok "H tick --from-evidence ticks each row once" || bad "H tick: $out $(cat "$tk")"
+  printf '1\tran it\n7\tno such box\n' > "$fd/evidence/03/acceptance.tsv"; out=$("$self" tick "$tk" --from-evidence 2>&1) \
+    && bad "H a row naming a missing box must fail" || { has "2: 7" && ok "H tick --from-evidence refuses a row naming a missing box" || bad "H missing box: $out"; }
+
+  # S. metrics count by the replay's rules (metrics.py has the fixtures)
+  out=$(python3 "$(dirname "$self")/metrics.py" --selftest 2>&1); has "selftest ok" && ok "S metrics.py --selftest" || bad "S metrics: $out"
+
+  # A. sleep periods from a pmset log (the 2026-12-05 idle sleep on AC); off macOS live skips them
+  printf '%s\n' "2026-12-05 14:00:00 +0700 Sleep               	Entering Sleep state due to 'Idle Sleep':TCPKeepAlive=active Using AC (Charge:100%) 61 secs" \
+    "2026-12-05 14:21:33 +0700 Sleep               	Entering Sleep state due to 'Idle Sleep':TCPKeepAlive=active Using AC (Charge:100%) 761 secs" \
+    "2026-12-05 14:31:01 +0700 DarkWake            	DarkWake from Deep Idle [CDNP] : due to rtc/Maintenance Using AC (Charge:100%) 62 secs" \
+    "2026-12-05 14:32:03 +0700 Sleep               	Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using AC (Charge:100%) 138 secs" \
+    "2026-12-05 14:32:05 +0700 Wake Requests       	[process=mDNSResponder request=Maintenance deltaSecs=1563]" \
+    "2026-12-05 15:40:21 +0700 Wake                	Wake from Deep Idle [CDNVA] : due to HID Activity Using AC (Charge:100%)" \
+    "2026-12-06 10:27:00 +0700 Sleep               	Entering Sleep state due to 'Idle Sleep':TCPKeepAlive=active Using Batt (Charge:61%) 9 secs" \
+    > "$t/pmset.log"
+  sleeps "2026-12-05 14:10:00" < "$t/pmset.log" > "$t/sleeps"; out=$(print_sleeps "2026-12-05 14:10:00" "$t/sleeps")
+  has "asleep 2026-12-05 14:21:33 -> 2026-12-05 15:40:21    78 min  Idle Sleep, AC" && has "asleep 2026-12-06 10:27:00 -> now" \
+    && [ "$(grep -c '^asleep 2026' <<< "$out")" = 2 ] && ok "A sleep periods from Entering Sleep to the next full Wake" || bad "A sleeps: $out"
+
+  # G. live names each recent subagent session with its last tool call
+  mkdir -p "$t/sub/0199abcd-parent"
+  printf '%s\n' '{"type":"session","id":"implementer-1a2b3c4d","timestamp":"2026-12-07T08:00:00.000Z","cwd":"/tmp"}' \
+    "{\"type\":\"message\",\"timestamp\":\"$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"toolCall\",\"name\":\"bash\",\"arguments\":{\"command\":\"ANDROID_HOME=/sdk ./gradlew test $(printf 'x%.0s' $(seq 100))\"}}]}}" \
+    > "$t/sub/0199abcd-parent/2026-12-07T08-00-00-000Z_implementer-1a2b3c4d.jsonl"
+  out=$(SUBAGENT_SESSIONS=$t/sub; subagents 2>&1)
+  has "implementer      parent 0199abcd-par last entry    0 min ago  bash: ANDROID_HOME=/sdk ./gradlew test xxx" && [ "$(awk -F'bash: ' '{print length($2)}' <<< "$out")" = 80 ] \
+    && ok "G live lists a subagent session: agent, parent, age, last tool call cut to 80" || bad "G subagents: $out"
+
+  printf '**Status:** done\n' > "$t/normal/.scratch/feat/issues/04-old.md"; printf '**Status:** wontfix\n' > "$t/normal/.scratch/feat/issues/05-no.md"
+  out=$("$self" live "$t/normal/.scratch/feat" 2>&1); has "== tickets" && has " 1 buildable" && ok "G live runs to the end with no process in the worktrees" || bad "G live idle: $out"
+
+  rm -rf "$t"
+  [ "$fails" = 0 ] && echo "selftest ok" || { echo "selftest: $fails failed"; return 1; }
+}
+
 case "${1:-}" in
-  status)   cmd_status "$2" ;;
-  frontier) cmd_frontier "$2" ;;
-  set)      cmd_set "$2" "$3" ;;
+  selftest) cmd_selftest ;;
+  status)   pack_notice "$2"; cmd_status "$2" ;;
+  frontier) pack_notice "$2"; cmd_frontier "$2" ;;
+  set)      pack_notice "$(feature_of "$2")"; cmd_set "$2" "$3" ;;
+  reread)   cmd_reread "${2:-}" ;;
+  metrics)  shift; python3 "$(dirname "$0")/metrics.py" "$@" ;;
   tick)     shift; cmd_tick "$@" ;;
   recheck)  shift; cmd_recheck "$@" ;;
   new)      cmd_new "$2" "$3" ;;
@@ -424,5 +644,5 @@ case "${1:-}" in
   check)    cmd_check "$2" ;;
   live)     cmd_live "$2" ;;
   finish)   cmd_finish "$2" "${3:-}" ;;
-  *) echo "usage: grind.sh {status <dir>|live <dir>|finish <dir> [branch]|frontier <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|recheck [--fresh] <ticket-file> <dir> <cmd>...|repos <dir>|check <dir>}"; exit 1 ;;
+  *) echo "usage: grind.sh {selftest|status <dir>|reread <dir>|metrics <dir>...|metrics --all <project>|live <dir>|finish <dir> [branch]|frontier <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|repos <dir>|check <dir>}"; exit 1 ;;
 esac
