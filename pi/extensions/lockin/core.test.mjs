@@ -272,3 +272,23 @@ test("writeAsk: a brief asking for a file, the briefs five spec-auditor runs got
 		"write findings as plain defects into the ticket",
 	]) assert.equal(core.writeAsk(brief), undefined, brief);
 });
+
+test("sessionArgs: each child saves its session under subagents/<parent id>, named and id'd after its agent", () => {
+	const root = "/h/.pi/agent/sessions";
+	assert.deepEqual(core.sessionArgs(root, "019a-parent", "spec-auditor", "ab12cd34"), [
+		"--session-dir", "/h/.pi/agent/sessions/subagents/019a-parent",
+		"--session-id", "spec-auditor-ab12cd34",
+		"--name", "spec-auditor",
+	]);
+	assert.deepEqual(core.sessionArgs(root, undefined, undefined, "ab12cd34"), [
+		"--session-dir", "/h/.pi/agent/sessions/subagents/no-parent",
+		"--session-id", "default-ab12cd34",
+		"--name", "default",
+	]);
+	// pi refuses a session id outside [A-Za-z0-9._-] or not starting and ending alphanumeric; a parent id never escapes the dir.
+	const odd = core.sessionArgs(root, "../x y", "_my agent!", "ab12cd34");
+	assert.equal(odd[1], "/h/.pi/agent/sessions/subagents/x-y");
+	assert.equal(odd[3], "my-agent-ab12cd34");
+	assert.equal(odd[5], "_my agent!");
+	assert.equal(core.sessionArgs(root, "", "", "ab12cd34")[1], "/h/.pi/agent/sessions/subagents/no-parent");
+});

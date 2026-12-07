@@ -56,7 +56,7 @@ function harness() {
 		cwd: extra.cwd ?? home,
 		model: { provider: "parentprov", id: "parent-model" },
 		modelRegistry: { getAvailable: () => [{ provider: "anthropic", id: "claude-opus-5-5" }, { provider: "anthropic", id: "claude-sonnet-5" }] },
-		sessionManager: { getBranch: () => extra.branch ?? h.entries },
+		sessionManager: { getBranch: () => extra.branch ?? h.entries, getSessionId: () => extra.sessionId ?? "parent-1234" },
 		isIdle: () => true,
 		ui: { setStatus: (k, v) => (h.status[k] = v), notify: (m) => h.notes.push(m), confirm: async () => extra.confirm ?? true },
 		...extra,
@@ -162,6 +162,10 @@ test("subagent single: agent prompt, read-only tools, alias model, config create
 	assert.match(echo.prompt, /^You scout\.\n\nYou are a read-only agent/);
 	assert.equal(echo.depth, "1");
 	assert.equal(res.usage.totalTokens, 12);
+	assert.equal(echo.noSession, false, "children keep their session (retro 2026-12-07)");
+	assert.equal(echo.sessionDir, path.join(home, ".pi", "agent", "sessions", "subagents", "parent-1234"));
+	assert.match(echo.sessionId, /^scout-[0-9a-f]{8}$/);
+	assert.equal(echo.name, "scout");
 	const cfg = JSON.parse(fs.readFileSync(path.join(home, ".agents", "lockin", "models.json"), "utf8"));
 	assert.equal(cfg.aliases.fable, "anthropic/claude-opus-5-5", "no fable model known: falls back to opus");
 });
@@ -183,6 +187,8 @@ test("subagent: no agent inherits parent model; per-task cwd", async () => {
 	const echo = JSON.parse(res.content[0].text);
 	assert.equal(echo.model, "parentprov/parent-model");
 	assert.equal(echo.prompt, null);
+	assert.match(echo.sessionId, /^default-[0-9a-f]{8}$/);
+	assert.equal(echo.name, "default");
 	assert.equal(fs.realpathSync(echo.cwd), fs.realpathSync(path.join(repo, "wt")));
 });
 
@@ -247,7 +253,7 @@ test("subagent live view: running updates carry stats, renderers draw Claude Cod
 	assert.equal(live.results[0].activity, "read src/app.ts");
 
 	const theme = { fg: (_c, s) => s, bold: (s) => s };
-	const draw = (c) => c.render(200).join("\n").replace(/ +$/gm, "");
+	const draw = (c) => c.render(1000).join("\n").replace(/ +$/gm, "");
 	assert.match(draw(h.tools.subagent.renderCall({ task: "look around\nmore" }, theme)), /Subagent\(pi\) look around$/);
 	assert.match(draw(h.tools.subagent.renderResult({ details: live }, { expanded: false }, theme, { args: {} })), /⎿  read src\/app\.ts\n\s+1 tool use · 0 tokens · \d+s/);
 	const done = draw(h.tools.subagent.renderResult(res, { expanded: false }, theme, { args: {} }));

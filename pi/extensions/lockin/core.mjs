@@ -289,6 +289,26 @@ export function resolveModel({ requested, agentModel, aliases = {}, parentModel 
 }
 
 // ---------------------------------------------------------------------------
+// Child sessions
+// ---------------------------------------------------------------------------
+
+/** A pi session id: only [A-Za-z0-9._-], starting and ending alphanumeric. */
+function sessionSlug(value) {
+	return String(value ?? "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "");
+}
+
+/**
+ * pi flags that save a child's session as `<sessionsRoot>/subagents/<parent id>/<time>_<agent>-<rand>.jsonl`,
+ * named after its agent, so a long run stays replayable (a grind run left 54 subagent-hours with no transcript, retro 2026-12-07).
+ * session-trends.py globs `sessions/*\/*.jsonl` (top level only), so these children stay out of Hung's per-day numbers.
+ */
+export function sessionArgs(sessionsRoot, parentId, agentName, rand) {
+	const name = agentName || "default";
+	const dir = path.join(sessionsRoot, "subagents", sessionSlug(parentId) || "no-parent");
+	return ["--session-dir", dir, "--session-id", `${sessionSlug(name) || "default"}-${rand}`, "--name", name];
+}
+
+// ---------------------------------------------------------------------------
 // Request shape and scheduling
 // ---------------------------------------------------------------------------
 

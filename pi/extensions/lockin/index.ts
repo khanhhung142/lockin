@@ -1,8 +1,8 @@
 /**
  * lockin - pi extension for the lockin skill pack.
  *
- * - `subagent` tool: runs each child as a separate `pi --mode json --print --no-session`
- *   process and returns only the child's final text. Single, parallel (max 8, 4 at once)
+ * - `subagent` tool: runs each child as a separate `pi --mode json --print` process, its session saved
+ *   under ~/.pi/agent/sessions/subagents/<parent session id>/, and returns only the child's final text. Single, parallel (max 8, 4 at once)
  *   and chain (`{previous}`) modes. Agents are markdown files from <repo>/agents,
  *   ~/.pi/agent/agents and the nearest project .pi/agents (later wins).
  *   Claude Code model aliases map through ~/.agents/lockin/models.json.
@@ -15,6 +15,7 @@
  */
 
 import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
@@ -109,6 +110,7 @@ async function runChild(
 	task: { agent?: string; task: string; cwd?: string },
 	model: string | undefined,
 	parentCwd: string,
+	parentSessionId: string | undefined,
 	signal: AbortSignal | undefined,
 	onProgress: (result: ChildResult) => void,
 ): Promise<ChildResult> {
@@ -138,7 +140,8 @@ async function runChild(
 
 	let tempDir: string | undefined;
 	try {
-		const args = ["--mode", "json", "--print", "--no-session"];
+		const sessionsRoot = path.join(os.homedir(), ".pi", "agent", "sessions");
+		const args = ["--mode", "json", "--print", ...core.sessionArgs(sessionsRoot, parentSessionId, agent?.name, randomUUID().slice(0, 8))];
 		if (agent) {
 			const prompt = [agent.systemPrompt, agent.readonly ? core.READONLY_NOTE : ""].filter(Boolean).join("\n\n");
 			if (prompt) {
@@ -189,6 +192,8 @@ async function runChild(
 			});
 			child.on("close", (code) => {
 				if (buffer.trim()) core.applyEventLine(result, buffer);
+				// pi warns that each new --session-id is new; that is the point, so keep it out of failure text.
+				result.stderr = result.stderr.replace(/^Warning: No project session found with id .*\n?/m, "");
 				if (settleTimer) clearTimeout(settleTimer);
 				result.exitCode = stoppedAfterSettle ? 0 : (code ?? 1);
 				result.endedAt = Date.now();
@@ -274,7 +279,7 @@ export default function (pi: ExtensionAPI) {
 			const start = (task: any, onProgress: (result: ChildResult) => void) => {
 				const agent = task.agent ? byName.get(task.agent) : undefined;
 				const model = core.resolveModel({ requested: task.model, agentModel: agent?.model, aliases, parentModel: parent });
-				return runChild(agent, task, model, ctx.cwd, signal, onProgress);
+				return runChild(agent, task, model, ctx.cwd, ctx.sessionManager.getSessionId(), signal, onProgress);
 			};
 			let latest: (ChildResult | undefined)[] = [];
 			const progress = (results: (ChildResult | undefined)[]) => {
