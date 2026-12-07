@@ -24,6 +24,7 @@
 #                                            each busy worktree's branch and last commit, ticket counts, a rough ETA
 #   grind.sh finish   <feature-dir> [branch] remove the integration worktree(s) (branch feature/<feature> or <feature>,
 #                                            or the one named) and done tickets' worktrees, when clean and idle; branches stay
+#   grind.sh selftest                        exercise the commands on temp git repos (both feature dir layouts)
 #   grind.sh check    <feature-dir>          fail unless every ticket names exactly one existing repo,
 #                                            or when a feature-dir file mentions the hidden wave review,
 #                                            or a DECISIONS.md follow-up has no route ("-> ticket NN", POLISH N, QUESTIONS N, docs sync),
@@ -179,10 +180,12 @@ cmd_set(){
 # A done ticket's worktree is dead weight (a node_modules or Go build copy each): the journeys run held 53 GB of them
 # and ran the disk under 1 GB, and the cleanup by name that followed removed another feature's worktrees (retro
 # 2026-12-04). Removed here, by the ticket's own name, once clean and merged elsewhere; the branch stays.
+# The root is home_of, as for live and finish: with project_of a feature dir inside a worktree found nothing, and 67
+# merged worktrees held 32 GB (hanbubble v2, retro 2026-12-07).
 drop_worktrees(){
   local fd feat n proj repo w own why
-  fd=$(feature_of "$1"); feat=$(basename "$fd"); n=$(num_of "$1"); proj=$(project_of "$fd"); repo=$(repo_of "$1")
-  for w in "$proj/.worktrees/$repo/$feat-$n-"* "$proj/.worktrees/$feat-$n-"*; do
+  fd=$(feature_of "$1"); feat=$(basename "$fd"); n=$(num_of "$1"); proj=$(home_of "$fd"); repo=$(repo_of "$1")
+  for w in ${repo:+"$proj/.worktrees/$repo/$feat-$n-"*} "$proj/.worktrees/$feat-$n-"*; do
     [ -d "$w" ] && git -C "$w" rev-parse --is-inside-work-tree >/dev/null 2>&1 || continue
     own=$(git -C "$w" symbolic-ref -q --short HEAD || true); why=""
     [ -z "$(git -C "$w" status --porcelain)" ] || why="uncommitted or untracked files"
@@ -411,7 +414,52 @@ cmd_check(){
   return "$bad"
 }
 
+# Temp repos only; each layout a real run uses: the feature dir in the main checkout, and inside a worktree
+# (.scratch tracked on the integration branch, hanbubble v2).
+cmd_selftest(){
+  local self t fails=0 p fd tk out
+  self="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; t=$(cd "$(mktemp -d)" && pwd -P)
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  ok(){ echo "ok   $*"; }
+  bad(){ echo "FAIL $*"; fails=$((fails + 1)); }
+  has(){ printf '%s\n' "$out" | grep -qF -- "$1"; }
+  ticket(){ mkdir -p "$1/issues"; printf '# %s\n\n**Status:** in-progress\n**Blocked by:** None\n\n- [ ] it works\n' "$2" > "$1/issues/$2-x.md"; echo "$1/issues/$2-x.md"; }
+  # a ticket worktree <dir> of <repo> off <base>, one commit, fast-forwarded into the checkout <into> when given
+  ticket_wt(){ local repo=$1 w=$2 base=$3 into=${4:-} name; name=$(basename "$2")
+    git -C "$repo" worktree add -q -b "$name" "$w" "$base"
+    echo "$name" > "$w/$name.txt"; git -C "$w" add -A; git -C "$w" commit -qm "$name"
+    [ -z "$into" ] || git -C "$into" merge -q --ff-only "$name"; }
+  finish_ticket(){ "$self" tick "$1" 1 selftest >/dev/null && "$self" recheck "$1" "$2" true >/dev/null; }
+
+  # B. normal layout: feature dir in the main checkout
+  p=$t/normal; git init -q -b main "$p"; git -C "$p" commit -q --allow-empty -m init; printf '.scratch/\n.worktrees/\n' > "$p/.git/info/exclude"
+  fd=$p/.scratch/feat; tk=$(ticket "$fd" 01); ticket_wt "$p" "$p/.worktrees/feat-01-x" main "$p"
+  finish_ticket "$tk" "$p"; out=$("$self" set "$tk" done 2>&1)
+  has "removed worktree $p/.worktrees/feat-01-x" && [ ! -d "$p/.worktrees/feat-01-x" ] && ok "B normal layout: set done removes the merged ticket worktree" || bad "B normal layout: $out"
+  tk=$(ticket "$fd" 02); ticket_wt "$p" "$p/.worktrees/feat-02-x" main
+  finish_ticket "$tk" "$p"; out=$("$self" set "$tk" done 2>&1)
+  has "kept worktree $p/.worktrees/feat-02-x: its HEAD is on no other branch" && ok "B normal layout: an unmerged ticket worktree stays" || bad "B unmerged: $out"
+
+  # B. feature dir inside a worktree: ticket worktrees sit under the main checkout's .worktrees/
+  p=$t/inwt; git init -q -b main "$p"; git -C "$p" commit -q --allow-empty -m init; printf '.worktrees/\n' > "$p/.git/info/exclude"
+  git -C "$p" worktree add -q -b v2 "$p/.worktrees/v2" main
+  fd=$p/.worktrees/v2/.scratch/v2; tk=$(ticket "$fd" 01); git -C "$p/.worktrees/v2" add -A; git -C "$p/.worktrees/v2" commit -qm tickets
+  ticket_wt "$p" "$p/.worktrees/v2-01-x" v2 "$p/.worktrees/v2"
+  finish_ticket "$tk" "$p/.worktrees/v2"; out=$("$self" set "$tk" done 2>&1)
+  has "removed worktree $p/.worktrees/v2-01-x" && [ ! -d "$p/.worktrees/v2-01-x" ] && ok "B feature dir in a worktree: set done removes the merged ticket worktree" || bad "B in worktree: $out"
+
+  # B. multi-repo project (the project folder is no git repo): <project>/.worktrees/<repo>/<feature>-<NN>-*
+  p=$t/multi; git init -q -b main "$p/app"; git -C "$p/app" commit -q --allow-empty -m init
+  fd=$p/.scratch/feat; tk=$(ticket "$fd" 01); printf '**Repo:** app\n' >> "$tk"; ticket_wt "$p/app" "$p/.worktrees/app/feat-01-x" main "$p/app"
+  finish_ticket "$tk" "$p/app"; out=$("$self" set "$tk" done 2>&1)
+  has "removed worktree $p/.worktrees/app/feat-01-x" && [ ! -d "$p/.worktrees/app/feat-01-x" ] && ok "B multi-repo: set done removes the merged ticket worktree" || bad "B multi-repo: $out"
+
+  rm -rf "$t"
+  [ "$fails" = 0 ] && echo "selftest ok" || { echo "selftest: $fails failed"; return 1; }
+}
+
 case "${1:-}" in
+  selftest) cmd_selftest ;;
   status)   cmd_status "$2" ;;
   frontier) cmd_frontier "$2" ;;
   set)      cmd_set "$2" "$3" ;;
@@ -424,5 +472,5 @@ case "${1:-}" in
   check)    cmd_check "$2" ;;
   live)     cmd_live "$2" ;;
   finish)   cmd_finish "$2" "${3:-}" ;;
-  *) echo "usage: grind.sh {status <dir>|live <dir>|finish <dir> [branch]|frontier <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|recheck [--fresh] <ticket-file> <dir> <cmd>...|repos <dir>|check <dir>}"; exit 1 ;;
+  *) echo "usage: grind.sh {selftest|status <dir>|live <dir>|finish <dir> [branch]|frontier <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|recheck [--fresh] <ticket-file> <dir> <cmd>...|repos <dir>|check <dir>}"; exit 1 ;;
 esac
