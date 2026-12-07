@@ -68,6 +68,8 @@ function exists(claim, docDir) {
   if (hit) return longEnough(hit, line)
   // Branch names (chore/x, origin/main) are claims too; accept any that exists in a repo.
   const ref = p.replace(/^origin\//, '')
+  // A path git ignores is generated (build output, screenshots, node_modules): absent until a build or run makes it.
+  if ([docDir, project, ...repos].some((base) => git(base, 'check-ignore', '-q', p) !== null)) return true
   return repos.some((r) => git(r, 'rev-parse', '--verify', '--quiet', `refs/heads/${ref}`) !== null ||
     git(r, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${ref}`) !== null)
 }
