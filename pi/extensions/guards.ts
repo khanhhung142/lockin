@@ -5,7 +5,8 @@
  *   and one command that starts several FULL=1 suites side by side.
  * - mr_guard.py: blocks MRs into main/master and direct pushes to main/master, unless the repo set `git config lockin.land merge`.
  * - worktree_guard.py: blocks `git -C <repo> worktree add <relative path>`, which lands the worktree inside the repo,
- *   a worktree named by a bare ticket number (`12-usage`, shared with other features), and any worktree add below 10 GB free disk.
+ *   a worktree named by a bare ticket number (`12-usage`, shared with other features), and a Go repo's worktree add below 10 GB free disk
+ *   (override `ALLOW_LOW_DISK="<reason>"`, logged to ~/.agents/hooks/overrides.log).
  * - checkout_guard.py: blocks branch switches (`git checkout <branch>`, `git switch`) in a repo's main checkout, and
  *   `git stash` in a repo with more than one worktree.
  * - disk_guard.py: blocks deleting the Go module cache, and the build cache while a Go build or test runs.
