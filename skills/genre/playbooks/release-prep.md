@@ -5,6 +5,8 @@ The deploy itself, the migration run and any announcement are the user's.
 
 1. Find the range: the version or environment branch against what runs there now (`git log origin/<deployed>..origin/<release>`), per repo in the project's repo table.
    Ask which commit runs on the environment when nothing on disk says so; never infer it from branch state alone.
+   Start with `~/.claude/skills/genre/scripts/repos.sh status --base origin/<deployed> <release> [repo...]`: per repo, how far the release branch is ahead, the open MRs into it, and the recent `feature/*` branches with commits it lacks.
+   Work in an open MR or a feature branch is not in the release yet: name it in the reply and ask whether it ships, rather than reading two equal branches as an empty release.
    `~/.claude/skills/genre/scripts/release-diff.sh --sql .scratch/release-<version>.sql origin/<deployed> origin/<release> [repo...]` lists per repo the commits, the migrations added in apply order, migrations edited in place, and the config template diff; build steps 2, 4 and 6 on its output.
 2. Collect schema changes into one copy-paste SQL block in the reply, in apply order, one section per database, and keep the `--sql` file as the one file to run.
    Plain `ALTER TABLE` and `CREATE TABLE`; no `ALGORITHM` or `LOCK` clause unless the server version is checked and supports it for that exact change.

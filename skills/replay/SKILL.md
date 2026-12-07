@@ -15,6 +15,8 @@ Change the environment so a change that looks right from one file is right for t
 - `/replay <session id or path>`: one past session.
 - `/replay grind <feature>`: every session of a grind run, plus `.scratch/<feature>/` (DECISIONS.md, FLAKY.md, WAVES.md, spar findings, ticket files).
 - `/replay --since <2w>`: every session in the window for the current workspace. This is the mode that finds repeat mistakes.
+  It starts with `~/.claude/skills/replay/scripts/recur.py`, which scores every logged class that carries a `Signature:` as STOPPED, BLOCKED-N or RECURRED (with session:line) and lists `replay/*` and `retro/*` branches nobody merged.
+  A class that RECURRED moves one level up the ladder below, and an unmerged fix branch is merged or reported before anything new is built.
 - `/replay correction`: the correction the user just gave in this session, plus earlier sessions with the same mistake (`session_search` or grep the session logs).
 - `/replay trends`: the monthly check that the harness shrinks as models improve.
   Run `scripts/session-trends.py --telegram` (prompts and agent hours per day, P50/P90 turn length, steady projects, lockin pack size), then a prune pass over the lockin pack: text one file repeats from another, history and "a past run did X" stories, and rules whose mistake no session of the last two months repeated.
@@ -80,6 +82,8 @@ Close the turn with one line per applied change (class, file, level) and the log
 You may build whatever the fix needs, at any level above: a script or a subcommand of an existing helper (`grind.sh`, a project's verify scripts, `skills/genre/scripts/`), a hook, a lint rule, a test, a pi extension change.
 Reach for one when agents rebuild the same command sequence in several sessions, when one question costs dozens of tool calls, or when prose already failed to stop the mistake.
 Put it beside the skill that owns the task, give it a `--selftest` or a test that runs it on a reproduction of the evidence, and point that skill's step at it so the next agent calls it instead of rebuilding it.
+A tool counts as a fix only once it is wired into a path the agent already takes: a `grind.sh` step, a hook's message, a row of the `lockin` route table.
+A tool that only a SKILL.md mentions is a docs-level fix, and agents keep rebuilding the command by hand beside it.
 
 Other angles still apply when choosing the change: navigation pointers for slow searches, tool economy for expensive calls, information access (tee dev server logs, readonly access to third-party services), and no-op instructions to delete from large steering files.
 
@@ -88,6 +92,7 @@ Other angles still apply when choosing the change: navigation pointers for slow 
 - One commit per class in the affected repo, on a `replay/<date>-<class>` branch in its own worktree (never the checked-out tree another agent may be using), never pushed without the user's go.
 - Files outside git (lockin skills in the lockin repo, project-level `AGENTS.md`, `~/.claude/CLAUDE.md`, `~/AGENTS.md`): copy the file to `~/.agents/lockin/retro/backups/<YYYYMMDD-HHMMSS>/` with its full path before editing.
 - Append every applied change to `~/.agents/lockin/retro/log.md`: date, scope, class, evidence, level, file or branch, and the revert (backup path or `git branch -D`).
+  Give each new `- Class:` bullet an indented `Signature: <regex>` line on the next line whenever a regex over a bash command or a user message can see the mistake, and check it against the evidence command with `recur.py`; a class no regex can see gets none.
   The user reverts from there; nothing applied is unrecoverable.
 - Prove each new check fails on a real past mistake: run it against the commit or snippet from the evidence and paste the failure.
 - Run the same command locally and in CI.
