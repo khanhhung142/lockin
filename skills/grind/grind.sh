@@ -29,6 +29,8 @@
 #                                            or the one named) and done tickets' worktrees, when clean and idle; branches stay
 #   grind.sh reread   <feature-dir>          record the lockin commit as loaded, after re-reading the pack files status,
 #                                            frontier and set name in a NOTICE (pi loads skills once per session)
+#   grind.sh metrics  <feature-dir>... | --all <project-dir>  gate metrics per feature (tickets, done, fix rounds,
+#                                            rechecks, flaky, waves, review findings, spar, questions) and totals; read-only
 #   grind.sh selftest                        exercise the commands on temp git repos (both feature dir layouts)
 #   grind.sh check    <feature-dir>          fail unless every ticket names exactly one existing repo,
 #                                            or when a feature-dir file mentions the hidden wave review,
@@ -532,6 +534,9 @@ cmd_selftest(){
   printf '1\tran it\n7\tno such box\n' > "$fd/evidence/03/acceptance.tsv"; out=$("$self" tick "$tk" --from-evidence 2>&1) \
     && bad "H a row naming a missing box must fail" || { has "2: 7" && ok "H tick --from-evidence refuses a row naming a missing box" || bad "H missing box: $out"; }
 
+  # S. metrics count by the replay's rules (metrics.py has the fixtures)
+  out=$(python3 "$(dirname "$self")/metrics.py" --selftest 2>&1); has "selftest ok" && ok "S metrics.py --selftest" || bad "S metrics: $out"
+
   rm -rf "$t"
   [ "$fails" = 0 ] && echo "selftest ok" || { echo "selftest: $fails failed"; return 1; }
 }
@@ -542,6 +547,7 @@ case "${1:-}" in
   frontier) pack_notice "$2"; cmd_frontier "$2" ;;
   set)      pack_notice "$(feature_of "$2")"; cmd_set "$2" "$3" ;;
   reread)   cmd_reread "${2:-}" ;;
+  metrics)  shift; python3 "$(dirname "$0")/metrics.py" "$@" ;;
   tick)     shift; cmd_tick "$@" ;;
   recheck)  shift; cmd_recheck "$@" ;;
   new)      cmd_new "$2" "$3" ;;
@@ -551,5 +557,5 @@ case "${1:-}" in
   check)    cmd_check "$2" ;;
   live)     cmd_live "$2" ;;
   finish)   cmd_finish "$2" "${3:-}" ;;
-  *) echo "usage: grind.sh {selftest|status <dir>|reread <dir>|live <dir>|finish <dir> [branch]|frontier <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|repos <dir>|check <dir>}"; exit 1 ;;
+  *) echo "usage: grind.sh {selftest|status <dir>|reread <dir>|metrics <dir>...|metrics --all <project>|live <dir>|finish <dir> [branch]|frontier <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|repos <dir>|check <dir>}"; exit 1 ;;
 esac
