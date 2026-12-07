@@ -318,3 +318,19 @@ test("holdAwake: busy (a run now, or one within 2 min) and on AC or battery abov
 		[{ running: false, lastBusyAt: now - 60_000, now }, at(20), false],
 	]) assert.equal(core.holdAwake({ ...state, power }), want, JSON.stringify({ state, power }));
 });
+
+test("unloadedPlaybook: a status line naming a playbook that genre.sh show never loaded (replay 2026-12-07)", () => {
+	const known = ["prod-triage", "investigation", "bug-fix"];
+	const real = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "fixtures", "unloaded-playbook-2026-12-07.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+	assert.equal(core.unloadedPlaybook(real, known), "prod-triage", "the real 2026-12-07 cs-legacy session");
+	const reply = (text, calls = []) => ({ type: "message", message: { role: "assistant", content: [{ type: "text", text }, ...calls.map((command) => ({ type: "toolCall", name: "bash", arguments: { command } }))] } });
+	const show = (n) => reply("loading", [`~/.claude/skills/genre/genre.sh show ${n}`]);
+	assert.equal(core.unloadedPlaybook([show("prod-triage"), reply("lockin · genre/prod-triage · step 2/5")], known), undefined);
+	assert.equal(core.unloadedPlaybook([reply("lockin · genre/bug-fix · 1/6", ["~/.claude/skills/genre/genre.sh show bug-fix"])], known), undefined, "same message");
+	assert.equal(core.unloadedPlaybook([show("bug-fix"), reply("lockin · genre/bug-fix-x")], known), undefined, "unknown name");
+	assert.equal(core.unloadedPlaybook([show("bug-fix"), reply("lockin · genre · investigation")], known), "investigation");
+	assert.equal(core.unloadedPlaybook([reply("lockin · direct")], known), undefined);
+	assert.equal(core.unloadedPlaybook([reply("lockin · genre/prod-triage · 1/5"), reply("done, no status line")], known), undefined, "only the last reply counts");
+	assert.equal(core.unloadedPlaybook([], known), undefined);
+	assert.match(core.unloadedPlaybookText("prod-triage"), /genre\.sh show prod-triage/);
+});

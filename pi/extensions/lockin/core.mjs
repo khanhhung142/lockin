@@ -519,6 +519,23 @@ export function lockinFromEntries(entries) {
 	return enabled;
 }
 
+/**
+ * The playbook the last assistant reply claims in its status line (`lockin · genre/<name>`) when no
+ * `genre.sh show <name>` ran in the session, else undefined. Only names in `known` count.
+ */
+export function unloadedPlaybook(entries, known) {
+	const messages = (entries ?? []).filter((e) => e?.type === "message" && e.message?.role === "assistant").map((e) => e.message.content ?? []);
+	const text = (messages.at(-1) ?? []).filter((c) => c?.type === "text").map((c) => c.text).join("\n");
+	const name = text.match(/lockin · genre[/ ·]+([a-z][\w-]*)/)?.[1];
+	if (!name || !known.includes(name)) return undefined;
+	const shown = messages.flat().some((c) => c?.type === "toolCall" && new RegExp(`genre\\.sh show ${name}(?![\\w-])`).test(JSON.stringify(c.arguments ?? {})));
+	return shown ? undefined : name;
+}
+
+export function unloadedPlaybookText(name) {
+	return `Your status line names the genre playbook \`${name}\`, but this session never loaded it. Run \`~/.claude/skills/genre/genre.sh show ${name}\` now, then redo your reply following its steps and its Reply shape.`;
+}
+
 export function reminderText(skillPath) {
 	return `LOCKIN MODE ACTIVE. Route this message per the lockin skill (${skillPath}): classify, log, follow the playbook or /grind, todo first.`;
 }

@@ -10,6 +10,8 @@
  *   `N tool uses · Xk tokens · elapsed`, ticking every second; ctrl+o expands final output.
  * - `/lockin [task]` / `/lockin off`: sticky mode that injects a routing reminder
  *   into every user-started run (before_agent_start) and shows a footer status.
+ * - Unloaded playbook (turn_end): a final reply whose status line says `lockin · genre/<name>` while no
+ *   `genre.sh show <name>` ran in the session gets one nudge per name to load it and redo the reply.
  *
  * - Keep awake (macOS): one `caffeinate -i -w <pi pid>` while an agent run of this process is active or
  *   ended under 2 min ago; on battery only above 30% (core.holdAwake).
@@ -467,6 +469,17 @@ export default function (pi: ExtensionAPI) {
 		if (!text) return undefined;
 		state.pendingActivation = false;
 		return { message: { customType: "lockin-reminder", content: text, display: false } };
+	});
+
+	// A final reply whose status line names a playbook that was never loaded gets one nudge per name to load it and redo the reply.
+	const nudged = new Set<string>();
+	pi.on("turn_end", (event, ctx) => {
+		if (event.outcome !== "completed" || event.toolResults.length > 0) return undefined;
+		const known = fs.readdirSync(path.join(REPO_ROOT, "skills", "genre", "playbooks")).filter((f) => f.endsWith(".md")).map((f) => f.slice(0, -3));
+		const name = core.unloadedPlaybook(ctx.sessionManager.getBranch(), known);
+		if (!name || nudged.has(name)) return undefined;
+		nudged.add(name);
+		return { entries: [...event.entries, { type: "custom_message", customType: "lockin-unloaded-playbook", content: core.unloadedPlaybookText(name), display: true }], continue: true };
 	});
 
 	pi.registerCommand("lockin", {

@@ -68,7 +68,7 @@ test("registers subagent tool, lockin command and the needed events", () => {
 	const h = harness();
 	assert.ok(h.tools.subagent);
 	assert.ok(h.commands["lockin"]);
-	for (const e of ["session_start", "input", "before_agent_start", "agent_start", "agent_settled", "session_shutdown"]) assert.equal(typeof h.handlers[e], "function");
+	for (const e of ["session_start", "input", "before_agent_start", "turn_end", "agent_start", "agent_settled", "session_shutdown"]) assert.equal(typeof h.handlers[e], "function");
 	assert.equal(h.handlers.tool_call, undefined, "no guard duplication: guards.ts owns tool_call guards");
 });
 
@@ -296,4 +296,17 @@ test("subagent live view: running updates carry stats, renderers draw Claude Cod
 	assert.match(done, /⎿  Done \(1 tool use · 12 tokens · \d+s\)/);
 	assert.match(done, /ctrl\+o to expand/);
 	assert.match(draw(h.tools.subagent.renderResult(res, { expanded: true }, theme, { args: {} })), /"task":"look around"/);
+});
+
+test("turn_end: a final reply claiming an unloaded playbook gets one nudge per name (real 2026-12-07 session)", () => {
+	const h = harness();
+	const branch = fs.readFileSync(path.join(here, "fixtures", "unloaded-playbook-2026-12-07.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+	const ctx = h.ctx({ branch });
+	const done = { outcome: "completed", toolResults: [], entries: [] };
+	assert.equal(h.handlers.turn_end({ ...done, toolResults: [{}] }, ctx), undefined, "mid-run turns are skipped");
+	const out = h.handlers.turn_end(done, ctx);
+	assert.equal(out.continue, true);
+	assert.equal(out.entries[0].customType, "lockin-unloaded-playbook");
+	assert.match(out.entries[0].content, /genre\.sh show prod-triage/);
+	assert.equal(h.handlers.turn_end(done, ctx), undefined, "one nudge per name");
 });
