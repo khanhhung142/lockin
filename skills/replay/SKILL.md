@@ -82,6 +82,8 @@ Close the turn with one line per applied change (class, file, level) and the log
 You may build whatever the fix needs, at any level above: a script or a subcommand of an existing helper (`grind.sh`, a project's verify scripts, `skills/genre/scripts/`), a hook, a lint rule, a test, a pi extension change.
 Reach for one when agents rebuild the same command sequence in several sessions, when one question costs dozens of tool calls, or when prose already failed to stop the mistake.
 Put it beside the skill that owns the task, give it a `--selftest` or a test that runs it on a reproduction of the evidence, and point that skill's step at it so the next agent calls it instead of rebuilding it.
+A tool counts as a fix only once it is wired into a path the agent already takes: a `grind.sh` step, a hook's message, a row of the `lockin` route table.
+A tool that only a SKILL.md mentions is a docs-level fix, and agents keep rebuilding the command by hand beside it.
 
 Other angles still apply when choosing the change: navigation pointers for slow searches, tool economy for expensive calls, information access (tee dev server logs, readonly access to third-party services), and no-op instructions to delete from large steering files.
 

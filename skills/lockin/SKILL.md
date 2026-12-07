@@ -28,6 +28,9 @@ Pick the first row that matches.
 
 | Signal | Route |
 | --- | --- |
+| A progress ask about running work: what is it doing, is it stuck, how long left | `~/.claude/skills/grind/grind.sh live .scratch/<feature>`, and answer from its output before any `ps` or `lsof`. |
+| A release ask: what to deploy, which SQL or config changes, what a version holds | `~/.claude/skills/genre/scripts/repos.sh status <version-branch> [repo...]` (branch, open MRs, unmerged feature branches), then `~/.claude/skills/genre/scripts/release-diff.sh`, inside `genre.sh show release-prep`. |
+| Merge or push one branch into another across repos | `~/.claude/skills/genre/scripts/repos.sh merge [--push] <src> <dst> [repo...]`, inside `genre.sh show branch-sync`. |
 | Chat, a quick question, or a one-line answer | Answer directly; no route. Status line says `lockin · direct`. |
 | The project folder has no `AGENTS.md` or no `.agents/skills/verify-*` yet | `/warmup` first, then the route below. |
 | Resuming earlier work, or `.scratch/<feature>/` already has tickets | `~/.claude/skills/genre/genre.sh show session-pickup`, then the route it finds (usually `/grind`). |
