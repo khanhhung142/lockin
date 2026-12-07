@@ -68,7 +68,7 @@ test("registers subagent tool, lockin command and the needed events", () => {
 	const h = harness();
 	assert.ok(h.tools.subagent);
 	assert.ok(h.commands["lockin"]);
-	for (const e of ["session_start", "input", "before_agent_start"]) assert.equal(typeof h.handlers[e], "function");
+	for (const e of ["session_start", "input", "before_agent_start", "agent_start", "agent_settled", "session_shutdown"]) assert.equal(typeof h.handlers[e], "function");
 	assert.equal(h.handlers.tool_call, undefined, "no guard duplication: guards.ts owns tool_call guards");
 });
 
@@ -127,6 +127,42 @@ test("lockin mode: no task just arms it; resume restores it; busy agent gets fol
 	const injected = viaSkill.handlers.before_agent_start({ messageType: "user" }, { cwd: home }).message.content;
 	assert.doesNotMatch(injected, /just turned on/, "skill command already loads the skill");
 	assert.match(injected, /LOCKIN MODE ACTIVE/);
+});
+
+test("keep awake: an agent run holds one caffeinate -w <pi pid>, a child process never does, shutdown releases it", { skip: process.platform !== "darwin" && "macOS only" }, async () => {
+	const { execFileSync } = await import("node:child_process");
+	const held = () => {
+		try {
+			return execFileSync("pgrep", ["-f", `^caffeinate -i -w ${process.pid}$`], { encoding: "utf8" }).trim().split("\n").length;
+		} catch {
+			return 0;
+		}
+	};
+	const settle = () => new Promise((r) => setTimeout(r, 300));
+	const child = harness();
+	process.env.LOCKIN_SUBAGENT_DEPTH = "1";
+	try {
+		child.handlers.agent_start({}, child.ctx());
+		await settle();
+		assert.equal(held(), 0, "a subagent runs inside its parent's run, which holds it");
+	} finally {
+		delete process.env.LOCKIN_SUBAGENT_DEPTH;
+	}
+	const h = harness();
+	h.handlers.agent_start({}, h.ctx());
+	h.handlers.agent_start({}, h.ctx());
+	await settle();
+	// This Mac may be on battery under 30%, where Hung's rule releases it; core.holdAwake covers that case.
+	const { parsePower, holdAwake } = await import("./core.mjs");
+	const power = parsePower(execFileSync("pmset", ["-g", "batt"], { encoding: "utf8" }));
+	const want = holdAwake({ running: true, now: Date.now(), power }) ? 1 : 0;
+	assert.equal(held(), want, `one caffeinate for the process (power ${JSON.stringify(power)})`);
+	h.handlers.agent_settled({ aborted: false }, h.ctx());
+	await settle();
+	assert.equal(held(), want, "kept for 2 min after the run settles");
+	h.handlers.session_shutdown({ reason: "quit" }, h.ctx());
+	await settle();
+	assert.equal(held(), 0);
 });
 
 // ---------------------------------------------------------------- subagent, via fake pi children

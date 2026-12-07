@@ -309,6 +309,29 @@ export function sessionArgs(sessionsRoot, parentId, agentName, rand) {
 }
 
 // ---------------------------------------------------------------------------
+// Keep the Mac awake while agents run
+// ---------------------------------------------------------------------------
+
+export const AWAKE_IDLE_RELEASE_MS = 2 * 60_000;
+export const POWER_RECHECK_MS = 5 * 60_000;
+export const BATTERY_FLOOR_PERCENT = 30;
+
+/** `pmset -g batt` -> { ac, percent }. Anything but 'Battery Power' counts as plugged in; no battery line leaves percent undefined. */
+export function parsePower(text) {
+	const m = String(text ?? "").match(/(\d+)%/);
+	return { ac: !/'Battery Power'/.test(text ?? ""), percent: m ? Number(m[1]) : undefined };
+}
+
+/**
+ * Hold `caffeinate -i` while an agent runs or ran within the last 2 min, the Mac idle-slept mid-run even on AC (retro 2026-12-07).
+ * Hung's rule: on battery only while the charge is above 30%.
+ */
+export function holdAwake({ running, lastBusyAt, now, power }) {
+	const busy = running || (lastBusyAt !== undefined && now - lastBusyAt < AWAKE_IDLE_RELEASE_MS);
+	return Boolean(busy && (power.ac || power.percent === undefined || power.percent > BATTERY_FLOOR_PERCENT));
+}
+
+// ---------------------------------------------------------------------------
 // Request shape and scheduling
 // ---------------------------------------------------------------------------
 
