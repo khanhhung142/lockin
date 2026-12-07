@@ -24,7 +24,8 @@
 #                                            the hidden review's paths cut from text files; prints each path to cite
 #   grind.sh repos    <feature-dir>          repos the tickets touch (multi-repo projects)
 #   grind.sh live     <feature-dir>          what runs now: processes inside the project's worktrees (longest first),
-#                                            each busy worktree's branch and last commit, ticket counts, a rough ETA
+#                                            each busy worktree's branch and last commit, the Mac's sleep periods since the
+#                                            oldest of them started (macOS), ticket counts, a rough ETA
 #   grind.sh finish   <feature-dir> [branch] remove the integration worktree(s) (branch feature/<feature> or <feature>,
 #                                            or the one named) and done tickets' worktrees, when clean and idle; branches stay
 #   grind.sh reread   <feature-dir>          record the lockin commit as loaded, after re-reading the pack files status,
@@ -352,10 +353,37 @@ machine(){
   fi
 }
 
+# Sleep periods in a `pmset -g log` on stdin from <start> ("YYYY-MM-DD HH:MM:SS", local): from the first "Entering Sleep"
+# to the next full Wake, maintenance dark wakes inside; "start<TAB>end<TAB>why". The Mac idle-slept mid-run on AC and
+# two analyses blamed the emulator for the lost hours (retro 2026-12-07).
+sleeps(){ awk -v s="$1" '
+  substr($0, 1, 19) < s { next }
+  $4 == "Sleep" && /Entering Sleep/ { if (z == "") { z = substr($0, 1, 19); w = "?"
+      if (match($0, /due to .[^'"'"']*/)) w = substr($0, RSTART + 8, RLENGTH - 8)
+      if (match($0, /Using [A-Za-z]+/)) w = w ", " substr($0, RSTART + 6, RLENGTH - 6) }; next }
+  ($4 == "Wake" && $5 != "Requests") || /to FullWake/ { if (z != "") { print z "\t" substr($0, 1, 19) "\t" w; z = "" } }
+  END { if (z != "") print z "\tnow\t" w }'; }
+epoch(){ date -j -f '%Y-%m-%d %H:%M:%S' "$1" +%s 2>/dev/null || date -d "$1" +%s; }
+print_sleeps(){ # <start> <file holding sleeps' output>
+  local a b w tot=0 m
+  echo "== Mac sleep since the oldest process started ($1)"
+  [ -s "$2" ] || { echo "none"; return; }
+  while IFS=$'\t' read -r a b w; do
+    if [ "$b" = now ]; then m=$(( ($(date +%s) - $(epoch "$a")) / 60 )); else m=$(( ($(epoch "$b") - $(epoch "$a")) / 60 )); fi
+    tot=$((tot + m)); printf 'asleep %s -> %-19s %5s min  %s\n' "$a" "$b" "$m" "$w"
+  done < "$2"
+  echo "asleep $tot min in all: work in that time stood still, not slow"
+}
+
 # "What is the grind doing / how long left" cost 39-66 tool calls per answer, six times in two weeks (retro 2026-12-06).
 cmd_live(){
   local fd proj wt hits now; fd=$(cd "$1" && pwd -P); proj=$(home_of "$fd"); wt="$proj/.worktrees/"; now=$(date +%s)
   hits=$(cwds | awk -v p="$wt" '{c=$0; sub(/^[0-9]+ /, "", c)} index(c,p)==1')
+  # pmset -g log takes ~15 s, so it reads in the background while the rest prints
+  local oldest start sl=""; oldest=$(printf '%s\n' "$hits" | while read -r pid _; do [ -n "$pid" ] && ps -o etime= -p "$pid" 2>/dev/null | xargs | secs; done | sort -n | tail -1)
+  if [ -n "$oldest" ] && command -v pmset >/dev/null; then
+    start=$(date -r $((now - oldest)) '+%Y-%m-%d %H:%M:%S'); sl=$(mktemp); (pmset -g log 2>/dev/null | sleeps "$start" > "$sl") &
+  fi
   machine
   echo "== processes in $wt (longest first; sleep = waiting on a background job)"
   if [ -z "$hits" ]; then echo "none"; else
@@ -365,10 +393,12 @@ cmd_live(){
       printf '%s\t%-11s %-7s %-44s %s\n' "$(echo "$e" | secs)" "$e" "$pid" "${cwd#"$wt"}" "$a"
     done | sort -t$'\t' -k1,1nr | cut -f2- | head -40
     echo "== busy worktrees"
-    printf '%s\n' "$hits" | while read -r _ cwd; do git -C "$cwd" rev-parse --show-toplevel 2>/dev/null; done | sort -u | while read -r w; do
+    # a process whose cwd was a since-removed worktree (adb, an emulator) has no toplevel; under pipefail it ended live here
+    printf '%s\n' "$hits" | while read -r _ cwd; do git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || true; done | sort -u | while read -r w; do
       printf '%-44s %-32s last commit %s\n' "${w#"$wt"}" "$(git -C "$w" branch --show-current)" "$(git -C "$w" log -1 --format='%cr: %s' | cut -c1-70)"
     done
   fi
+  if [ -n "$sl" ]; then wait; print_sleeps "$start" "$sl"; rm -f "$sl"; fi
   echo "== tickets"
   local dir f n s; dir=$(issues_dir "$fd")
   for f in "$dir"/[0-9]*.md; do [ -e "$f" ] && status_of "$f"; done | sort | uniq -c | sort -rn
@@ -536,6 +566,19 @@ cmd_selftest(){
 
   # S. metrics count by the replay's rules (metrics.py has the fixtures)
   out=$(python3 "$(dirname "$self")/metrics.py" --selftest 2>&1); has "selftest ok" && ok "S metrics.py --selftest" || bad "S metrics: $out"
+
+  # A. sleep periods from a pmset log (the 2026-12-05 idle sleep on AC); off macOS live skips them
+  printf '%s\n' "2026-12-05 14:00:00 +0700 Sleep               	Entering Sleep state due to 'Idle Sleep':TCPKeepAlive=active Using AC (Charge:100%) 61 secs" \
+    "2026-12-05 14:21:33 +0700 Sleep               	Entering Sleep state due to 'Idle Sleep':TCPKeepAlive=active Using AC (Charge:100%) 761 secs" \
+    "2026-12-05 14:31:01 +0700 DarkWake            	DarkWake from Deep Idle [CDNP] : due to rtc/Maintenance Using AC (Charge:100%) 62 secs" \
+    "2026-12-05 14:32:03 +0700 Sleep               	Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using AC (Charge:100%) 138 secs" \
+    "2026-12-05 14:32:05 +0700 Wake Requests       	[process=mDNSResponder request=Maintenance deltaSecs=1563]" \
+    "2026-12-05 15:40:21 +0700 Wake                	Wake from Deep Idle [CDNVA] : due to HID Activity Using AC (Charge:100%)" \
+    "2026-12-06 10:27:00 +0700 Sleep               	Entering Sleep state due to 'Idle Sleep':TCPKeepAlive=active Using Batt (Charge:61%) 9 secs" \
+    > "$t/pmset.log"
+  sleeps "2026-12-05 14:10:00" < "$t/pmset.log" > "$t/sleeps"; out=$(print_sleeps "2026-12-05 14:10:00" "$t/sleeps")
+  has "asleep 2026-12-05 14:21:33 -> 2026-12-05 15:40:21    78 min  Idle Sleep, AC" && has "asleep 2026-12-06 10:27:00 -> now" \
+    && [ "$(grep -c '^asleep 2026' <<< "$out")" = 2 ] && ok "A sleep periods from Entering Sleep to the next full Wake" || bad "A sleeps: $out"
 
   rm -rf "$t"
   [ "$fails" = 0 ] && echo "selftest ok" || { echo "selftest: $fails failed"; return 1; }
