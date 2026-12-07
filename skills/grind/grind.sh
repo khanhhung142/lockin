@@ -25,7 +25,8 @@
 #   grind.sh repos    <feature-dir>          repos the tickets touch (multi-repo projects)
 #   grind.sh live     <feature-dir>          what runs now: processes inside the project's worktrees (longest first),
 #                                            each busy worktree's branch and last commit, the Mac's sleep periods since the
-#                                            oldest of them started (macOS), ticket counts, a rough ETA
+#                                            oldest of them started (macOS), pi subagent sessions written in the last 2 h
+#                                            with their last tool call, ticket counts, a rough ETA
 #   grind.sh finish   <feature-dir> [branch] remove the integration worktree(s) (branch feature/<feature> or <feature>,
 #                                            or the one named) and done tickets' worktrees, when clean and idle; branches stay
 #   grind.sh reread   <feature-dir>          record the lockin commit as loaded, after re-reading the pack files status,
@@ -375,12 +376,41 @@ print_sleeps(){ # <start> <file holding sleeps' output>
   echo "asleep $tot min in all: work in that time stood still, not slow"
 }
 
+# pi subagents save their sessions under sessions/subagents/<parent session id>/<time>_<agent>-<rand>.jsonl; with
+# --no-session, 54 subagent-hours of one run left nothing to look at (retro 2026-12-07). One line per file written in
+# the last 2 h: agent, parent, age of its last entry, its last tool call.
+SUBAGENT_SESSIONS=${GRIND_SUBAGENT_SESSIONS:-$HOME/.pi/agent/sessions/subagents}
+subagents(){ [ -d "$SUBAGENT_SESSIONS" ] || return 0
+  find "$SUBAGENT_SESSIONS" -name '*.jsonl' -mmin -120 2>/dev/null | python3 -c '
+import json, os, re, sys, time
+from datetime import datetime
+rows = []
+for f in sys.stdin.read().split():
+    agent = re.sub(r"(-[0-9a-f]{8})?\.jsonl$", "", os.path.basename(f).split("_", 1)[-1])
+    last, tool = None, "-"
+    for line in open(f, errors="ignore"):
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        last = o.get("timestamp", last)
+        for c in (o.get("message") or {}).get("content") or []:
+            if isinstance(c, dict) and c.get("type") == "toolCall":
+                a = c.get("arguments") or {}
+                a = a.get("command") if isinstance(a.get("command"), str) else json.dumps(a, ensure_ascii=False)
+                tool = c.get("name", "?") + ": " + " ".join(a.split())[:80]
+    age = int(time.time() - datetime.fromisoformat(last.replace("Z", "+00:00")).timestamp()) // 60 if last else "?"
+    rows.append((str(age), agent, os.path.basename(os.path.dirname(f))[:12], tool))
+for age, agent, parent, tool in sorted(rows, key=lambda r: int(r[0]) if r[0].isdigit() else 1e9):
+    print(f"{agent:<16} parent {parent:<12} last entry {age:>4} min ago  {tool}")
+'; }
+
 # "What is the grind doing / how long left" cost 39-66 tool calls per answer, six times in two weeks (retro 2026-12-06).
 cmd_live(){
   local fd proj wt hits now; fd=$(cd "$1" && pwd -P); proj=$(home_of "$fd"); wt="$proj/.worktrees/"; now=$(date +%s)
   hits=$(cwds | awk -v p="$wt" '{c=$0; sub(/^[0-9]+ /, "", c)} index(c,p)==1')
   # pmset -g log takes ~15 s, so it reads in the background while the rest prints
-  local oldest start sl=""; oldest=$(printf '%s\n' "$hits" | while read -r pid _; do [ -n "$pid" ] && ps -o etime= -p "$pid" 2>/dev/null | xargs | secs; done | sort -n | tail -1)
+  local oldest start sl=""; oldest=$(printf '%s\n' "$hits" | while read -r pid _; do if [ -n "$pid" ]; then ps -o etime= -p "$pid" 2>/dev/null | xargs | secs; fi; done | sort -n | tail -1)
   if [ -n "$oldest" ] && command -v pmset >/dev/null; then
     start=$(date -r $((now - oldest)) '+%Y-%m-%d %H:%M:%S'); sl=$(mktemp); (pmset -g log 2>/dev/null | sleeps "$start" > "$sl") &
   fi
@@ -398,6 +428,8 @@ cmd_live(){
       printf '%-44s %-32s last commit %s\n' "${w#"$wt"}" "$(git -C "$w" branch --show-current)" "$(git -C "$w" log -1 --format='%cr: %s' | cut -c1-70)"
     done
   fi
+  echo "== pi subagent sessions written in the last 2 h ($SUBAGENT_SESSIONS)"
+  local sa; sa=$(subagents); echo "${sa:-none}"
   if [ -n "$sl" ]; then wait; print_sleeps "$start" "$sl"; rm -f "$sl"; fi
   echo "== tickets"
   local dir f n s; dir=$(issues_dir "$fd")
@@ -408,10 +440,10 @@ cmd_live(){
   for f in "$dir"/[0-9]*.md; do
     [ -e "$f" ] || continue; n=$(num_of "$f"); s=$(status_of "$f")
     if is_done "$f"; then
-      t=$(grep -h '^# recheck ' "$fd/evidence/$n/recheck.log" 2>/dev/null | tail -1 | awk '{print $3}')
+      t=$( (grep -h '^# recheck ' "$fd/evidence/$n/recheck.log" 2>/dev/null || true) | tail -1 | awk '{print $3}')  # older tickets have no log
       t=$( [ -n "$t" ] && date -j -f %Y-%m-%dT%H:%M:%S "$t" +%s 2>/dev/null || true)
       if [ -n "$t" ] && [ $((now - t)) -lt 86400 ]; then k=$((k + 1)); { [ -z "$first" ] || [ "$t" -lt "$first" ]; } && first=$t; fi
-    elif ! echo "$s" | grep -qiE 'human|triage'; then left=$((left + 1)); fi
+    elif ! echo "$s" | grep -qiE 'human|triage|wontfix|won.t|cancel'; then left=$((left + 1)); fi
   done
   if [ "$left" = 0 ]; then echo "ETA: no buildable ticket left (final gates, or waiting on needs-human)"
   elif [ "$k" -ge 2 ] && [ $((now - first)) -gt 0 ]; then
@@ -579,6 +611,18 @@ cmd_selftest(){
   sleeps "2026-12-05 14:10:00" < "$t/pmset.log" > "$t/sleeps"; out=$(print_sleeps "2026-12-05 14:10:00" "$t/sleeps")
   has "asleep 2026-12-05 14:21:33 -> 2026-12-05 15:40:21    78 min  Idle Sleep, AC" && has "asleep 2026-12-06 10:27:00 -> now" \
     && [ "$(grep -c '^asleep 2026' <<< "$out")" = 2 ] && ok "A sleep periods from Entering Sleep to the next full Wake" || bad "A sleeps: $out"
+
+  # G. live names each recent subagent session with its last tool call
+  mkdir -p "$t/sub/0199abcd-parent"
+  printf '%s\n' '{"type":"session","id":"implementer-1a2b3c4d","timestamp":"2026-12-07T08:00:00.000Z","cwd":"/tmp"}' \
+    "{\"type\":\"message\",\"timestamp\":\"$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"toolCall\",\"name\":\"bash\",\"arguments\":{\"command\":\"ANDROID_HOME=/sdk ./gradlew test $(printf 'x%.0s' $(seq 100))\"}}]}}" \
+    > "$t/sub/0199abcd-parent/2026-12-07T08-00-00-000Z_implementer-1a2b3c4d.jsonl"
+  out=$(SUBAGENT_SESSIONS=$t/sub; subagents 2>&1)
+  has "implementer      parent 0199abcd-par last entry    0 min ago  bash: ANDROID_HOME=/sdk ./gradlew test xxx" && [ "$(awk -F'bash: ' '{print length($2)}' <<< "$out")" = 80 ] \
+    && ok "G live lists a subagent session: agent, parent, age, last tool call cut to 80" || bad "G subagents: $out"
+
+  printf '**Status:** done\n' > "$t/normal/.scratch/feat/issues/04-old.md"; printf '**Status:** wontfix\n' > "$t/normal/.scratch/feat/issues/05-no.md"
+  out=$("$self" live "$t/normal/.scratch/feat" 2>&1); has "== tickets" && has " 1 buildable" && ok "G live runs to the end with no process in the worktrees" || bad "G live idle: $out"
 
   rm -rf "$t"
   [ "$fails" = 0 ] && echo "selftest ok" || { echo "selftest: $fails failed"; return 1; }
