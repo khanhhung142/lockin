@@ -83,7 +83,7 @@ Building blocks the skills above call:
 | Path | What |
 | --- | --- |
 | `agents/` | Named subagents the skills spawn: `implementer`, `adversary`, `judge`, `claim-checker`, `source-reader`, `spec-auditor`. |
-| `hooks/test_guard.py` | Blocks whole-suite test runs unless prefixed with `FULL=1`, and full suites (every journey included) started side by side; `journeys.sh` itself refuses a run that names no journey file without `FULL=1`. |
+| `hooks/test_guard.py` | Blocks whole-suite test runs (also inside `sh -c '...'`) unless prefixed with `FULL=1`, and full suites (every journey included) started side by side; `journeys.sh` itself refuses a run that names no journey file without `FULL=1`. |
 | `hooks/mr_guard.py` | Blocks pushes and MRs into `main`/`master`, including pushing a checked-out `main` as `HEAD`; a repo the user lands by direct merge opts out with `git config lockin.land merge`. |
 | `hooks/worktree_guard.py` | Blocks `git -C <repo> worktree add <relative path>`, which would land the worktree inside the repo, a worktree named by a bare ticket number (`12-usage`, which another feature's ticket 12 shares), and any worktree add below 10 GB free disk. |
 | `hooks/checkout_guard.py` | Blocks branch switches in a repo's main checkout (agents read other branches with `git show` or a worktree), and `git stash` in a repo with more than one worktree (one stack for all of them). |
