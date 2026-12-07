@@ -35,12 +35,15 @@ done
 say "hooks"
 for f in "$ROOT"/hooks/*.py; do link "$f" ~/.agents/hooks/"$(basename "$f")"; done
 
+say "bin"
+for f in "$ROOT"/bin/*; do [ -e "$f" ] || continue; link "$f" ~/.agents/bin/"$(basename "$f")"; done
+
 say "pi extensions"
 for e in "$ROOT"/pi/extensions/*; do link "$e" ~/.pi/agent/extensions/"$(basename "$e")"; done
 
 say "stale links"
 # A renamed or deleted skill/agent/hook leaves a dangling symlink into this repo; remove only those.
-for dir in ~/.claude/skills ~/.pi/agent/skills ~/.cursor/skills ~/.claude/agents ~/.cursor/agents ~/.agents/hooks ~/.pi/agent/extensions; do
+for dir in ~/.claude/skills ~/.pi/agent/skills ~/.cursor/skills ~/.claude/agents ~/.cursor/agents ~/.agents/hooks ~/.agents/bin ~/.pi/agent/extensions; do
   for l in "$dir"/*; do
     [ -L "$l" ] && [ ! -e "$l" ] || continue
     case $(readlink "$l") in "$ROOT"/*) ;; *) continue ;; esac
@@ -72,6 +75,8 @@ want = [("PreToolUse", "Bash", "python3 $HOME/.agents/hooks/test_guard.py --clau
         ("PreToolUse", "Bash", "python3 $HOME/.agents/hooks/worktree_guard.py --claude"),
         ("PreToolUse", "Bash", "python3 $HOME/.agents/hooks/checkout_guard.py --claude"),
         ("PreToolUse", "Bash", "python3 $HOME/.agents/hooks/disk_guard.py --claude"),
+        ("PreToolUse", "Bash", "python3 $HOME/.agents/hooks/phone_guard.py --claude"),
+        ("PreToolUse", "Bash", "python3 $HOME/.agents/hooks/wait_guard.py --claude"),
         ("UserPromptSubmit", None, "python3 $HOME/.agents/hooks/lockin_mode.py --claude")]
 for event, matcher, cmd in want:
     entries = hooks.setdefault(event, [])
@@ -88,7 +93,7 @@ if changed and not check: save(p, d)
 # Cursor: guards before shell commands.
 p = f"{H}/.cursor/hooks.json"; d = load(p) or {"version": 1, "hooks": {}}; changed = False
 b = d.setdefault("hooks", {}).setdefault("beforeShellExecution", [])
-for g in ("test_guard", "mr_guard", "worktree_guard", "checkout_guard", "disk_guard"):
+for g in ("test_guard", "mr_guard", "worktree_guard", "checkout_guard", "disk_guard", "phone_guard", "wait_guard"):
     cmd = f"python3 {H}/.agents/hooks/{g}.py --cursor"
     if not any(h.get("command") == cmd for h in b):
         print(f"  {'MISSING' if check else 'added'} Cursor beforeShellExecution: {cmd}"); changed = True

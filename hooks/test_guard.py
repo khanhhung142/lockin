@@ -26,9 +26,12 @@ TARGETED_HINT = (
     "Full suite runs ONCE in the final gate, after every ticket is done, as `FULL=1 <cmd>`."
 )
 
-# ponytail: quoted strings are dropped before matching, so `pgrep -f "playwright test"` passes,
-# but so does `bash -c "go test ./..."`. Agents don't wrap tests that way; parse argv if they start.
+# Quoted strings are dropped before matching, so `pgrep -f "playwright test"` passes; the body of `sh -c '...'`
+# (bash, zsh, dash, ksh; behind nohup, env, timeout or caffeinate) is unwrapped first, since a shell runs it.
 QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"")
+# The text between the previous quote and a quoted word ends in `<shell> [-flags] -c ` (`-lc`, `-ec` included).
+SHELL_C = re.compile(r"(?:^|[\s;&|(])(?:[\w./-]*/)?(?:ba|z|da|k)?sh\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*c\s+$")
+DQ_ESCAPE = re.compile(r'\\(["\\$`])')
 RULES = [
     (re.compile(r"\bgo\s+test\b[^;&|]*(?:^|\s)\./\.\.\.(?=\s|$|[;&|)])"), "go test ./... (whole module)"),
     (re.compile(r"\bmake\s+(?:[^;&|]*\s)?(?:test|e2e|test-all|test-e2e)(?=\s|$|[;&|)])"), "make test/e2e (whole suite)"),
@@ -89,9 +92,29 @@ def _drop_heredocs(cmd: str) -> str:
     return "".join(out)
 
 
+def _unwrap_shell_c(cmd: str, depth=0) -> str:
+    """Replace each quoted `-c` body of a shell with `(body)`, so the rules see the command it runs
+    (retro 2026-12-07: `FULL=1 nohup sh -c 'GOWORK=off go test ./...'` passed and died at the 10 min timeout).
+    shortcut: an unquoted one-word body (`sh -c make`) and `$'...'` bodies stay opaque; nobody wraps tests that way yet."""
+    if depth > 3:
+        return cmd
+    out, pos, prev = [], 0, 0
+    for q in QUOTED.finditer(cmd):
+        shell_c, prev = SHELL_C.search(cmd[prev:q.start()]), q.end()
+        if not shell_c:
+            continue
+        body = q.group()[1:-1]
+        if q.group()[0] == '"':
+            body = DQ_ESCAPE.sub(r"\1", body)
+        out.append(cmd[pos:q.start()] + "(" + _unwrap_shell_c(body, depth + 1) + ")")
+        pos = q.end()
+    out.append(cmd[pos:])
+    return "".join(out)
+
+
 def verdict(cmd: str):
     """Return a block reason, or None to allow."""
-    cmd = _drop_heredocs(cmd)
+    cmd = _unwrap_shell_c(_drop_heredocs(cmd))
     bare = QUOTED.sub("''", cmd)
     # FULL=1 counts only outside quotes: `grep "a|FULL=1" x; go test ./...` once passed as a final-gate run.
     if FULL.search(bare):
@@ -239,6 +262,12 @@ def selftest():
         "cat <<-EOF > x\n\tFULL=1 is in the note\n\tEOF\nmake test",
         "grep -E \"a|FULL=1\" x; go test ./...",
         "git commit -m 'FULL=1 make test passed' && make test",
+        # a whole suite inside `sh -c` (retro 2026-12-07): the quoted body is a command too
+        "bash -c \"go test ./...\"",
+        "nohup sh -c 'GOWORK=off go test ./... -count=1' > /tmp/x.log 2>&1 &",
+        "env CI=1 caffeinate -i timeout 900 zsh -lc 'cd web && pnpm e2e'",
+        "/bin/bash -e -c \"make -C srv test\"",
+        "sh -c 'echo start; sh -c \"make test\"'",
     ]
     allow = [
         "go test ./internal/middleware/ -run '^TestTraceHeader$'",
@@ -281,6 +310,10 @@ def selftest():
         "cd /w && W=$PWD/.worktrees; J=$PWD/.agents/skills/verify-x/scripts/journeys.sh; ls $W/a/journeys",
         "cd /w; J=.agents/skills/verify-x/scripts/journeys.sh\n($J srv/journeys/runner-smoke_test.go > a.log 2>&1) &\nwait",
         "ls; wc -l launch.sh journeys.sh; grep -n -i 'disk' launch.sh journeys.sh",
+        "sh -c 'go test ./internal/x/... -run TestY'",
+        "git commit -m 'never run bash -c \"go test ./...\" again'",
+        "ssh -c aes128-ctr host 'uptime'",
+        "FULL=1 nohup sh -c 'GOWORK=off go test ./... -count=1' > /tmp/x.log 2>&1 &",  # no Makefile test target in cwd
     ]
     for c in block:
         assert verdict(c), f"should block: {c}"
@@ -297,6 +330,9 @@ def selftest():
         past = f"cd {repo} && (FULL=1 GOWORK=off nohup go test ./... -count=1 > /tmp/x.log 2>&1; echo done)"
         assert verdict(past) == "FULL_GO", f"should block bare full go test: {verdict(past)}"
         assert verdict(f"cd {repo}/internal/x && FULL=1 go test ./...") == "FULL_GO"
+        # The same run wrapped in `sh -c` exited 0 here and died at 10 min in ai-ops-server (retro 2026-12-07).
+        wrapped = f"cd {repo} && FULL=1 nohup sh -c 'GOWORK=off go test ./... -count=1' > /tmp/x.log 2>&1 &"
+        assert verdict(wrapped) == "FULL_GO", f"should block wrapped full go test: {verdict(wrapped)}"
         for ok in (f"cd {repo} && FULL=1 make test", f"cd {repo} && FULL=1 go test -timeout 30m ./...",
                    f"cd {bare_repo} && FULL=1 go test ./..."):
             assert not verdict(ok), f"should allow: {ok} (got {verdict(ok)})"
