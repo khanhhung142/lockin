@@ -136,6 +136,18 @@ export function toolArgs(agent) {
 export const READONLY_NOTE =
 	"You are a read-only agent. Do not create, modify or delete files, including through bash redirection, sed -i, git commands that change the tree, or any other side channel. Report findings instead.";
 
+/**
+ * The words of a brief that ask the agent to write a file ("Write your table to <dir>/spec-coverage.md"), or undefined.
+ * A read-only agent cannot, so its caller waits for a file that never appears (five spec-auditor briefs, retro 2026-12-06).
+ */
+export function writeAsk(task) {
+	const re = /\b(write|save)\b[^.\n]{0,60}?\b(to|into|at)\s+[`'"]?[\w~./-]*\.(md|json|txt|html|csv|log|ya?ml)\b/gi;
+	for (const m of String(task).matchAll(re)) {
+		if (!/\b(not|never|n't)\s*$/i.test(task.slice(Math.max(0, m.index - 12), m.index))) return m[0];
+	}
+	return undefined;
+}
+
 // ---------------------------------------------------------------------------
 // Agents
 // ---------------------------------------------------------------------------
@@ -290,7 +302,15 @@ export function normalizeRequest(params) {
 	if (parallel && params.tasks.length > MAX_PARALLEL_TASKS) {
 		throw new Error(`At most ${MAX_PARALLEL_TASKS} parallel tasks are allowed, got ${params.tasks.length}.`);
 	}
-	const list = single ? [{ agent: params.agent, task: params.task, model: params.model, cwd: params.cwd }] : parallel ? params.tasks : params.chain;
+	// Top-level agent, model and cwd are every task's default: a journeys grind run sent 13 parallel waves as
+	// `{agent: "implementer", tasks: [...]}` and all 40 children ran as the default agent, without the role's rules (retro 2026-12-04).
+	const items = single ? [{ task: params.task }] : parallel ? params.tasks : params.chain;
+	const list = items.map((task) => ({
+		...task,
+		agent: task.agent ?? params.agent,
+		model: task.model ?? params.model,
+		cwd: task.cwd ?? params.cwd,
+	}));
 	for (const [index, task] of list.entries()) {
 		if (typeof task.task !== "string" || !task.task.trim()) throw new Error(`Task ${index + 1} has an empty task.`);
 	}

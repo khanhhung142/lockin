@@ -5,6 +5,10 @@
  * Multiple questions: tab bar navigation between questions
  */
 
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
 	Editor,
@@ -53,6 +57,32 @@ interface QuestionnaireResult {
 // After this long with no keypress the tool returns, so the agent keeps working and asks again at the end of its turn.
 const DEFAULT_TIMEOUT_MINUTES = 10;
 
+// A timed-out question lived only in a scratch file, so Hung came back to nothing and had to ask
+// "what did you ask?" (retro 2026-12-06). It now stays pinned above the editor until he types, and goes to Telegram.
+const PENDING_WIDGET = "questionnaire-pending";
+const NOTIFY = join(homedir(), ".agents", "hooks", "notify.py");
+
+export function pendingLines(questions: Question[], answers: Answer[], at: Date): string[] {
+	const answered = new Set(answers.map((a) => a.id));
+	const open = questions.filter((q) => !answered.has(q.id));
+	const hhmm = at.toTimeString().slice(0, 5);
+	return [
+		`Unanswered since ${hhmm} (the agent kept working; reply in your next message):`,
+		...open.map((q) => `- ${q.label}: ${q.prompt.split("\n")[0]}`),
+	];
+}
+
+function sendTelegram(text: string): void {
+	if (!existsSync(NOTIFY)) return;
+	try {
+		const child = spawn("python3", [NOTIFY, "say", "questionnaire"], { stdio: ["pipe", "ignore", "ignore"] });
+		child.on("error", () => {});
+		child.stdin.end(text);
+	} catch {
+		// a missing Telegram ping must never fail the tool
+	}
+}
+
 // Schema
 const QuestionOptionSchema = Type.Object({
 	value: Type.String({ description: "The value returned when selected" }),
@@ -92,6 +122,12 @@ function errorResult(
 }
 
 export default function questionnaire(pi: ExtensionAPI) {
+	let clearPending: (() => void) | undefined;
+	pi.on("input", () => {
+		clearPending?.();
+		clearPending = undefined;
+	});
+
 	pi.registerTool({
 		name: "questionnaire",
 		label: "Questionnaire",
@@ -427,15 +463,21 @@ export default function questionnaire(pi: ExtensionAPI) {
 					details: result,
 				};
 			}
+			clearPending?.();
+			clearPending = undefined;
 			if (result.timedOut) {
 				const mins = Math.max(0, params.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES);
 				const partial = result.answers.map((a) => `${a.id}: ${a.label}`).join("; ");
+				const lines = pendingLines(questions, result.answers, new Date());
+				ctx.ui.setWidget(PENDING_WIDGET, lines);
+				clearPending = () => ctx.ui.setWidget(PENDING_WIDGET, undefined);
+				sendTelegram(`${process.cwd()}\n${questions.map((q) => `${q.label}: ${q.prompt}`).join("\n\n")}`);
 				return {
 					content: [
 						{
 							type: "text",
 							text:
-								`No answer after ${mins} min: the user is away. Do not wait. ` +
+								`No answer after ${mins} min: the user is away. Do not wait. The questions stay pinned above the user's editor and went to Telegram; the user's next message may answer them. ` +
 								"Record the question where it blocks (ticket Status: needs-human, or DECISIONS.md), keep working on everything it does not block, and ask again at the end of your turn." +
 								(partial ? ` Answered before the timeout: ${partial}.` : ""),
 						},

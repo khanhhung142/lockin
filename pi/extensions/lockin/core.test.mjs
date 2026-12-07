@@ -131,6 +131,15 @@ test("request: exactly one mode, parallel cap of 8, empty task rejected", () => 
 	assert.throws(() => core.normalizeRequest({ chain: [{ task: "a" }, { task: " " }] }), /Task 2 has an empty task/);
 });
 
+test("request: top-level agent, model and cwd are every task's default (retro 2026-12-04)", () => {
+	// the journeys run's call shape: every child ran as (default) instead of implementer
+	const { tasks } = core.normalizeRequest({ agent: "implementer", tasks: [{ model: "opus", task: "a" }, { agent: "judge", task: "b" }] });
+	assert.deepEqual(tasks.map((t) => [t.agent, t.model]), [["implementer", "opus"], ["judge", undefined]]);
+	const chain = core.normalizeRequest({ agent: "source-reader", model: "sonnet", cwd: "/w", chain: [{ task: "a" }, { model: "opus", task: "b" }] }).tasks;
+	assert.deepEqual(chain.map((t) => [t.agent, t.model, t.cwd]), [["source-reader", "sonnet", "/w"], ["source-reader", "opus", "/w"]]);
+	assert.deepEqual(core.normalizeRequest({ agent: "judge", task: "x", model: "opus" }).tasks, [{ task: "x", agent: "judge", model: "opus", cwd: undefined }]);
+});
+
 test("runLimited: never more than 4 in flight, keeps order", async () => {
 	let inFlight = 0;
 	let peak = 0;
@@ -245,4 +254,21 @@ test("lockin: args, entries, injection", () => {
 	assert.match(both, /<playbook_rules>\n## Rules for every playbook\n\n- R1\n- R2\n<\/playbook_rules>/);
 	assert.match(both, /<docs_check>\ndocs ok\n<\/docs_check>/);
 	assert.doesNotMatch(inlined, /docs_check/);
+});
+
+test("writeAsk: a brief asking for a file, the briefs five spec-auditor runs got (retro 2026-12-06)", () => {
+	for (const brief of [
+		"read the branch with git show/grep, not a working tree. Write your table to /Users/hung/Desktop/work/ai-ops/.scratch/customer-ui-refresh/spec-coverage.md and return the summary and every NOT FOUND.",
+		"Write your table to /Users/hung/Desktop/work/ai-ops/.scratch/metrics/spec-coverage.md and return it.",
+		"Write the table to /Users/hung/Desktop/work/ai-ops/.scratch/strict-model/spec-coverage.md and return it.",
+		"Write your table also to /Users/hung/Desktop/work/ai-ops/.scratch/customer-frontend/spec-coverage.md.",
+		"Write the table and gaps also to /Users/hung/Desktop/work/ai-ops/.scratch/journeys/spec-coverage.md.",
+		"save the report into `out/report.json`",
+	]) assert.ok(core.writeAsk(brief), brief);
+	for (const brief of [
+		"Return the table and gap list in your usual one-screen shape (counts at the end). Do not edit any file.",
+		"Do not write files; never write to /tmp/x.md either.",
+		"Do not edit code or tickets; write the report and clean up your slot.",
+		"write findings as plain defects into the ticket",
+	]) assert.equal(core.writeAsk(brief), undefined, brief);
 });

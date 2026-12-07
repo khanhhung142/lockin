@@ -8,6 +8,8 @@ import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 
+delete process.env.LOCKIN_SUBAGENT_DEPTH; // the suite may itself run inside a subagent, which would shift every depth
+
 const here = path.dirname(new URL(import.meta.url).pathname);
 // pi's own dependencies: the managed install (~/.pi/agent/install/releases/<version>/node_modules,
 // flat) or a global npm install (<node prefix>/lib/node_modules/@earendil-works/pi-coding-agent/node_modules).
@@ -162,6 +164,16 @@ test("subagent single: agent prompt, read-only tools, alias model, config create
 	assert.equal(res.usage.totalTokens, 12);
 	const cfg = JSON.parse(fs.readFileSync(path.join(home, ".agents", "lockin", "models.json"), "utf8"));
 	assert.equal(cfg.aliases.fable, "anthropic/claude-opus-5-5", "no fable model known: falls back to opus");
+});
+
+test("subagent: a read-only agent's brief that asks for a file fails before any child starts (retro 2026-12-06)", async () => {
+	const h = harness();
+	const repo = setupProject();
+	const ctx = h.ctx({ cwd: repo, hasUI: false });
+	const brief = "Audit it. Write your table to /tmp/x/spec-coverage.md and return the summary.";
+	await assert.rejects(run(h, { tasks: [{ agent: "builder", task: "build" }, { agent: "scout", task: brief }], confirmProjectAgents: false }, ctx), /read-only agent's brief asks it to write a file \(scout: "Write your table to \/tmp\/x\/spec-coverage\.md"\)/);
+	const res = await run(h, { agent: "builder", task: brief, confirmProjectAgents: false }, ctx);
+	assert.equal(JSON.parse(res.content[0].text).task, brief, "an agent that may write gets the brief as is");
 });
 
 test("subagent: no agent inherits parent model; per-task cwd", async () => {

@@ -238,7 +238,7 @@ export default function (pi: ExtensionAPI) {
 		label: "Subagent",
 		description: [
 			"Delegate isolated work to child pi processes; only each final answer comes back. Children do not see this conversation: write self-contained tasks.",
-			`Exactly one mode: single {agent?, task}, parallel {tasks} (max ${core.MAX_PARALLEL_TASKS}, ${core.MAX_CONCURRENCY} at once), chain {chain} ({previous} = prior output).`,
+			`Exactly one mode: single {agent?, task}, parallel {tasks} (max ${core.MAX_PARALLEL_TASKS}, ${core.MAX_CONCURRENCY} at once), chain {chain} ({previous} = prior output); a top-level agent, model or cwd is the default for every task.`,
 			agentCatalog(),
 		].join("\n"),
 		parameters: SubagentParams,
@@ -253,6 +253,14 @@ export default function (pi: ExtensionAPI) {
 
 			const unknown = tasks.filter((task: any) => task.agent && !byName.has(task.agent)).map((task: any) => task.agent);
 			if (unknown.length) throw new Error(`Unknown agent(s): ${[...new Set(unknown)].join(", ")}. Available: ${agents.map((a) => a.name).join(", ") || "none"}.`);
+
+			// A read-only agent cannot write the file its brief asks for; fail before any child starts.
+			const writes = tasks.flatMap((task: any) => {
+				const agent = byName.get(task.agent);
+				const ask = agent?.readonly ? core.writeAsk(task.task) : undefined;
+				return ask ? [`${agent.name}: "${ask}"`] : [];
+			});
+			if (writes.length) throw new Error(`A read-only agent's brief asks it to write a file (${writes.join("; ")}). It cannot, so the file would never appear: drop that ask and save its returned text yourself.`);
 
 			const projectAgents = [...new Set(tasks.map((task: any) => byName.get(task.agent)).filter((agent: any) => agent?.source === "project").map((agent: any) => agent.name))];
 			if (projectAgents.length && params.confirmProjectAgents !== false) {
