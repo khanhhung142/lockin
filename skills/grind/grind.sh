@@ -11,11 +11,26 @@
 #   grind.sh set      <ticket-file> <status> stamp the Status line (done refuses an open "- [ ]" box or a ticked one without Proof)
 #   grind.sh tick     <ticket-file> <n> <proof> tick acceptance box n (1-based, file order) and put "  Proof: <proof>" under it
 #   grind.sh recheck  [--fresh] <ticket-file> <dir> <cmd>...  rerun the implementer's commands in <dir> (the integration
-#                                            worktree, after the merge); appends to evidence/<NN>/recheck.log, ends "recheck: pass|fail"
+#                                            worktree, after the merge); appends to evidence/<NN>/recheck.log, ends "recheck: pass|fail";
+#                                            skips journeys.sh commands (journeys run once, at the final gates' last step)
+#   grind.sh new      <feature-dir> <slug>   file a ticket at the next free number, atomically (another session may file
+#                                            in the same dir at once); prints the new file's path
+#   grind.sh reviewed <feature-dir> "<## Wave heading>" <report|"skip: why">  record a wave's review on the ledger
+#                                            outside the feature dir; set done refuses while a wave before the newest has none
+#   grind.sh evidence <feature-dir> <dest> <file>...  copy wave-review evidence into <feature-dir>/evidence/<dest>/,
+#                                            the hidden review's paths cut from text files; prints each path to cite
 #   grind.sh repos    <feature-dir>          repos the tickets touch (multi-repo projects)
+#   grind.sh live     <feature-dir>          what runs now: processes inside the project's worktrees (longest first),
+#                                            each busy worktree's branch and last commit, ticket counts, a rough ETA
+#   grind.sh finish   <feature-dir> [branch] remove the integration worktree(s) (branch feature/<feature> or <feature>,
+#                                            or the one named) and done tickets' worktrees, when clean and idle; branches stay
 #   grind.sh check    <feature-dir>          fail unless every ticket names exactly one existing repo,
 #                                            or when a feature-dir file mentions the hidden wave review,
-#                                            or a DECISIONS.md follow-up has no route ("-> ticket NN", POLISH N, QUESTIONS N, docs sync)
+#                                            or a DECISIONS.md follow-up has no route ("-> ticket NN", POLISH N, QUESTIONS N, docs sync),
+#                                            or a route to POLISH N (DECISIONS, QUESTIONS answers) lands on an item not carrying it,
+#                                            or two tickets share a number
+# set ... done also removes the ticket's worktree <project>/.worktrees/[<repo>/]<feature>-<NN>-* once it is clean and its
+# commits are on another branch (the branch stays).
 # Multi-repo projects (project folder is not a git repo): each ticket has a
 # "**Repo:** <dir>" line naming a child git repo of the project folder.
 set -euo pipefail
@@ -26,6 +41,9 @@ status_of(){ grep -iE '^\**Status:' "$1" | head -1 | sed -E 's/^\**Status:\**[[:
 is_done(){ status_of "$1" | grep -qi done; }
 repo_of(){ grep -iE '^\**Repo:' "$1" | head -1 | sed -E 's/^\**Repo:\**[[:space:]]*//' | tr -d '*`' | xargs || true; }
 project_of(){ (cd "$1/../.." && pwd -P); }                             # <project>/.scratch/<feature>
+# The checkout that owns .worktrees/: a feature dir inside a worktree (.scratch tracked on the branch) maps to the main one.
+home_of(){ local p c; p=$(project_of "$1"); c=$(git -C "$p" rev-parse --git-common-dir 2>/dev/null) || { echo "$p"; return; }
+  (cd "$p" && cd "$c/.." && pwd -P); }
 feature_of(){ local d; d=$(dirname "$1"); [ "$(basename "$d")" = issues ] && dirname "$d" || echo "$d"; }
 BOX='^[[:space:]]*[-*] \[[ xX]\]'
 # Implementers read every file in the feature dir; the wave review stays hidden from them (wave-review.md "Secrecy").
@@ -39,6 +57,17 @@ pack_leaks(){ local d; d=$(dirname "$0")
 # Older wordings ("found, not fixed", "note, not built") count too; "no contract follow-up" does not (retro 2026-11-29).
 followups(){ [ -f "$1/DECISIONS.md" ] && grep -nIiE 'follow-up for|found[^,]*, not fixed|note, not built' "$1/DECISIONS.md" \
   | grep -viE -- '-> *(ticket [0-9]+|POLISH [0-9]+|QUESTIONS [0-9]+|docs sync)' || true; }
+# Each wave's review goes on a ledger outside the feature dir (wave-review.md, Secrecy); set done refuses while a wave
+# before the newest has none. customer-wallet ran waves 14-28 unreviewed, the third run to drift so (retro 2026-12-05).
+ledger_of(){ local fd; fd=$(cd "$1" && pwd -P); echo "$(dirname "$fd")/.wave-review/$(basename "$fd")/LEDGER"; }
+unreviewed(){ local w="$1/WAVES.md" l; [ -f "$w" ] || return 0; l=$(ledger_of "$1")
+  grep -E '^## Wave' "$w" | sed '$d' | awk -v l="$l" 'BEGIN{FS="\t"; while ((getline x < l) > 0) { split(x, a, "\t"); r[a[1]]=1 }} !($0 in r)'; }
+UNREVIEWED_FIX='Review each listed wave (references/wave-review.md), then record it: grind.sh reviewed <feature-dir> "<heading, as in WAVES.md>" <report path>; a wave no user or caller can observe records "skip: <reason>".'
+
+# A route must land on what carries it: POLISH.md renumbered mid-run sent six follow-ups and two answers to unrelated,
+# finished items, so nobody built them (customer-wallet, retro 2026-12-05). polish_routes.py lists each miss.
+misroutes(){ python3 "$(dirname "$0")/polish_routes.py" "$1" || true; }
+MISROUTE_FIX='Point each line at the POLISH item that carries it, or append a new item for it ("<id> - <what, where, expected>"); a cross-reference adds "(also <id>)" to the item. Never renumber POLISH.md: routes cite its numbers.'
 FOLLOWUP_FIX='Route each line, then end it with the route: "-> ticket NN" (a contract change: a ticket in the repo that owns the contract, consumers blocked by it; another defect: a needs-triage ticket), "-> POLISH N", "-> QUESTIONS N" (a business call for the human) or "-> docs sync".'
 unproven(){ # ticked boxes whose block (box line to the next box, heading or blank line) has no Proof: line
   B="$BOX" awk '
@@ -78,7 +107,7 @@ cmd_frontier(){
     is_done "$f" && continue
     local ok=1
     for b in $(blockers_of "$f"); do case "$done_nums" in *" $b "*) ;; *) ok=0 ;; esac; done
-    [ "$ok" = 1 ] && num_of "$f"
+    if [ "$ok" = 1 ]; then num_of "$f"; fi  # an && here returned 1 when the last ticket was blocked, failing status under set -e
   done
 }
 
@@ -91,11 +120,25 @@ cmd_set(){
     echo "Copy cited evidence into .scratch/<feature>/evidence/ and cite that path; write findings as plain defects." >&2
     return 1
   fi
+  local ur; ur=$(echo "$st" | grep -qi done && unreviewed "$(feature_of "$f")" || true)
+  if [ -n "$ur" ]; then
+    echo "$(basename "$f"): not done, a wave before the current one has no review on record:" >&2
+    echo "$ur" >&2
+    echo "$UNREVIEWED_FIX" >&2
+    return 1
+  fi
   local fu; fu=$(followups "$(feature_of "$f")")
   if echo "$st" | grep -qi done && [ -n "$fu" ]; then
     echo "DECISIONS.md has a follow-up with no route:" >&2
     echo "$fu" >&2
     echo "$FOLLOWUP_FIX" >&2
+    return 1
+  fi
+  local mr; mr=$(echo "$st" | grep -qi done && misroutes "$(feature_of "$f")" || true)
+  if [ -n "$mr" ]; then
+    echo "a route to POLISH.md lands on an item that does not carry it:" >&2
+    echo "$mr" >&2
+    echo "$MISROUTE_FIX" >&2
     return 1
   fi
   # done means every acceptance box is proven; several runs stamped done over unticked boxes,
@@ -130,7 +173,45 @@ cmd_set(){
     && sed -i '' -E "s/^(\**Status:\**[[:space:]]*).*/\1$st/" "$f" \
     || printf '\n**Status:** %s\n' "$st" >> "$f"
   echo "set $(num_of "$f") -> $st"
+  if echo "$st" | grep -qi done; then drop_worktrees "$f"; fi
 }
+
+# A done ticket's worktree is dead weight (a node_modules or Go build copy each): the journeys run held 53 GB of them
+# and ran the disk under 1 GB, and the cleanup by name that followed removed another feature's worktrees (retro
+# 2026-12-04). Removed here, by the ticket's own name, once clean and merged elsewhere; the branch stays.
+drop_worktrees(){
+  local fd feat n proj repo w own why
+  fd=$(feature_of "$1"); feat=$(basename "$fd"); n=$(num_of "$1"); proj=$(project_of "$fd"); repo=$(repo_of "$1")
+  for w in "$proj/.worktrees/$repo/$feat-$n-"* "$proj/.worktrees/$feat-$n-"*; do
+    [ -d "$w" ] && git -C "$w" rev-parse --is-inside-work-tree >/dev/null 2>&1 || continue
+    own=$(git -C "$w" symbolic-ref -q --short HEAD || true); why=""
+    [ -z "$(git -C "$w" status --porcelain)" ] || why="uncommitted or untracked files"
+    [ -n "$why" ] || git -C "$w" for-each-ref --contains HEAD --format='%(refname:short)' refs/heads | grep -vxF "${own:-HEAD}" | grep -q . \
+      || why="its HEAD is on no other branch"
+    if [ -z "$why" ] && git -C "$w" worktree remove "$w" >/dev/null 2>&1; then echo "removed worktree $w (branch ${own:-detached} kept)"
+    else echo "kept worktree $w: ${why:-git worktree remove failed}"; fi
+  done
+}
+
+# Next free number under a mkdir lock: two sessions filing at once each get their own (retro 2026-12-04: three clashes
+# in two days, customer-wallet 55 and 57, calls-archive 34).
+cmd_new(){
+  local dir slug n f lock i=0; slug=${2:-}
+  echo "$slug" | grep -qE '^[a-z0-9][a-z0-9-]*$' && [ -d "${1:-}" ] || { echo "usage: grind.sh new <feature-dir> <slug> (lowercase, digits, dashes)" >&2; return 1; }
+  dir=$(issues_dir "$1"); ls "$dir"/[0-9]*.md >/dev/null 2>&1 || dir="$1/issues"
+  mkdir -p "$dir"; lock="$dir/.new.lock"
+  until mkdir "$lock" 2>/dev/null; do
+    i=$((i + 1)); [ "$i" -lt 100 ] || { rmdir "$lock" 2>/dev/null || true; i=0; }  # a lock older than ~10 s is a dead filer's
+    sleep 0.1
+  done
+  n=$( (ls "$dir" | grep -oE '^[0-9]+' || true) | sed 's/^0*//' | sort -n | tail -1); n=$(( ${n:-0} + 1 ))
+  f="$dir/$(printf '%02d' "$n")-$slug.md"
+  printf '# %02d: %s\n\n**Status:** needs-triage\n' "$n" "$slug" > "$f"
+  rmdir "$lock"; echo "$f"
+}
+
+dup_numbers(){ { ls "$(issues_dir "$1")" 2>/dev/null || true; } | { grep -E '^[0-9]+-.*\.md$' || true; } \
+  | awk -F- '{n=$1+0; s[n]=s[n] " " $0; c[n]++} END{for (n in c) if (c[n]>1) print n ":" s[n]}'; }
 
 cmd_tick(){
   local f=$1 n=$2; shift 2; local proof="$*"
@@ -163,6 +244,8 @@ cmd_recheck(){
   echo "# recheck $(date '+%Y-%m-%dT%H:%M:%S') $(git -C "$dir" rev-parse --abbrev-ref HEAD 2>/dev/null)@$(git -C "$dir" rev-parse --short HEAD 2>/dev/null) in $dir" >> "$log"
   local guard=~/.agents/hooks/test_guard.py
   for c in "$@"; do
+    # Journeys are the slowest check; a run proves them once, after Hung's go at the final gates (Hung, 2026-12-04).
+    if echo "$c" | grep -q 'journeys\.sh'; then echo "skipped, journeys run at the final gates: $c" >> "$log"; continue; fi
     # The hook sees this command quoted, so it would miss a whole suite inside it.
     if [ -f "$guard" ] && ! python3 "$guard" --check "$c" >/dev/null; then echo "recheck: refused" >> "$log"; return 1; fi
     echo "\$ $c" >> "$log"
@@ -178,13 +261,116 @@ cmd_recheck(){
 
 # Commands an earlier recheck run of this log ran that its last run left out.
 recheck_dropped(){
-  awk '/^# recheck /{n++} /^\$ /{c=substr($0,3); seen[c]=1; last[n SUBSEP c]=1}
+  awk '/^# recheck /{n++} /^\$ / && !/journeys\.sh/{c=substr($0,3); seen[c]=1; last[n SUBSEP c]=1}
     END{for (c in seen) if (!((n SUBSEP c) in last)) print c}' "$1"
+}
+
+cmd_reviewed(){
+  local fd=${1:-} h=${2:-} r=${3:-} l
+  [ -f "$fd/WAVES.md" ] && [ -n "$h" ] && [ -n "$r" ] || { echo 'usage: grind.sh reviewed <feature-dir> "<## Wave heading>" <report path | "skip: <reason>">' >&2; return 1; }
+  grep -qxF -- "$h" "$fd/WAVES.md" || { echo "no heading '$h' in $fd/WAVES.md (copy it whole, '## Wave ...' included)" >&2; return 1; }
+  case "$r" in "skip: "?*) ;; *) [ -s "$r" ] || { echo "no report at $r" >&2; return 1; } ;; esac
+  l=$(ledger_of "$fd"); mkdir -p "$(dirname "$l")"
+  printf '%s\t%s\t%s\n' "$h" "$r" "$(date '+%Y-%m-%dT%H:%M')" >> "$l"; echo "recorded: $h"
 }
 
 cmd_repos(){
   local dir; dir=$(issues_dir "$1")
   for f in "$dir"/[0-9]*.md; do [ -e "$f" ] && repo_of "$f"; done | grep . | sort -u || true
+}
+
+# "pid cwd" for every process; lsof reads all cwds in one call.
+cwds(){ lsof -nP -d cwd -Fpn 2>/dev/null | awk '/^p/{p=substr($0,2)} /^n/{print p, substr($0,2)}'; }
+secs(){ awk -F'[-:]' '{ if (NF==4) print $1*86400+$2*3600+$3*60+$4; else if (NF==3) print $1*3600+$2*60+$3; else print $1*60+$2 }'; }  # ps etime [[dd-]hh:]mm:ss
+
+# Host pressure. A 19 h run had 8 implementers building and waiting on one emulator at load 40 on 8 CPUs, swap 10 of
+# 12 GB, beside another grind (retro 2026-12-06): more implementers only queue and swap.
+machine(){
+  local load ncpu swap free
+  load=$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}') || true; ncpu=$(sysctl -n hw.ncpu 2>/dev/null || echo 1)
+  [ -n "$load" ] || load=$(awk '{print $1}' /proc/loadavg 2>/dev/null || echo 0)
+  swap=$(sysctl -n vm.swapusage 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="used") print $(i+2)}') || true
+  free=$(memory_pressure -Q 2>/dev/null | grep -oE '[0-9]+%' | tr -d %) || true
+  echo "== machine: load $load on $ncpu CPUs, swap used ${swap:-?}, memory free ${free:-?}%"
+  if awk -v l="$load" -v n="$ncpu" -v f="${free:-100}" 'BEGIN{exit !(l > 2*n || f < 20)}'; then
+    echo "OVERLOADED (load above 2x CPUs or memory free under 20%): launch no new implementer or bench until it eases; say so in the answer, and name the other heavy sessions (another grind, emulators, dev stacks)."
+  fi
+}
+
+# "What is the grind doing / how long left" cost 39-66 tool calls per answer, six times in two weeks (retro 2026-12-06).
+cmd_live(){
+  local fd proj wt hits now; fd=$(cd "$1" && pwd -P); proj=$(home_of "$fd"); wt="$proj/.worktrees/"; now=$(date +%s)
+  hits=$(cwds | awk -v p="$wt" '{c=$0; sub(/^[0-9]+ /, "", c)} index(c,p)==1')
+  machine
+  echo "== processes in $wt (longest first; sleep = waiting on a background job)"
+  if [ -z "$hits" ]; then echo "none"; else
+    printf '%s\n' "$hits" | while read -r pid cwd; do
+      local e a; e=$(ps -o etime= -p "$pid" 2>/dev/null | xargs) || continue; [ -n "$e" ] || continue
+      a=$(ps -o args= -p "$pid" | cut -c1-110)
+      printf '%s\t%-11s %-7s %-44s %s\n' "$(echo "$e" | secs)" "$e" "$pid" "${cwd#"$wt"}" "$a"
+    done | sort -t$'\t' -k1,1nr | cut -f2- | head -40
+    echo "== busy worktrees"
+    printf '%s\n' "$hits" | while read -r _ cwd; do git -C "$cwd" rev-parse --show-toplevel 2>/dev/null; done | sort -u | while read -r w; do
+      printf '%-44s %-32s last commit %s\n' "${w#"$wt"}" "$(git -C "$w" branch --show-current)" "$(git -C "$w" log -1 --format='%cr: %s' | cut -c1-70)"
+    done
+  fi
+  echo "== tickets"
+  local dir f n s; dir=$(issues_dir "$fd")
+  for f in "$dir"/[0-9]*.md; do [ -e "$f" ] && status_of "$f"; done | sort | uniq -c | sort -rn
+  for f in "$dir"/[0-9]*.md; do [ -e "$f" ] && status_of "$f" | grep -qi human && echo "needs-human: $(basename "$f")"; done || true
+  # ETA from the pace of the last 24 h: each done ticket's last recheck time (recheck runs right before set done).
+  local first="" k=0 left=0 t
+  for f in "$dir"/[0-9]*.md; do
+    [ -e "$f" ] || continue; n=$(num_of "$f"); s=$(status_of "$f")
+    if is_done "$f"; then
+      t=$(grep -h '^# recheck ' "$fd/evidence/$n/recheck.log" 2>/dev/null | tail -1 | awk '{print $3}')
+      t=$( [ -n "$t" ] && date -j -f %Y-%m-%dT%H:%M:%S "$t" +%s 2>/dev/null || true)
+      if [ -n "$t" ] && [ $((now - t)) -lt 86400 ]; then k=$((k + 1)); { [ -z "$first" ] || [ "$t" -lt "$first" ]; } && first=$t; fi
+    elif ! echo "$s" | grep -qiE 'human|triage'; then left=$((left + 1)); fi
+  done
+  if [ "$left" = 0 ]; then echo "ETA: no buildable ticket left (final gates, or waiting on needs-human)"
+  elif [ "$k" -ge 2 ] && [ $((now - first)) -gt 0 ]; then
+    echo "ETA: ~$(( left * (now - first) / k / 60 )) min for $left buildable tickets at the last 24 h pace ($k done), final gates not included"
+  else echo "ETA: unknown, fewer than 2 tickets done in the last 24 h ($left buildable left)"; fi
+}
+
+# A finished run left feature/<feature> checked out in its integration worktree, so Hung could not check it out
+# in his own checkout (retro 2026-12-06). Removing a clean worktree loses nothing: the branch keeps every commit.
+cmd_finish(){
+  local fd proj feat br repo top w b busy; fd=$(cd "$1" && pwd -P); proj=$(home_of "$fd"); feat=$(basename "$fd"); br=${2:-}
+  for f in "$(issues_dir "$fd")"/[0-9]*.md; do [ -e "$f" ] && is_done "$f" && drop_worktrees "$f"; done
+  busy=$(cwds | sed -E 's/^[0-9]+ //')
+  { if git -C "$proj" rev-parse --show-toplevel >/dev/null 2>&1; then echo "$proj"; else cmd_repos "$fd" | sed "s|^|$proj/|"; fi; } | while read -r repo; do
+    git -C "$repo" worktree list --porcelain | awk '/^worktree /{w=substr($0,10)} /^branch /{print w "\t" substr($0,19)}' | while IFS=$'\t' read -r w b; do
+      [ "$w" != "$(git -C "$repo" rev-parse --show-toplevel)" ] || continue  # never the main checkout
+      if [ -n "$br" ]; then [ "$b" = "$br" ] || continue
+      else case "$b" in "feature/$feat"|"$feat") ;; *) continue ;; esac; fi
+      if [ -n "$(git -C "$w" status --porcelain)" ]; then echo "kept $w: uncommitted or untracked files"
+      elif printf '%s\n' "$busy" | awk -v w="$w" '$0==w || index($0, w "/")==1 {f=1} END{exit !f}'; then echo "kept $w: a process still works in it (grind.sh live)"
+      elif git -C "$repo" worktree remove "$w" >/dev/null 2>&1; then echo "removed $w (branch $b kept; check it out anywhere, or git worktree add to resume)"
+      else echo "kept $w: git worktree remove failed"; fi
+    done
+  done
+}
+
+# Fix rounds and POLISH items cite evidence copied out of the hidden review; a log or stack trace copied as is carried
+# the review's path into the feature dir (customer-ui-refresh wave 5, palette.txt), and each wave rebuilt the cp by hand.
+cmd_evidence(){
+  local fd=${1:-} dest=${2:-}; shift 2 2>/dev/null || true
+  if [ ! -d "$fd" ] || [ -z "$dest" ] || [ $# = 0 ]; then echo "usage: grind.sh evidence <feature-dir> <dest, e.g. 05/fix> <file>..." >&2; return 2; fi
+  local out="$fd/evidence/$dest" bad=0 f t
+  mkdir -p "$out"
+  for f in "$@"; do
+    [ -f "$f" ] || { echo "missing: $f" >&2; bad=1; continue; }
+    t="$out/$(basename "$f")"
+    if grep -Iq . "$f"; then sed -E 's#[^[:space:]"'"'"'(]*\.wave-review/[^/[:space:]]+/##g' "$f" > "$t"; else cp "$f" "$t"; fi
+    if grep -IqiE 'wave[- ]?review' "$t"; then
+      echo "not copied, it still names the review (reword it in a copy of your own): $f" >&2
+      grep -IniE 'wave[- ]?review' "$t" | head -3 >&2; rm -f "$t"; bad=1; continue
+    fi
+    echo "evidence/$dest/$(basename "$f")"
+  done
+  return "$bad"
 }
 
 cmd_check(){
@@ -197,6 +383,14 @@ cmd_check(){
   local fu; fu=$(followups "$1")
   if [ -n "$fu" ]; then
     echo "DECISIONS.md has a follow-up with no route:"; echo "$fu"; echo "$FOLLOWUP_FIX"; bad=1
+  fi
+  local mr; mr=$(misroutes "$1")
+  if [ -n "$mr" ]; then
+    echo "a route to POLISH.md lands on an item that does not carry it:"; echo "$mr"; echo "$MISROUTE_FIX"; bad=1
+  fi
+  local dn; dn=$(dup_numbers "$1")
+  if [ -n "$dn" ]; then
+    echo "two tickets share a number; renumber the one fewer files cite, and file new tickets with grind.sh new:"; echo "$dn"; bad=1
   fi
   local pk; pk=$(pack_leaks)
   if [ -n "$pk" ]; then
@@ -223,7 +417,12 @@ case "${1:-}" in
   set)      cmd_set "$2" "$3" ;;
   tick)     shift; cmd_tick "$@" ;;
   recheck)  shift; cmd_recheck "$@" ;;
+  new)      cmd_new "$2" "$3" ;;
+  reviewed) cmd_reviewed "${2:-}" "${3:-}" "${4:-}" ;;
+  evidence) shift; cmd_evidence "$@" ;;
   repos)    cmd_repos "$2" ;;
   check)    cmd_check "$2" ;;
-  *) echo "usage: grind.sh {status <dir>|frontier <dir>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|recheck [--fresh] <ticket-file> <dir> <cmd>...|repos <dir>|check <dir>}"; exit 1 ;;
+  live)     cmd_live "$2" ;;
+  finish)   cmd_finish "$2" "${3:-}" ;;
+  *) echo "usage: grind.sh {status <dir>|live <dir>|finish <dir> [branch]|frontier <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|recheck [--fresh] <ticket-file> <dir> <cmd>...|repos <dir>|check <dir>}"; exit 1 ;;
 esac

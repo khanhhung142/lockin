@@ -4,13 +4,17 @@ A final gate, run once after every ticket is `done`, beside code-review and befo
 
 ## How
 
+First route every answer that arrived since the last wave (grind SKILL.md "Questions"), so the audit reports real gaps, not answers minutes old.
+
 Dispatch a fresh `subagent_type: spec-auditor` (it must not be an implementer that already "knows" what it built). The agent definition carries the task and the return table; give it only pointers:
 
 - the spec path, and the source PRD / mocks / ADRs the spec references;
+- the feature dir's `QUESTIONS.md` and `DECISIONS.md`: every answer is a requirement of its own, and it overrides the spec text it contradicts;
 - the list of ticket files and their `done` commits;
 - the integration branch name, and in a multi-repo project every touched repo path.
 
 It returns a table of requirement -> satisfied-by (ticket + `file:line`) | **NOT FOUND**, adversarial about NOT FOUND, plus every gap.
+The auditor is read-only: you save the returned table to `.scratch/<feature>/spec-coverage.md` (the subagent tool refuses a read-only brief that asks for a file).
 
 ## Then
 

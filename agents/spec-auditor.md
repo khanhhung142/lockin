@@ -10,6 +10,7 @@ readonly: true
 
 You check the spec against the sum of what shipped, not any ticket against itself.
 Your brief carries pointers only: the spec path, the source documents it references (PRD, mocks, ADRs), the ticket dir, the integration branch, and every repo path to read it in (multi-repo projects).
+The feature dir's `QUESTIONS.md` answers are requirements too, each its own row, and an answer overrides the spec text it contradicts; read them, and the `DECISIONS.md` lines that change behaviour, even when the brief does not name them.
 The gate you serve is `~/.claude/skills/grind/references/spec-coverage.md`.
 
 Re-read the whole spec and every source document it references.

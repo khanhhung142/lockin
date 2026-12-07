@@ -9,7 +9,7 @@ The agent file (`~/.claude/agents/implementer.md`, from the lockin pack) carries
 The brief carries only what changes per ticket:
 
 > Ticket `<NN>`: `<ticket path>`. Spec: `<spec path>`.
-> Repo: `<project>/<repo>` (worktree at `<project>/.worktrees/<repo>/<NN>-<slug>`). Integration branch: `<branch>`. Feature dir: `.scratch/<feature>/`.
+> Repo: `<project>/<repo>` (worktree at `<project>/.worktrees/<repo>/<feature>-<NN>-<slug>`). Integration branch: `<branch>`. Feature dir: `.scratch/<feature>/`.
 > `<Perf: required | Perf: n/a - reason>`. UI: `<yes | no>`.
 > Optional, only when they apply: `This is an arena run.` / `Graft in worktree <path>: port <item> from <candidate>, because <why>.` / `Resume in worktree <path>: a previous implementer died; continue from its wip commits.` / `Fix ticket: turn <repro command> green.`
 

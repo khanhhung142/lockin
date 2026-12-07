@@ -30,7 +30,7 @@ A project folder that is itself a git repo is the single-repo case: everything b
 ## Running waves
 
 - Create the integration branch in each touched repo before the first wave (`grind.sh repos <feature-dir>` lists them).
-- Each implementer's brief names its repo; it creates its worktree inside that repo, at `<project>/.worktrees/<repo>/<NN>-<slug>`, off that repo's integration branch.
+- Each implementer's brief names its repo; it creates its worktree inside that repo, at `<project>/.worktrees/<repo>/<feature>-<NN>-<slug>` (the feature name keeps it apart from other features' ticket NN; `worktree_guard` refuses a bare number), off that repo's integration branch.
 - Disjoint repos are independent workstreams by construction; two tickets in the same repo follow the normal shared-file rules.
 - Merge each finished ticket into its own repo's integration branch.
   Ticket status lives in the ticket file on disk; it is committed only when `.scratch/` sits inside a git repo.

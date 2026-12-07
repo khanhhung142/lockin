@@ -17,6 +17,7 @@ This file is the one place the rules live; every skill and agent that runs or ed
 | Exploring around a change for what nobody listed | agent verify |
 
 Agent verify never drives by hand what a green journey already proves: it cites the journey run as evidence and spends its time on what the table gives it.
+Inside a grind run no journey has run yet when agent verify drives (see "When journeys run"), so it drives every path itself.
 It still looks at the screens a journey passes through when the change touches how they look.
 
 ## What gets a journey
@@ -37,7 +38,16 @@ A journey asserts the observable end state (what the user sees, what the caller 
 - Written with that repo's own test tools, with its own config, separate from mocked tests: retries 0, base URLs from the verify skill's environment.
 - The verify skill ships the runner, `<project>/.agents/skills/verify-<app>/scripts/journeys.sh <path>...`, paths as the map writes them.
   It always launches a slot and database of its own, never reuses a running instance, runs each journey from the checkout `VERIFY_<REPO>_DIR` names (the main checkout by default), sets `JOURNEY_RUN_ID`, cleans up, and exits non-zero on any red.
-  `FULL=1 journeys.sh` with no path runs every journey; the `test-guard` hook blocks it without `FULL=1`, and blocks a call that names no journey file.
+  `FULL=1 journeys.sh` with no path runs every journey; without `FULL=1`, the runner refuses a call that names no journey file before it launches anything (it sees what `$F` expands to; the `test-guard` hook only stops two `FULL=1` suites side by side).
+
+## When journeys run
+
+Journeys are the slowest check, so a grind run proves them all once, at its end, on the human's go (grind final gates, step 7; Hung, 2026-12-04).
+Inside the run:
+
+- an implementer runs only the journeys its unit adds or changes, once, after its change;
+- the merge recheck, spar and the final verify run none;
+- a red journey found at the end is handled as "When they disagree" says.
 
 ## Writing a journey that stays green for the right reason
 
@@ -71,12 +81,11 @@ The journey is the record of what the product promises, and a disagreement is re
 ## When two changes touch the same journey
 
 - Two tickets that change the behaviour one journey asserts are two builds on one assumption, so they never run side by side: one waits until the other has merged.
-- A merge conflict in a journey is resolved by behaviour, not by side: the merged journey asserts both intended changes, and the merged branch runs it before the ticket is done.
-- A ticket edits only the journeys whose behaviour it changes, and first runs its features' journeys on the tip it starts from.
-  A journey already red there is not its own: it is reported (a `follow-up for <repo>` line), left out of its tests, and handled as a defect found outside the work.
-  A journey its own change turns red without meaning to is a regression it fixes.
+- A merge conflict in a journey is resolved by behaviour, not by side: the merged journey asserts both intended changes, and whoever resolves it runs that journey on the merged branch.
+- A ticket edits only the journeys whose behaviour it changes.
+  A journey a ticket's change turns red without meaning to is a regression: the run's final journeys find it, and a fix ticket fixes the code.
 - A ticket whose intended change turns red a journey in another repo cannot edit that repo: the journey's update is a ticket in the owning repo, blocked by the change.
-  Until that ticket merges, the journey is expected red: it is left out of the changing ticket's tests and named in its report, and nothing else may be red.
+  Until that ticket merges, the journey is expected red: it is named in the changing ticket's report, and nothing else may be red.
 
 ## A project without journeys yet
 
