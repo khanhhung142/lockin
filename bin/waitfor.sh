@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Wait for a condition instead of a blind `sleep N`: returns as soon as it holds (retro 2026-12-07: an implementer
+# slept 1700 s after its test had already failed).
+# usage: waitfor.sh (--pid <pid> | --log <file> --until <regex> | --port <n>)... [--log <file>] --timeout <s>
+#   --pid <pid>      done when the process has exited
+#   --log <file>     with --until: done when the extended regex matches a line; always: its tail is printed at the end
+#   --port <n>       done when 127.0.0.1:<n> accepts a connection
+#   --timeout <s>    required; exit 124 when nothing held by then
+# Several conditions: done when the first one holds. Polls every 5 s (WAITFOR_INTERVAL overrides, for tests).
+# Exit 0 on the condition, 124 on timeout, 2 on bad usage. Prints what held, the elapsed seconds and the log tail.
+# example: go test ./internal/x/... > /tmp/t.log 2>&1 & ~/.agents/bin/waitfor.sh --pid $! --log /tmp/t.log --timeout 1800
+set -uo pipefail
+
+usage(){ sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+selftest(){
+  local me=$0 t out rc port
+  t=$(mktemp -d); export WAITFOR_INTERVAL=0.2
+  sleep 1 & out=$("$me" --pid $! --timeout 10); rc=$?
+  [ $rc = 0 ] && [[ $out == *"pid "*" exited after "* ]] || { echo "FAIL pid: rc=$rc $out"; return 1; }
+  (sleep 0.5; echo "--- FAIL: TestX"; echo "FAIL x 0.1s") > "$t/l" &
+  out=$("$me" --log "$t/l" --until '^(FAIL|ok) ' --timeout 10); rc=$?
+  [ $rc = 0 ] && [[ $out == *"matched"* && $out == *"--- FAIL: TestX"* ]] || { echo "FAIL log: rc=$rc $out"; return 1; }
+  echo "still running" > "$t/slow"
+  out=$("$me" --log "$t/slow" --until DONE --timeout 1); rc=$?
+  [ $rc = 124 ] && [[ $out == *"timeout after"* && $out == *"still running"* ]] || { echo "FAIL timeout: rc=$rc $out"; return 1; }
+  port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+  python3 -c "import socket,time; time.sleep(0.5); s=socket.socket(); s.bind(('127.0.0.1', $port)); s.listen(); time.sleep(3)" &
+  out=$("$me" --port "$port" --timeout 10); rc=$?
+  [ $rc = 0 ] && [[ $out == *"port $port answers"* ]] || { echo "FAIL port: rc=$rc $out"; return 1; }
+  sleep 30 & local long=$!
+  out=$("$me" --pid $long --timeout 1); rc=$?; kill $long; wait $long 2>/dev/null
+  [ $rc = 124 ] || { echo "FAIL pid timeout: rc=$rc"; return 1; }
+  "$me" --pid 1 2>/dev/null; rc=$?
+  [ $rc = 2 ] || { echo "FAIL missing --timeout: rc=$rc"; return 1; }
+  "$me" --log "$t/l" --timeout 5 2>/dev/null; rc=$?
+  [ $rc = 2 ] || { echo "FAIL no condition: rc=$rc"; return 1; }
+  rm -rf "$t"; echo "selftest ok: pid, log, port, timeout 124, usage 2"
+}
+
+[ "${1:-}" = --selftest ] && { selftest; exit; }
+
+pid= log= until= port= timeout=
+while [ $# -gt 0 ]; do
+  [ $# -ge 2 ] || usage
+  case $1 in
+    --pid) pid=$2 ;; --log) log=$2 ;; --until) until=$2 ;; --port) port=$2 ;; --timeout) timeout=$2 ;;
+    *) usage ;;
+  esac
+  shift 2
+done
+[[ $timeout =~ ^[0-9]+$ ]] || { echo "waitfor: --timeout <seconds> is required" >&2; usage; }
+[ -n "$until" ] && [ -z "$log" ] && { echo "waitfor: --until needs --log" >&2; usage; }
+[ -n "$pid$until$port" ] || { echo "waitfor: give --pid, --log with --until, or --port" >&2; usage; }
+
+held(){
+  # a zombie (exited, not yet reaped by its parent) still answers kill -0
+  if [ -n "$pid" ] && { ! kill -0 "$pid" 2>/dev/null || [[ $(ps -o stat= -p "$pid" 2>/dev/null) == Z* ]]; }; then
+    echo "pid $pid exited"; return 0
+  fi
+  if [ -n "$until" ] && [ -f "$log" ] && grep -Eq -- "$until" "$log"; then echo "log $log matched /$until/"; return 0; fi
+  if [ -n "$port" ] && (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then echo "port $port answers"; return 0; fi
+  return 1
+}
+
+finish(){
+  echo "waitfor: $1 after $(( $(date +%s) - start ))s"
+  if [ -n "$log" ]; then echo "--- tail $log"; tail -n 20 "$log" 2>/dev/null; fi
+}
+
+start=$(date +%s)
+while :; do
+  if what=$(held); then finish "$what"; exit 0; fi
+  [ $(( $(date +%s) - start )) -ge "$timeout" ] && { finish "timeout"; exit 124; }
+  sleep "${WAITFOR_INTERVAL:-5}"
+done

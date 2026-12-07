@@ -11,6 +11,8 @@
  *   `git stash` in a repo with more than one worktree.
  * - disk_guard.py: blocks deleting the Go module cache, and the build cache while a Go build or test runs.
  * - phone_guard.py: blocks raw `adb shell input` to a real phone; the project's driver checks the app in front first.
+ * - wait_guard.py: blocks a blind `sleep N` of 60 s or more; ~/.agents/bin/waitfor.sh waits for a pid, log line or port instead
+ *   (override `ALLOW_SLEEP="<reason>"`, logged to ~/.agents/hooks/overrides.log).
  * Rules live in the Python scripts, not here; a new global guard is one more name in GUARDS.
  */
 
@@ -20,7 +22,7 @@ import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const HOOKS = join(homedir(), ".agents", "hooks");
-const GUARDS = ["test_guard.py", "mr_guard.py", "worktree_guard.py", "checkout_guard.py", "disk_guard.py", "phone_guard.py"];
+const GUARDS = ["test_guard.py", "mr_guard.py", "worktree_guard.py", "checkout_guard.py", "disk_guard.py", "phone_guard.py", "wait_guard.py"];
 
 export default function (pi: ExtensionAPI) {
 	pi.on("tool_call", async (event) => {

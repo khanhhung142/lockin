@@ -89,12 +89,14 @@ Building blocks the skills above call:
 | `hooks/checkout_guard.py` | Blocks branch switches in a repo's main checkout (agents read other branches with `git show` or a worktree), and `git stash` in a repo with more than one worktree (one stack for all of them). |
 | `hooks/disk_guard.py` | Blocks `go clean -modcache` and deleting `~/go/pkg/mod`, and clearing the Go build cache (`go clean -cache`, `~/Library/Caches/go-build`) while a Go build or test runs, since that run then fails to import. |
 | `hooks/phone_guard.py` | Blocks raw `adb shell input` (keyevent, tap, swipe, text) to a real phone, which can land in the owner's open app; emulators are exempt, and the project driver (`hb`) checks the app in front first. |
+| `hooks/wait_guard.py` | Blocks a blind `sleep N` of 60 s or more, which keeps waiting after the test or server it waits for has finished or failed; `bin/waitfor.sh` waits for the condition instead, and a wait with nothing to watch names its reason, `ALLOW_SLEEP="<reason>"`, logged to `~/.agents/hooks/overrides.log`. |
+| `bin/waitfor.sh` | `waitfor.sh --pid <pid> \| --log <file> --until <regex> \| --port <n> --timeout <s>`: returns as soon as the process exits, the line appears or the port answers, prints the elapsed time and the log tail; exit 124 on timeout. Linked to `~/.agents/bin/`. |
 | `hooks/overrides.py` | Not a hook: the `ALLOW_<X>="<reason>"` override parsing and the `overrides.log` writer the guards share. |
 | `hooks/lockin_mode.py` | Keeps `/lockin` sticky in Claude Code. |
 | `pi/extensions/lockin` | pi: the `subagent` tool (single, parallel, chain; a model per agent) and sticky `/lockin`, which inlines the lockin skill, the playbook rules and the docs check on activation so turning it on costs one model call. |
-| `pi/extensions/guards.ts` | pi: runs the six guard hooks before every bash call, like Claude Code and Cursor. |
+| `pi/extensions/guards.ts` | pi: runs the seven guard hooks before every bash call, like Claude Code and Cursor. |
 | `pi/extensions/questionnaire.ts` | pi: the `questionnaire` tool (options UI, tabs, returns "no answer" after `timeoutMinutes`); grind asks blocking questions through it. |
-| `install.sh` | Symlinks everything into `~/.claude`, `~/.pi/agent`, `~/.cursor` and `~/.agents/hooks`, and wires the hooks. |
+| `install.sh` | Symlinks everything into `~/.claude`, `~/.pi/agent`, `~/.cursor`, `~/.agents/hooks` and `~/.agents/bin`, and wires the hooks. |
 
 ## Keeping project docs true
 
