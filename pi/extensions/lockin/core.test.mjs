@@ -41,8 +41,8 @@ test("frontmatter: CRLF, block scalar description, YAML list tools, inline list"
 	assert.equal(a.model, "opus");
 	assert.deepEqual(a.tools, ["read", "edit"]);
 	assert.equal(a.readonly, false);
-	const b = core.parseAgent("---\nname: b\ntools: [Read, WebFetch, mcp__lark__x]\n---\n", "f", "user");
-	assert.deepEqual(b.tools, ["read", "mcp__lark__x"]);
+	const b = core.parseAgent("---\nname: b\ntools: [Read, WebFetch, mcp__chat__x]\n---\n", "f", "user");
+	assert.deepEqual(b.tools, ["read", "mcp__chat__x"]);
 	assert.deepEqual(b.droppedTools, ["WebFetch"]);
 });
 

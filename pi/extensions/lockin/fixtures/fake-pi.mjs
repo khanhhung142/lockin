@@ -41,5 +41,5 @@ console.log(
 	}),
 );
 console.log(JSON.stringify({ type: "agent_settled", aborted: false }));
-// Simulates an extension holding a handle open (lark-mcp spawning an MCP server does this).
+// Simulates an extension holding a handle open (an MCP launcher spawning its server does this).
 if (task === "HANG") setInterval(() => {}, 1000);
