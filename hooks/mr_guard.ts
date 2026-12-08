@@ -73,8 +73,16 @@ function pushesCurrentMain(args: string, d: string): boolean {
 	return new RegExp(`^${PROTECTED}$`).test(git(d, "symbolic-ref", "--short", "-q", "HEAD"));
 }
 
-/** `--base main`, `--base=main`, `-Bmain` or `-B=main` (both CLIs read `=main` as the value) among the words of one create call. */
-function createTargetsMain(tool: string, args: string): boolean {
+/** An MR with no target opens into the repo's default branch: true when that is main/master. */
+function defaultIsMain(d: string): boolean {
+	const head = git(d, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD");
+	if (head) return new RegExp(`^origin/${PROTECTED}$`).test(head);
+	// shortcut: origin/HEAD unset (repo not cloned) counts origin/main or origin/master as the default; an explicit target flag gets past it.
+	return git(d, "for-each-ref", "refs/remotes/origin/main", "refs/remotes/origin/master") !== "";
+}
+
+/** The target named by `--base x`, `--base=x`, `-Bx` or `-B=x` (both CLIs read `=x` as the value) in one create call, or null if none. */
+function createTarget(tool: string, args: string): string | null {
 	let toks: string[];
 	try {
 		toks = shlexSplit(args);
@@ -82,12 +90,13 @@ function createTargetsMain(tool: string, args: string): boolean {
 		toks = args.split(/\s+/).filter(Boolean);
 	}
 	const [long, short] = TARGET_FLAGS[tool];
-	const main = new RegExp(`^${PROTECTED}$`);
-	return toks.some((t, i) => {
-		if (t === long || t === short) return main.test(toks[i + 1] ?? "");
-		if (t.startsWith(`${long}=`)) return main.test(t.slice(long.length + 1));
-		return t.startsWith(short) && main.test(t.slice(2).replace(/^=/, ""));
-	});
+	let target: string | null = null; // the last one wins, as in both CLIs
+	for (const [i, t] of toks.entries()) {
+		if (t === long || t === short) target = toks[i + 1] ?? "";
+		else if (t.startsWith(`${long}=`)) target = t.slice(long.length + 1);
+		else if (t.startsWith(short)) target = t.slice(2).replace(/^=/, "");
+	}
+	return target;
 }
 
 /** What the command would push into main/master, or null to allow. */
@@ -98,6 +107,9 @@ export function verdict(cmd: string, cwd?: string): string | null {
 		const d = repoDir(cmd, m, here);
 		if (git(d, "config", "--get", "lockin.land") === "merge") continue;
 		if (MR_TARGET.test(args)) return "MR targeting main/master";
+		if (/merge_request\.create/.test(args) && !/merge_request\.target=/.test(args) && defaultIsMain(d)) {
+			return "MR into the default branch main/master (no merge_request.target)";
+		}
 		if (REFSPEC.test(args)) return "push to main/master";
 		if (pushesCurrentMain(args, d)) return "push of the checked-out main/master";
 	}
@@ -105,9 +117,13 @@ export function verdict(cmd: string, cwd?: string): string | null {
 	const masked = code.replace(QUOTED, (q) => q[0] + "x".repeat(q.length - 2) + q[q.length - 1]);
 	for (const m of masked.matchAll(CREATE)) {
 		const start = m.index + m[0].length - m[2].length;
-		if (!createTargetsMain(m[1].split(/\s/)[0], code.slice(start, start + m[2].length))) continue;
-		if (git(repoDir(code, m, here), "config", "--get", "lockin.land") === "merge") continue;
-		return m[1].startsWith("gh") ? "PR targeting main/master" : "MR targeting main/master";
+		const target = createTarget(m[1].split(/\s/)[0], code.slice(start, start + m[2].length));
+		if (target !== null && !new RegExp(`^${PROTECTED}$`).test(target)) continue;
+		const d = repoDir(code, m, here);
+		if (git(d, "config", "--get", "lockin.land") === "merge") continue;
+		const kind = m[1].startsWith("gh") ? "PR" : "MR";
+		if (target !== null) return `${kind} targeting main/master`;
+		if (defaultIsMain(d)) return `${kind} into the default branch main/master (no target flag)`;
 	}
 	return null;
 }
@@ -201,13 +217,31 @@ function selftest(): number {
 		for (const c of onMainAllow) if (verdict(c, repo)) fail(`should allow on main: ${c} (got ${verdict(c, repo)})`);
 		run("-C", repo, "checkout", "-q", "-b", "feat/x");
 		if (verdict("git push -u origin HEAD", repo)) fail("HEAD on a feature branch is fine");
+
+		// no target flag: the MR opens into the default branch
+		const noTarget = ["gh pr create --fill", "glab mr create -y", "git push -o merge_request.create -u origin feat/x"];
+		for (const c of noTarget) if (verdict(c, tmp)) fail(`no origin, should allow: ${c}`);
+		run("-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x");
+		run("-C", repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+		run("-C", repo, "update-ref", "refs/remotes/origin/dev", "HEAD");
+		for (const c of noTarget) if (!verdict(c, repo)) fail(`origin/main without origin/HEAD, should block: ${c}`);
+		run("-C", repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+		for (const c of noTarget) if (!verdict(c, repo)) fail(`default main, should block: ${c}`);
+		if (!verdict(`cd ${repo} && gh pr create --fill`, tmp)) fail("cd must resolve the repo for the default branch");
+		const explicitDev = ["gh pr create --fill --base dev", "glab mr create -b dev -y", "git push -o merge_request.create -o merge_request.target=dev origin feat/x"];
+		for (const c of explicitDev) if (verdict(c, repo)) fail(`explicit dev target, should allow: ${c}`);
+		run("-C", repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/dev");
+		for (const c of noTarget) if (verdict(c, repo)) fail(`default dev, should allow: ${c}`);
+		run("-C", repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
 		run("-C", repo, "config", "lockin.land", "merge");
 		const merged = ["git push origin main", "git push origin HEAD:main", `cd ${repo} && git push origin main`];
-		merged.push("glab mr create -b main", "gh pr create --base master", `cd ${repo} && gh pr create -B main`);
+		merged.push("glab mr create -b main", "gh pr create --base master", `cd ${repo} && gh pr create -B main`, ...noTarget);
 		for (const c of merged) {
 			if (verdict(c, c.startsWith("cd") ? tmp : repo)) fail(`lockin.land=merge should allow: ${c}`);
 		}
-		console.log(`selftest ok: ${block.length + onMainBlock.length + 1} blocked, ${allow.length + onMainAllow.length + merged.length + 1} allowed`);
+		const blocked = block.length + onMainBlock.length + 1 + noTarget.length * 2 + 1;
+		const allowed = allow.length + onMainAllow.length + merged.length + 1 + noTarget.length * 2 + explicitDev.length;
+		console.log(`selftest ok: ${blocked} blocked, ${allowed} allowed`);
 		return 0;
 	} finally {
 		rmSync(tmp, { recursive: true, force: true });
