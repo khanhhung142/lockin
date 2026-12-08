@@ -27,7 +27,8 @@ Hooks stop the most expensive mistakes mechanically instead of trusting prose: w
 - **bin** (`bin/*`) are helper commands agents call directly, linked into `~/.agents/bin` (`waitfor.sh`).
 - **pi extensions** (`pi/extensions/`) give pi what Claude Code has natively: subagents, sticky mode, guards, a questions UI.
   To see one in a real pi (a screenshot, a narrow terminal, a key press), run `node pi/tui.ts`: kitty, a scripted fake model and PNGs of kitty's own screen buffer, so it works with the display locked; never build that harness by hand.
-- **`pack-check.ts`** checks the three pack rules under "Writing rules" (TypeScript, English, public); `./install.sh --check` runs it.
+- **`pack-check.ts`** checks the three pack rules under "Writing rules" (TypeScript, English, public) and the tools index; `./install.sh --check` runs it.
+- **`skills/lockin/TOOLS.md`** lists every tool (`bin/*`, `pi/*.ts`, a skill's root scripts and `scripts/*`) on one grep-able line under its installed path; agents grep it before writing an ad-hoc script, and `pack-check.ts` fails on a tool without a line or a line naming a gone file.
   It folds case and accents with `skills/lore/scripts/fold.ts`, the one folding `precedent.ts` searches with too; change both through that file.
 - **`install.sh`** symlinks every skill into `~/.claude/skills`, `~/.pi/agent/skills` and `~/.cursor/skills`, agents into `~/.claude/agents` and `~/.cursor/agents`, hooks into `~/.agents/hooks`, and extensions into `~/.pi/agent/extensions`.
   It wires the hooks into `~/.claude/settings.json` and `~/.cursor/hooks.json` through `wire-hooks.ts` (one table per tool, `CLAUDE` and `CURSOR`), and removes dangling links that point into this repo once no hook entry of a config runs them (`wire-hooks.ts --calls`), then the old Python hooks' `__pycache__` once no `.py` is left in `~/.agents/hooks`.
@@ -123,7 +124,7 @@ node hooks/<hook>.ts --selftest                          # each hook you changed
 (cd pi/extensions/guards && node --test)                 # pi guards
 node pi/tui.ts --selftest                                # pi TUI harness: screen render, fake model
 bash skills/grind/grind.sh selftest && node skills/grind/metrics.ts --selftest   # grind (status.ts, links.ts and subagents.ts --selftest run inside the selftest)
-node skills/replay/scripts/recur.ts --selftest && node skills/replay/scripts/sessions.ts --selftest && node skills/replay/scripts/session-trends.ts --selftest   # replay scripts
+node skills/replay/scripts/recur.ts --selftest && node skills/replay/scripts/sessions.ts --selftest && node skills/replay/scripts/session-trends.ts --selftest && node skills/replay/scripts/tokens.ts --selftest   # replay scripts
 node skills/lore/scripts/precedent.ts --selftest         # precedent search
 bash skills/genre/scripts/repos.sh --selftest && bash skills/genre/scripts/release-diff.sh --selftest
 bin/waitfor.sh --selftest

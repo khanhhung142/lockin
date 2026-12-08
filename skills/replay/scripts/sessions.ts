@@ -24,7 +24,20 @@ export type Tool = { line: number; at: string; id: unknown; name: string; args: 
 export type Result = { error: boolean; output: string; at: string };
 /** A message the user typed; `sidechain` marks a Claude Code subagent's brief. */
 export type Ask = { line: number; at: string; text: string; sidechain: boolean };
-export type Session = { cwd: string; id: string; tools: Tool[]; results: Map<unknown, Result>; asks: Ask[] };
+/**
+ * One model request with its token usage: a reply, or a pi cache warming refresh (`warm`). `prompt` marks the first reply
+ * after a user message, `compacted` the first after a compaction; `tools` are the reply's tool calls (bash as
+ * `bash:<first two words>`), `diags` pi's request diagnostics (thread_not_found, prefix_binding_mismatch). `cost` is pi's
+ * own price; Claude Code logs none, and `sidechain` marks its subagent lines.
+ */
+export type Call = {
+	line: number; at: string; model: string; input: number; output: number; cacheRead: number; cacheWrite: number; cacheWrite1h: number;
+	cost?: number; warm: boolean; prompt: boolean; compacted: boolean; sidechain: boolean; tools: string[]; diags: string[];
+};
+export type Session = { cwd: string; id: string; tools: Tool[]; results: Map<unknown, Result>; asks: Ask[]; calls: Call[] };
+
+const toolName = (name: string, command: string | null) =>
+	command === null ? name : "bash:" + command.replace(/^cd \S+ *(&&|;) */, "").split(/\s+/).slice(0, 2).join(" ").slice(0, 40);
 
 /** The text of a message or tool result content. */
 export function text(content: unknown): string {
@@ -36,7 +49,18 @@ export function text(content: unknown): string {
 /** One session file, pi's or Claude Code's: its cwd and id (pi's header, Claude Code's first entry), tool calls in
  * order, results by call id, and the user's own messages. */
 export function readSession(file: string): Session {
-	const s: Session = { cwd: "", id: "", tools: [], results: new Map(), asks: [] };
+	const s: Session = { cwd: "", id: "", tools: [], results: new Map(), asks: [], calls: [] };
+	let prompt = false, compacted = false;
+	const seen = new Set<string>(); // Claude Code repeats a reply's usage on every content block's line
+	const call = (n: number, at: string, model: unknown, u: any, extra: Partial<Call>) => {
+		s.calls.push({
+			line: n, at, model: String(model ?? ""), warm: false, prompt, compacted, sidechain: false, tools: [], diags: [], ...extra,
+			input: u.input ?? u.input_tokens ?? 0, output: u.output ?? u.output_tokens ?? 0,
+			cacheRead: u.cacheRead ?? u.cache_read_input_tokens ?? 0, cacheWrite: u.cacheWrite ?? u.cache_creation_input_tokens ?? 0,
+			cacheWrite1h: u.cacheWrite1h ?? u.cache_creation?.ephemeral_1h_input_tokens ?? 0,
+		});
+		if (!extra.warm) prompt = compacted = false;
+	};
 	fileLines(file).forEach((raw, i) => {
 		const n = i + 1;
 		let e: any;
@@ -50,6 +74,8 @@ export function readSession(file: string): Session {
 		if (!s.cwd && typeof e.cwd === "string") s.cwd = e.cwd;
 		const id = e.type === "session" ? e.id : e.sessionId;
 		if (!s.id && typeof id === "string") s.id = id;
+		if (e.type === "compaction" || (e.type === "system" && e.subtype === "compact_boundary")) compacted = true;
+		if (e.type === "usage" && isDict(e.usage)) call(n, at, e.model, e.usage, { warm: true, cost: e.usage.cost?.total });
 		const m = e.message || {};
 		if (!isDict(m)) return;
 		const { role, content } = m;
@@ -60,17 +86,30 @@ export function readSession(file: string): Session {
 					const command = b.name === "bash" ? String((b.arguments || {}).command ?? "") : null;
 					s.tools.push({ line: n, at, id: b.id, name: b.name, args: b.arguments, command });
 				}
+			}
+			if (role === "assistant" && isDict(m.usage)) {
+				const tools = Array.isArray(content) ? content.filter((b) => b?.type === "toolCall").map((b) => toolName(b.name, b.name === "bash" ? String((b.arguments || {}).command ?? "") : null)) : [];
+				const diags = (m.diagnostics ?? []).flatMap((d: any) => d.details?.transformations?.map((x: any) => x.reason) ?? [d.details?.reason ?? d.type]);
+				call(n, at, m.model, m.usage, { cost: m.usage.cost?.total, tools, diags: [...new Set<string>(diags)] });
 			} else if (role === "toolResult") {
 				s.results.set(m.toolCallId, { error: Boolean(m.isError), output: text(content), at });
 			} else if (role === "user") {
+				prompt = true;
 				s.asks.push({ line: n, at, text: text(content), sidechain: false });
 			}
 		} else if (e.type === "assistant" && Array.isArray(content)) { // Claude Code
+			const tools: string[] = [];
 			for (const b of content) {
 				if (b?.type !== "tool_use") continue;
 				const command = b.name === "Bash" ? String((b.input || {}).command ?? "") : null;
 				s.tools.push({ line: n, at, id: b.id, name: b.name, args: b.input, command });
+				tools.push(toolName(b.name, command));
 			}
+			const key = `${m.id}:${e.requestId}`;
+			if (isDict(m.usage) && !seen.has(key)) {
+				seen.add(key);
+				call(n, at, m.model, m.usage, { sidechain: Boolean(e.isSidechain), tools });
+			} else if (tools.length) s.calls.at(-1)?.tools.push(...tools);
 		} else if (e.type === "user") {
 			if (Array.isArray(content) && content.some((b) => isDict(b) && b.type === "tool_result")) {
 				for (const b of content) {
@@ -79,6 +118,7 @@ export function readSession(file: string): Session {
 			} else {
 				const origin = e.origin || {};
 				if (!e.isMeta && ("kind" in origin ? origin.kind : "human") === "human") {
+					prompt = true;
 					s.asks.push({ line: n, at, text: text(content), sidechain: Boolean(e.isSidechain) });
 				}
 			}
@@ -163,13 +203,19 @@ function selftest(): number {
 		{ type: "message", timestamp: "2026-01-05T00:00:01Z", message: { role: "user", content: [{ type: "text", text: "build it" }] } },
 		{ type: "message", timestamp: "2026-01-05T00:00:02Z", message: { role: "assistant", content: [
 			{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "$G set $T done" } },
-			{ type: "toolCall", id: "c2", name: "read", arguments: { path: "x.md" } }] } },
+			{ type: "toolCall", id: "c2", name: "read", arguments: { path: "x.md" } }], model: "m1",
+			usage: { input: 1, output: 2, cacheRead: 100, cacheWrite: 10, cost: { total: 0.5 } },
+			diagnostics: [{ type: "anthropic_thread_fallback", details: { reason: "thread_not_found" } }] } },
+		{ type: "usage", kind: "cache_warm", timestamp: "2026-01-05T00:04:00Z", model: "m1", usage: { cacheRead: 110, output: 1, cost: { total: 0.01 } } },
 		{ type: "message", timestamp: "2026-01-05T00:00:03Z", message: { role: "toolResult", toolCallId: "c1", isError: true, content: [{ type: "text", text: "07-x.md: not done" }] } },
 		"not json",
 	]);
 	jl(path.join(t, ".claude/projects/-p/b.jsonl"), [
 		{ type: "user", sessionId: "cc-1", cwd: "/w/q", timestamp: "2026-01-06T00:00:00Z", message: { role: "user", content: "go" } },
-		{ type: "assistant", sessionId: "cc-1", timestamp: "2026-01-06T00:00:01Z", message: { role: "assistant", content: [{ type: "tool_use", id: "u1", name: "Bash", input: { command: "ls" } }] } },
+		{ type: "assistant", sessionId: "cc-1", requestId: "q1", timestamp: "2026-01-06T00:00:01Z", message: { id: "r1", model: "m2", role: "assistant", content: [{ type: "text", text: "listing" }],
+			usage: { input_tokens: 3, output_tokens: 4, cache_read_input_tokens: 50, cache_creation_input_tokens: 20, cache_creation: { ephemeral_1h_input_tokens: 20 } } } },
+		{ type: "assistant", sessionId: "cc-1", requestId: "q1", timestamp: "2026-01-06T00:00:01Z", message: { id: "r1", model: "m2", role: "assistant", content: [{ type: "tool_use", id: "u1", name: "Bash", input: { command: "ls -la" } }],
+			usage: { input_tokens: 3, output_tokens: 4, cache_read_input_tokens: 50, cache_creation_input_tokens: 20, cache_creation: { ephemeral_1h_input_tokens: 20 } } } },
 		{ type: "user", sessionId: "cc-1", timestamp: "2026-01-06T00:00:02Z", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "u1", content: "a\nb" }] } },
 	]);
 	jl(path.join(t, ".pi/agent/sessions/subagents/pi-1/old.jsonl"), [
@@ -185,12 +231,16 @@ function selftest(): number {
 	check("pi tools in order, bash command only for bash", s.tools.map((x) => x.command).join("|") === "$G set $T done|", s.tools);
 	check("pi result by call id", s.results.get("c1")?.error === true && s.results.get("c1")?.output === "07-x.md: not done", [...s.results]);
 	check("pi user message", s.asks.length === 1 && s.asks[0].text === "build it" && s.asks[0].line === 2, s.asks);
+	const c = s.calls.map((x) => [x.warm, x.prompt, x.cacheRead, x.cacheWrite, x.cost, x.tools.join(","), x.diags.join(",")].join(":")).join(" ");
+	check("pi usage: the reply after a prompt with its tools and diagnostics, then a warming refresh", c === "false:true:100:10:0.5:bash:\$G set,read:thread_not_found true:false:110:0:0.01::", c);
+	const cc = readSession(path.join(t, ".claude/projects/-p/b.jsonl")).calls;
+	check("Claude Code usage once per reply, its 1 h cache writes and tools from every line", cc.length === 1 && cc[0].prompt && cc[0].cacheWrite1h === 20 && cc[0].input === 3 && cc[0].cost === undefined && cc[0].tools.join() === "bash:ls -la", cc);
 
 	const run = (...a: string[]) => spawnSync(process.execPath, [import.meta.filename, "bash", "--home", t, ...a], { encoding: "utf8" });
 	const rows = (r: ReturnType<typeof run>) => r.stdout.split("\n").filter(Boolean).map((l) => JSON.parse(l));
 	const all = run();
 	check("bash lists both harnesses' calls, subagents marked", all.status === 0 && rows(all).map((r) => `${r.command}:${r.session}:${r.cwd}:${r.error}:${r.sub}`).join(" ")
-		=== "$G set $T done:pi-1:/w/p:true:false echo old:::null:true ls:cc-1:/w/q:false:false", rows(all));
+		=== "$G set $T done:pi-1:/w/p:true:false echo old:::null:true ls -la:cc-1:/w/q:false:false", rows(all));
 	check("bash counts on stderr", /3 calls in 3 session files\n$/.test(all.stderr), all.stderr);
 	const g = run("--grep", "set \\$T", "--output");
 	check("--grep and --output", rows(g).length === 1 && rows(g)[0].output === "07-x.md: not done", rows(g));
@@ -204,7 +254,7 @@ function selftest(): number {
 		console.log("selftest FAIL: " + bad.join("; "));
 		return 1;
 	}
-	console.log("selftest ok: 9 checks");
+	console.log("selftest ok: 11 checks");
 	return 0;
 }
 

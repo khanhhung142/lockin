@@ -1,4 +1,5 @@
-// pack-check.ts - the pack's three writing rules as checks (AGENTS.md "Writing rules"), run by `./install.sh --check`.
+// pack-check.ts - the pack's three writing rules as checks (AGENTS.md "Writing rules") and its tools index, run by
+// `./install.sh --check`.
 //
 //   typescript  no `.py`, `.pyw` or `.pyi` file (any case) and no `python` call (`python`, `python3`, `Python3`, (allow-python: the rule)
 //               `uv run`, `uvx`): the pack needs Node only, and new tools are TypeScript; the word Python in prose passes (allow-python: the rule)
@@ -9,6 +10,8 @@
 //               reveals nothing (one word or phrase per line, a line starting with `#` is a comment), and no token or
 //               chat id by its shape, listed or not (a bot token, `chat_id = <number>`, GitHub, GitLab, AWS, Slack or
 //               `sk-` keys); without the deny list, or with comments only, its entries pass with a notice
+//   tools       every tool (bin/*, pi/*.ts, skills/<s>/*.sh|ts|mjs, skills/<s>/scripts/*, tests aside) has a line in
+//               skills/lockin/TOOLS.md under its installed path, and every path a line names is a file of the pack
 //
 // A deny-list entry matches as a whole word with case, accents and separators ignored: both sides are folded (NFD,
 // marks dropped, lowercased), and the entry's parts (split at spaces, `-`, `_`, `.` and case changes) may be joined by
@@ -44,6 +47,22 @@ const SPANS = /"[^"\n]*"|`[^`\n]*`|(?<![\p{L}\p{N}])'[^'\n]*'(?![\p{L}\p{N}])/gu
 const TOKENS = [/\b\d{8,10}:[\w-]{35}(?![\w-])/, /\bchat[_ ]?id\b["']?\s*[:=]\s*["']?-?\d{6,}/i, /\bgh[pousr]_[A-Za-z0-9]{36}\b/,
 	/\bglpat-[\w-]{20,}/, /\bsk-(?:ant-)?[\w-]{20,}/, /\bAKIA[0-9A-Z]{16}\b/, /\bxox[abprs]-[\w-]{10,}/];
 const DENY_LIST = "~/.agents/lockin/deny-list.txt";
+const TOOLS_INDEX = "skills/lockin/TOOLS.md";
+const TOOL = /^(?:bin\/[^/]+|pi\/[^/]+\.ts|skills\/[^/]+\/[^/]+\.(?:sh|ts|mjs)|skills\/[^/]+\/scripts\/[^/]+)$/;
+const installedPath = (f: string) => (f.startsWith("skills/") ? `~/.claude/${f}` : f.startsWith("bin/") ? `~/.agents/${f}` : `<lockin repo>/${f}`);
+
+/** Tools without a TOOLS.md line, and TOOLS.md lines naming a path that is no file of the pack. */
+function toolsIndex(root: string, list: string[]): string[] {
+	const tools = list.filter((f) => TOOL.test(f) && !/\.test\./.test(f));
+	if (!tools.length) return [];
+	if (!list.includes(TOOLS_INDEX)) return [`${TOOLS_INDEX}: missing, and ${tools.length} tools need a line there`];
+	const index = readFileSync(join(root, TOOLS_INDEX), "utf8");
+	const out = tools.filter((f) => !index.includes("`" + installedPath(f) + "`")).map((f) => `${TOOLS_INDEX}: no line for ${installedPath(f)}`);
+	for (const [, p] of index.matchAll(/`((?:~\/\.claude\/skills|~\/\.agents\/bin|<lockin repo>)\/[^`\s]+)`/g)) {
+		if (!list.includes(p.replace(/^(?:~\/\.claude|~\/\.agents|<lockin repo>)\//, ""))) out.push(`${TOOLS_INDEX}: ${p} names no file of the pack`);
+	}
+	return out;
+}
 // Outside git: never the VCS dir, grind's private feature dirs and worktrees, or dependencies.
 const SKIP = new Set([".git", ".scratch", ".worktrees", "node_modules"]);
 
@@ -116,8 +135,9 @@ function denyHits(text: string, entries: Entry[]): [number, string][] {
 
 function run(root: string): number {
 	const deny = denyList(join(homedir(), ".agents/lockin/deny-list.txt"));
-	const found: Record<string, string[]> = { typescript: [], english: [], private: [] };
-	for (const f of files(root)) {
+	const list = files(root);
+	const found: Record<string, string[]> = { typescript: [], english: [], private: [], tools: toolsIndex(root, list) };
+	for (const f of list) {
 		let st;
 		try { st = lstatSync(join(root, f)); } catch { continue; } // a tracked file deleted in the work tree
 		let body = "", where = (n: number) => `${f}:${n}`;
@@ -240,12 +260,22 @@ function selftest(): number {
 	ok(/FAIL typescript e\.sh:1:/.test(r.out) && /FAIL typescript e\.sh:2:/.test(r.out) && !/e\.sh:3:/.test(r.out), "Python3 and uv run fail, the word Python in prose passes", r.out); // allow-python: "the test name"
 	ok(!/f\.md:1:/.test(r.out), "an emoji with a variation selector or keycap passes", r.out);
 	ok(/FAIL english f\.md:2: "\u0301"/.test(r.out), "a combining mark NFC cannot compose fails", r.out);
+	// the tools index: a tool needs a line under its installed path, a line needs its file
+	put("tools/bin/w.sh", "#!/bin/sh\n");
+	put("tools/skills/x/scripts/a.ts", "1\n");
+	put("tools/skills/x/scripts/a.test.ts", "1\n");
+	r = check("tools");
+	ok(/FAIL tools skills\/lockin\/TOOLS\.md: missing, and 2 tools need a line there/.test(r.out), "tools without an index fail", r.out);
+	put("tools/skills/lockin/TOOLS.md", "- `~/.agents/bin/w.sh` - waits\n- `~/.claude/skills/x/scripts/gone.ts` - gone\n");
+	r = check("tools");
+	ok(/FAIL tools skills\/lockin\/TOOLS\.md: no line for ~\/\.claude\/skills\/x\/scripts\/a\.ts/.test(r.out) && !/a\.test\.ts/.test(r.out) && !/w\.sh/.test(r.out), "a tool without a line fails, tests aside", r.out);
+	ok(/FAIL tools skills\/lockin\/TOOLS\.md: ~\/\.claude\/skills\/x\/scripts\/gone\.ts names no file/.test(r.out), "a line naming a gone file fails", r.out);
 	put("clean/.scratch/x/DECISIONS.md", "AcmeCorp\n");
 	r = check("clean");
 	ok(r.code === 0 && /ok private/.test(r.out), "skipped dirs (.scratch) are not the pack", r.out);
 
 	rmSync(t, { recursive: true, force: true });
-	console.log(bad ? `selftest: ${bad} failed` : "selftest ok: clean pass, Python files and calls, non-English text, decomposed text, emoji selectors, deny list (words, paths, case, accents, separators, glued names, wrapped phrases, link targets, token shapes, missing or empty file), markers on quoted spans only, skipped dirs"); // allow-python: "test name"
+	console.log(bad ? `selftest: ${bad} failed` : "selftest ok: clean pass, Python files and calls, non-English text, decomposed text, emoji selectors, deny list (words, paths, case, accents, separators, glued names, wrapped phrases, link targets, token shapes, missing or empty file), markers on quoted spans only, skipped dirs, tools index"); // allow-python: "test name"
 	return bad ? 1 : 0;
 }
 

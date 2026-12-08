@@ -21,6 +21,7 @@ Mention `warn` lines in the first reply and offer the fix they name.
 Open with one status line: `lockin · <route> · <step n/m or phase>`.
 Keep the todo list (Claude Code TaskCreate/TodoWrite, pi a markdown checklist) in sync with the route's steps.
 End with what happens next and whether it waits on the user.
+Before writing an ad-hoc script, `grep -i <word> ~/.claude/skills/lockin/TOOLS.md` for a pack tool that already answers it; a script worth running again goes into the pack with its line there.
 
 ## Route
 

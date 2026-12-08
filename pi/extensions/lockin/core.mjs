@@ -315,7 +315,7 @@ export function sessionArgs(sessionsRoot, parentId, agentName, rand) {
 
 // ---------------------------------------------------------------------------
 // Cold compaction: a prompt after the prompt cache expired re-writes the whole context at the cache-write price,
-// so a big context is compacted first; measured over 7 days of the user's sessions, 21% less input cost.
+// so a big context is compacted first (tokens.ts simulate prices what it saves on real sessions).
 // ---------------------------------------------------------------------------
 
 export const COLD_COMPACT_MIN_TOKENS = 100_000;
