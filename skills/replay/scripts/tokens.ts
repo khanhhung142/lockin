@@ -4,12 +4,15 @@ tokens.ts - what agent tokens cost, where the prompt cache is lost, and what a s
 Code session logs (read through sessions.ts).
 
     tokens.ts cost     [--since 7d | --from YYYY-MM-DD --to YYYY-MM-DD] [--home <dir>]
+    tokens.ts limits   [--since 7d] [--home <dir>]
     tokens.ts misses   [--since 7d] [--home <dir>]
     tokens.ts simulate [--since 7d] [--home <dir>]
+    tokens.ts save     [YYYY-MM] [--home <dir>]
     tokens.ts --selftest
 
 cost: API-equivalent dollars by source (pi main, pi subagent, pi cache warming, Claude Code), model, project, and day
-(week past 31 days), plus the token split (cache read, cache write, output). pi logs its own price; Claude Code's is
+(week past 31 days), the token split (cache read, cache write, output), and per main session its own cost, cache hit and
+lost re-writes next to the subagents it ran. pi logs its own price; Claude Code's is
 computed from pi's price table for Anthropic models (1 h cache writes at twice the input price). Dates are local; --to
 is exclusive. Claude Code deletes logs older than `cleanupPeriodDays` (default 30), so an older range is a floor.
 misses: every request that re-wrote 5k+ tokens of a cached prefix, split by when (after a user prompt, or mid-run while
@@ -17,6 +20,10 @@ a tool ran) and cause (thread_not_found = the cache expired, compaction, prefix_
 miss waited on, gaps over 5 min mid-run, and whether cache warming paid for itself.
 simulate: pi sessions replayed under other settings: auto-compaction thresholds, compacting on a prompt after the cache
 expired, and 1 h cache retention; a "model of today" row shows how close the model prices what was paid.
+limits: a subscription's 5 hour and weekly usage from the ledger the lockin pi extension writes: windows that hit 100%,
+peaks, time on usage credits.
+save: all four for a calendar month (default: the last one) into <home>/.agents/lockin/tokens/<YYYY-MM>.md, kept after
+the logs are gone; session-trends.ts runs it in its monthly job. Prints the file and the month's total.
 */
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -25,7 +32,8 @@ import { type Call, readSession, sessionFiles, sessionRoots } from "./sessions.t
 
 type Price = { input: number; output: number; cacheRead: number; cacheWrite: number }; // dollars per million tokens
 type Req = Call & { t: number; usd: number; src: string; proj: string; file: string };
-type Sess = { file: string; src: string; proj: string; reqs: Req[] };
+/** `parent` is the session id a pi subagent's file sits under (sessions/subagents/<parent id>/). */
+type Sess = { file: string; src: string; proj: string; id: string; parent: string; reqs: Req[] };
 
 const MISS = 5000; // a re-write of fewer tokens is normal growth, not a lost cache
 const TTL = 300e3; // Anthropic's default cache lifetime
@@ -69,7 +77,8 @@ export function load(home: string, from: number, to: number): { sessions: Sess[]
 				const src = pi ? (c.warm ? "pi cache warming" : sub ? "pi subagent" : "pi main") : c.sidechain ? "claude code subagent" : "claude code";
 				reqs.push({ ...c, t, usd: dollars(c, p), src, proj, file });
 			}
-			if (reqs.length) sessions.push({ file, src: pi ? (sub ? "pi subagent" : "pi main") : "claude code", proj, reqs });
+			const parts = file.split(path.sep), parent = sub ? parts[parts.indexOf("subagents") + 1] ?? "" : "";
+			if (reqs.length) sessions.push({ file, src: pi ? (sub ? "pi subagent" : "pi main") : "claude code", proj, id: s.id, parent, reqs });
 		}
 	}
 	return { sessions, unpriced, table };
@@ -105,7 +114,33 @@ export function cost(home: string, from: number, to: number): string {
 	out += table("By source", H, grouped(reqs, (r) => r.src));
 	out += table("By model", H, grouped(reqs, (r) => r.model));
 	out += table("By project", H, grouped(reqs, (r) => r.proj));
+	out += table("By session: the main session, then the subagents it ran", ["session", "project", "main", "main cache hit", "main lost", "subagents", "subagents cost", "subagents cache hit", "total"], bySession(sessions));
 	out += table(span <= 31 ? "By day" : "By week", H, grouped(reqs, when, 400).sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
+	return out;
+}
+
+const hit = (rs: Req[]) => { const r = rs.filter((x) => !x.warm); const p = r.reduce((a, x) => a + ctx(x), 0); return p ? `${Math.round((100 * r.reduce((a, x) => a + x.cacheRead, 0)) / p)}%` : "-"; };
+const sum$ = (rs: Req[]) => rs.reduce((a, r) => a + r.usd, 0);
+
+/**
+ * Each main session (pi or Claude Code) with its own cost, cache hit and lost re-writes, and the pi subagents it ran,
+ * theirs included (a subagent's children sit under subagents/<its session id>/).
+ */
+function bySession(sessions: Sess[], top = 15): (string | number)[][] {
+	const byId = new Map(sessions.filter((s) => s.parent).map((s) => [s.id, s]));
+	const root = (s: Sess) => { let p = s.parent; for (let i = 0; i < 10 && byId.has(p); i++) p = byId.get(p)!.parent; return p; };
+	const subs = new Map<string, Sess[]>();
+	for (const s of sessions) if (s.parent) subs.set(root(s), [...(subs.get(root(s)) ?? []), s]);
+	const rows = sessions.filter((s) => !s.parent).map((m) => {
+		const kids = subs.get(m.id) ?? [];
+		subs.delete(m.id);
+		const kidReqs = kids.flatMap((k) => k.reqs), lost = findMisses([m], {}).misses.length;
+		return { m, kids, kidReqs, total: sum$(m.reqs) + sum$(kidReqs), lost };
+	});
+	const out = rows.sort((a, b) => b.total - a.total).slice(0, top).map(({ m, kids, kidReqs, total, lost }) =>
+		[`${m.src} ${m.reqs[0].at.slice(0, 16)} ${m.id.slice(0, 8)}`, m.proj, usd(sum$(m.reqs)), hit(m.reqs), lost, kids.length, usd(sum$(kidReqs)), hit(kidReqs), usd(total)]);
+	const orphans = [...subs.values()].flat();
+	if (orphans.length) { const r = orphans.flatMap((k) => k.reqs); out.push(["subagents whose main session is outside the range", "-", "-", "-", "-", orphans.length, usd(sum$(r)), hit(r), usd(sum$(r))]); }
 	return out;
 }
 
@@ -236,6 +271,11 @@ function selftest(): number {
 		user(131), reply(132, 220e3, 1e3),
 		...Array.from({ length: 30 }, (_, i) => reply(133 + i, 221e3 + i * 1e3, 1e3)), // the work after it reads what the prompt left
 	]);
+	jl(path.join(t, ".pi/agent/sessions/subagents/a/k.jsonl"), [{ type: "session", id: "impl-1", timestamp: at(3), cwd: "/w/p" }, reply(3, 0, 20e3), reply(4, 20e3, 1e3)]);
+	jl(path.join(t, ".pi/agent/sessions/subagents/impl-1/g.jsonl"), [reply(5, 0, 1e3)]); // a subagent's own subagent
+	fs.mkdirSync(path.join(t, ".agents/lockin/limits"), { recursive: true });
+	fs.writeFileSync(path.join(t, ".agents/lockin/limits/2026-01.tsv"), ["time\t5h\tweek\toverage\tstatus\tclaim\t5h_reset\tweek_reset",
+		`${at(1)}\t0.4\t0.1\t0\tallowed\tfive_hour\tR1\tW1`, `${at(60)}\t1\t0.2\t0.05\tallowed\tfive_hour\tR1\tW1`, `${at(400)}\t0.3\t0.25\t0\tallowed\tfive_hour\tR2\tW1`].join("\n") + "\n");
 	jl(path.join(t, ".claude/projects/-w-q/b.jsonl"), [
 		{ type: "user", sessionId: "b", cwd: "/w/q", timestamp: at(0), message: { role: "user", content: "go" } },
 		{ type: "assistant", requestId: "q1", timestamp: at(1), message: { id: "r1", model: "big-20260101", role: "assistant", content: [{ type: "text", text: "x" }],
@@ -257,28 +297,81 @@ function selftest(): number {
 	check("gaps: the 78 min mid-run gap missed though warmed", m.gaps.length === 1 && m.gaps[0].missed && m.gaps[0].warmed, m.gaps);
 	check("warming that preceded a miss is counted as spent anyway", Math.abs(m.warming.missSpent - 0.042) < 1e-9 && m.warming.hitSpent === 0, m.warming);
 	const c = cost(t, from, to);
-	check("cost: total, sources and the project", /: \$1\d over 37 requests/.test(c) && /\| pi cache warming \| 1 \|/.test(c) && /\| ~?\/w\/q \|/.test(c), c);
+	check("cost: total, sources and the project", /: \$1\d over 40 requests/.test(c) && /\| pi cache warming \| 1 \|/.test(c) && /\| ~?\/w\/q \|/.test(c), c);
 	const today = replay(sessions, tbl, { follow: true }), long = replay(sessions, tbl, { follow: true, long: true });
 	check("simulate: 1 h retention keeps the 78 min mid-run wait cached", long < today, [today, long]);
 	check("simulate: a cold prompt with 100k+ compacts", replay(sessions, tbl, { coldAt: 100e3 }) < replay(sessions, tbl, {}), "");
+	const bs = bySession(sessions).map((r) => r.join("|"));
+	check("by session: the main session with its subagents beside it, a subagent's own children included", bs.some((r) => /^pi main 2026-01-05T09:01 a\|\/w\/p\|.*\|2\|2\|\$0\.\d\d\|4\d%\|/.test(r)) && !bs.some((r) => /outside the range/.test(r)), bs);
+	const lim = limits(t, from, to);
+	check("limits: windows, the one that hit 100%, peaks and time on credits", /\| 5 hour \| 2 \| 1 \| 100% \| 100% \|/.test(lim) && /\| week \| 1 \| 0 \| 25% \|/.test(lim) && /on usage credits: 1 readings, first .*, peak 5% of the spend limit/.test(lim), lim);
 	check("simulate prints both tables", /## Compaction/.test(simulate(t, from, to)) && /## Cache retention/.test(simulate(t, from, to)), "");
+	const saved = save(t, "2026-01"), file = path.join(t, ".agents/lockin/tokens/2026-01.md");
+	const md = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+	check("save: the month's three reports in the tokens dir, file and total printed", saved.startsWith(file) && /\$1\d over 40 requests/.test(saved) && /## Plan limits/.test(md) && /^# Tokens 2026-01/.test(md) && /## Cause/.test(md) && /## Compaction/.test(md), saved);
 	fs.rmSync(t, { recursive: true, force: true });
 	if (bad.length) {
 		console.log("selftest FAIL: " + bad.join("; "));
 		return 1;
 	}
-	console.log("selftest ok: 9 checks");
+	console.log("selftest ok: 12 checks");
 	return 0;
 }
 
+/**
+ * The plan limit ledger the lockin pi extension writes (<home>/.agents/lockin/limits/<YYYY-MM>.tsv, a row per change of a
+ * subscription's 5 hour or weekly usage): readings, peaks, how many 5 hour windows and weeks hit their limit, and the
+ * time spent on usage credits (a limit at 100%).
+ */
+export function limits(home: string, from: number, to: number): string {
+	const dir = path.join(home, ".agents/lockin/limits");
+	const rows = (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^\d{4}-\d\d\.tsv$/.test(f)).sort() : [])
+		.flatMap((f) => fs.readFileSync(path.join(dir, f), "utf8").split("\n").slice(1).filter(Boolean))
+		.map((l) => { const [t, five, week, overage, status, , fiveReset, weekReset] = l.split("\t"); return { t: Date.parse(t), five: +five, week: +week, overage: +overage, status, fiveReset, weekReset }; })
+		.filter((r) => r.t >= from && r.t < to);
+	if (!rows.length) return `\n## Plan limits\nno readings ${localDay(from)} to ${localDay(to - 1)} (the lockin pi extension logs them from a subscription's responses)\n`;
+	const windows = (key: "fiveReset" | "weekReset", v: "five" | "week") => {
+		const g = new Map<string, number>();
+		for (const r of rows) g.set(r[key], Math.max(g.get(r[key]) ?? 0, r[v]));
+		return [...g.values()];
+	};
+	const five = windows("fiveReset", "five"), week = windows("weekReset", "week");
+	const credits = rows.filter((r) => r.five >= 1 || r.week >= 1);
+	const pct = (x: number) => `${Math.round(x * 100)}%`;
+	return table(`Plan limits ${localDay(from)} to ${localDay(to - 1)} (${rows.length} readings)`, ["limit", "windows seen", "reached 100%", "peak", "median peak"], [
+		["5 hour", five.length, five.filter((x) => x >= 1).length, pct(Math.max(...five)), pct([...five].sort((a, b) => a - b)[five.length >> 1])],
+		["week", week.length, week.filter((x) => x >= 1).length, pct(Math.max(...week)), pct([...week].sort((a, b) => a - b)[week.length >> 1])],
+	]) + `on usage credits: ${credits.length} readings${credits.length ? `, first ${new Date(credits[0].t).toISOString()}, peak ${pct(Math.max(...credits.map((r) => r.overage)))} of the spend limit` : ""}\n`;
+}
+
+/** The three reports of a calendar month, saved where a later month's analysis finds them. */
+export function save(home: string, month: string): string {
+	const [y, m] = month.split("-").map(Number);
+	const from = new Date(y, m - 1, 1).getTime(), to = new Date(y, m, 1).getTime();
+	const body = [cost(home, from, to), limits(home, from, to), misses(home, from, to), simulate(home, from, to)].join("\n");
+	const file = path.join(home, ".agents/lockin/tokens", `${month}.md`);
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	fs.writeFileSync(file, `# Tokens ${month}\n\n${body}`);
+	return `${file}\n${body.split("\n")[0]}\n`;
+}
+
 function usage(why: string): number {
-	console.error(`tokens.ts: ${why}\nusage: tokens.ts cost|misses|simulate [--since <N>d | --from YYYY-MM-DD --to YYYY-MM-DD] [--home <dir>] | --selftest`);
+	console.error(`tokens.ts: ${why}\nusage: tokens.ts save [YYYY-MM] | cost|limits|misses|simulate [--since <N>d | --from YYYY-MM-DD --to YYYY-MM-DD] [--home <dir>] | --selftest`);
 	return 2;
 }
 
 function main(a: string[]): number {
 	if (a[0] === "--selftest") return selftest();
-	const run = { cost, misses, simulate }[a[0] as "cost"];
+	if (a[0] === "save") {
+		const o = a.slice(1), at = o.indexOf("--home"), home = path.resolve(at >= 0 ? o[at + 1] ?? "" : os.homedir());
+		const rest = at >= 0 ? [...o.slice(0, at), ...o.slice(at + 2)] : o;
+		const d = new Date(), last = new Date(d.getFullYear(), d.getMonth() - 1, 1);
+		const month = rest[0] ?? `${last.getFullYear()}-${String(last.getMonth() + 1).padStart(2, "0")}`;
+		if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || rest.length > 1) return usage("save takes YYYY-MM");
+		process.stdout.write(save(home, month));
+		return 0;
+	}
+	const run = { cost, misses, simulate, limits }[a[0] as "cost"];
 	if (!run) return usage("pick a command");
 	const o = new Map<string, string>();
 	for (let i = 1; i < a.length; i += 2) {

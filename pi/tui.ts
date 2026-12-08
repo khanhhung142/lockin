@@ -17,7 +17,8 @@ there). Load the extension under test with `-- -ne -e <worktree>/pi/extensions/<
 The fake model answers pi from <state-dir>/scripts/<name>.json once a user message says `script:<name>`: a JSON array
 with one step per model turn after that message, `{"text": "..."}`, `{"bash": "<command>"}` or
 `{"tools": [{"name": "subagent", "args": {...}}]}`, each with an optional `"delay": <ms>` before the turn ends and `"promptTokens": <n>` as the context size it reports (default 100).
-A fake model seeded in --home's models.json keeps its extra fields, such as `promptCache`.
+A fake model seeded in --home's models.json keeps its extra fields, such as `promptCache`; <state-dir>/headers.json, when
+present, adds its response headers to every answer (a subscription's rate limit headers, say).
 A message without `script:` gets the text "no script".
 Screenshots render kitty's own screen buffer (`kitten @ get-text --ansi`) with Playwright's chrome-headless-shell
 (TUI_CHROME overrides the path), so they work with the display locked, where screencapture returns black frames.
@@ -138,7 +139,11 @@ export function fakeModel(state: string): Server {
 			const i = at < 0 ? 0 : msgs.slice(at).filter((m) => m.role === "assistant").length;
 			const step = steps[i] ?? { text: "done" };
 			fs.appendFileSync(path.join(state, "model.log"), `${new Date().toISOString()} ${name} step ${i} ${JSON.stringify(step).slice(0, 160)}\n`);
-			res.writeHead(200, { "content-type": "text/event-stream" });
+			let extra: Record<string, string> = {};
+			try {
+				extra = JSON.parse(fs.readFileSync(path.join(state, "headers.json"), "utf8"));
+			} catch { /* no extra headers */ }
+			res.writeHead(200, { ...extra, "content-type": "text/event-stream" });
 			const chunk = (delta: unknown, finish: string | null = null, usage?: unknown) => res.write(`data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk",
 				created: 0, model: "fake", choices: usage ? [] : [{ index: 0, delta, finish_reason: finish }], ...(usage ? { usage } : {}) })}\n\n`);
 			const tools = (step.bash ? [{ name: "bash", args: { command: step.bash } }] : step.tools) as { name: string; args: unknown }[] | undefined;

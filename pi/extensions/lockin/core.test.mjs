@@ -576,3 +576,40 @@ test("coldCompact: compact first only when the prompt cache expired and the cont
 	assert.equal(core.coldCompact([reply(0)], now, 3600, 412_000), undefined, "a 1 h cache is still alive at 40 min");
 	assert.equal(core.coldCompact([user(0)], now, 300, 412_000), undefined, "nothing was ever sent");
 });
+
+test("cacheStats: hit share of reply prompts, requests that re-wrote the cache, own dollars with warming, subagents' dollars", () => {
+	const reply = (cacheRead, cacheWrite, total, cw = cacheWrite * 5e-6) => ({ type: "message", message: { role: "assistant", usage: { input: 0, cacheRead, cacheWrite, cost: { total, cacheWrite: cw } } } });
+	const entries = [
+		reply(0, 100_000, 0.5),
+		reply(100_000, 2_000, 0.03),
+		{ type: "usage", kind: "cache_warm", usage: { cacheRead: 102_000, cost: { total: 0.02 } } },
+		reply(0, 104_000, 0.52), // the cache expired: re-written
+		{ type: "message", message: { role: "toolResult", toolName: "subagent", details: { results: [{ usage: { input: 0, cacheRead: 90_000, cacheWrite: 10_000, cost: { total: 1.5 } } }, { usage: { input: 0, cacheRead: 0, cacheWrite: 100_000, cost: { total: 0.5 } } }] } } },
+		{ type: "compaction" },
+		reply(4_000, 30_000, 0.15), // a compaction re-writes by design: no miss
+	];
+	const s = core.cacheStats(entries);
+	assert.deepEqual({ misses: s.misses, missUsd: s.missUsd, subagents: s.subagents }, { misses: 1, missUsd: 0.52, subagents: 2 });
+	assert.ok(Math.abs(s.usd - 1.2) < 1e-9 && Math.abs(s.subUsd - 2) < 1e-9 && s.warmUsd === 0.02);
+	assert.equal(Math.round((100 * s.reads) / s.prompt), 31);
+	assert.equal(core.cacheStatusText(s), "main 31% hit · 1 lost $0.52 · $1.22 │ 2 subs 45% hit · $2.00");
+	assert.equal(core.cacheStatusText(core.cacheStats(entries.slice(0, 2))), "main 50% hit · 0 lost $0.00 · $0.53", "no subagent part without subagents");
+	assert.equal(core.cacheStatusText(core.cacheStats([])), undefined, "nothing sent yet");
+});
+
+test("plan limits: Anthropic's unified rate limit headers -> footer text and a ledger row", () => {
+	const reset5 = Date.UTC(2026, 11, 8, 7, 0) / 1000, reset7 = Date.UTC(2026, 11, 14, 2, 0) / 1000;
+	const h = {
+		"anthropic-ratelimit-unified-5h-utilization": "0.85", "anthropic-ratelimit-unified-5h-reset": String(reset5), "anthropic-ratelimit-unified-5h-status": "allowed",
+		"anthropic-ratelimit-unified-7d-utilization": "0.09", "anthropic-ratelimit-unified-7d-reset": String(reset7), "anthropic-ratelimit-unified-7d-status": "allowed",
+		"anthropic-ratelimit-unified-overage-utilization": "0.0", "anthropic-ratelimit-unified-overage-status": "allowed",
+		"anthropic-ratelimit-unified-status": "allowed", "anthropic-ratelimit-unified-representative-claim": "five_hour",
+	};
+	const l = core.planLimits(h);
+	assert.deepEqual(l, { fiveHour: 0.85, fiveHourReset: reset5 * 1000, week: 0.09, weekReset: reset7 * 1000, overage: 0, status: "allowed", claim: "five_hour" });
+	const local = (ms, o) => new Date(ms).toLocaleString("en-GB", { hour12: false, ...o });
+	assert.equal(core.limitsStatusText(l), `5h 85% →${local(reset5 * 1000, { hour: "2-digit", minute: "2-digit" })} · week 9% →${local(reset7 * 1000, { weekday: "short", hour: "2-digit", minute: "2-digit" })}`);
+	assert.match(core.limitsStatusText({ ...l, fiveHour: 1, status: "allowed_warning", overage: 0.12 }), /^5h 100% .* · credits 12% of limit$/);
+	assert.equal(core.planLimits({ "content-type": "text/event-stream" }), undefined, "an API key or another provider has no plan limits");
+	assert.equal(core.limitsRow(l, Date.UTC(2026, 11, 8, 3, 0)), `2026-12-08T03:00:00.000Z\t0.85\t0.09\t0\tallowed\tfive_hour\t${new Date(reset5 * 1000).toISOString()}\t${new Date(reset7 * 1000).toISOString()}`);
+});

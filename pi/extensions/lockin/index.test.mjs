@@ -58,7 +58,7 @@ function harness() {
 		cwd: extra.cwd ?? home,
 		model: { provider: "parentprov", id: "parent-model" },
 		modelRegistry: { getAvailable: () => [{ provider: "anthropic", id: "claude-opus-5-5" }, { provider: "anthropic", id: "claude-sonnet-5" }] },
-		sessionManager: { getBranch: () => extra.branch ?? h.entries, getSessionId: () => extra.sessionId ?? "parent-1234" },
+		sessionManager: { getBranch: () => extra.branch ?? h.entries, getEntries: () => extra.branch ?? h.entries, getSessionId: () => extra.sessionId ?? "parent-1234" },
 		isIdle: () => true,
 		getContextUsage: () => undefined,
 		ui: { setStatus: (k, v) => (h.status[k] = v), notify: (m) => h.notes.push(m), confirm: async () => extra.confirm ?? true, setWidget: (k, v) => (h.widgets[k] = v) },
@@ -151,6 +151,37 @@ test("cold compaction: a typed prompt after the cache expired compacts a 100k+ c
 	assert.equal(compactions.length, 1, "extension messages, mid-run steering and small contexts never compact");
 	assert.deepEqual(await h.handlers.input({ text: "x", source: "interactive" }, ctx(412_000, true)), { action: "continue" }, "a failed compaction (pi reports it) still sends the prompt");
 	assert.equal(compactions.length, 2);
+});
+
+test("cache counter: the footer shows the session's cache and dollars once a reply exists, and follows each turn", () => {
+	const h = harness();
+	const branch = [];
+	const ctx = h.ctx({ branch });
+	h.handlers.session_start({}, ctx);
+	assert.equal(h.status["lockin-cache"], undefined, "nothing before the first reply");
+	branch.push({ type: "message", message: { role: "assistant", usage: { input: 0, cacheRead: 9000, cacheWrite: 1000, cost: { total: 0.25, cacheWrite: 0.005 } } } });
+	h.handlers.turn_end({ outcome: "completed", toolResults: [{}] }, ctx);
+	assert.equal(h.status["lockin-cache"], "main 90% hit · 0 lost $0.00 · $0.25");
+	branch.push({ type: "usage", kind: "cache_warm", usage: { cacheRead: 10000, cost: { total: 0.01 } } });
+	h.handlers.cache_warming_decision({ action: "warm" }, ctx);
+	assert.equal(h.status["lockin-cache"], "main 90% hit · 0 lost $0.00 · $0.26", "idle warming counts before the next turn");
+});
+
+test("plan limits: each response's rate limit headers update the footer; the ledger gets a row per change", () => {
+	const h = harness();
+	const ctx = h.ctx();
+	const headers = (five) => ({ "anthropic-ratelimit-unified-5h-utilization": String(five), "anthropic-ratelimit-unified-5h-reset": "1796712000",
+		"anthropic-ratelimit-unified-7d-utilization": "0.09", "anthropic-ratelimit-unified-7d-reset": "1797062400", "anthropic-ratelimit-unified-status": "allowed" });
+	h.handlers.after_provider_response({ status: 200, headers: { "content-type": "text/plain" } }, ctx);
+	assert.equal(h.status["lockin-cache"], undefined, "no plan headers, no limits");
+	for (const five of [0.85, 0.85, 0.86]) h.handlers.after_provider_response({ status: 200, headers: headers(five) }, ctx);
+	assert.match(h.status["lockin-cache"], /^5h 86% →\d\d:\d\d · week 9% →\w{3} \d\d:\d\d$/);
+	h.entries.push({ type: "message", message: { role: "assistant", usage: { input: 0, cacheRead: 9000, cacheWrite: 1000, cost: { total: 0.25 } } } });
+	h.handlers.turn_end({ outcome: "completed", toolResults: [{}] }, ctx);
+	assert.match(h.status["lockin-cache"], /^5h 86% .* │ main 90% hit · 0 lost \$0\.00 · \$0\.25$/, "one status: limits first, then the cache");
+	const d = new Date(), month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+	const rows = fs.readFileSync(path.join(home, ".agents", "lockin", "limits", `${month}.tsv`), "utf8").trim().split("\n");
+	assert.deepEqual(rows.map((r) => r.split("\t")[1]), ["5h", "0.85", "0.86"], "a header, then one row per change");
 });
 
 test("keep awake: an agent run holds one caffeinate -w <pi pid>, a child process never does, shutdown releases it", { skip: process.platform !== "darwin" && "macOS only" }, async () => {

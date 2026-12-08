@@ -79,7 +79,9 @@ Renaming them silently orphans existing data, so they kept their old names on pu
 | `~/.agents/lockin/maintain/` | `rescout/scripts/weekly.sh` logs | Existing weekly run logs. |
 | `lockin.rescout.<project>` | launchd label | Installed plists in `~/Library/LaunchAgents`. |
 | `lockin.ram-sample`, `lockin.ram-report`, `~/.agents/lockin/ram/` | launchd labels, samples | `replay/scripts/ram.ts schedule`; the report reads every past sample there. |
-| `lockin.session-trends` | launchd label | Monthly `replay/scripts/session-trends.ts --telegram --remind`. |
+| `lockin.session-trends` | launchd label | Monthly `replay/scripts/session-trends.ts --telegram --remind`, which also runs `tokens.ts save`. |
+| `~/.agents/lockin/limits/<YYYY-MM>.tsv` | Plan limit ledger: the pi lockin extension appends, `replay/scripts/tokens.ts limits` reads | Holds the 5 hour and weekly usage history; its columns are its header line. |
+| `~/.agents/lockin/tokens/<YYYY-MM>.md` | `replay/scripts/tokens.ts save` | Monthly token reports kept after the session logs are gone. |
 | `maintain-<date>.md` | rescout notes in each project's `.scratch/verify-<app>/` | `check-project-docs.mjs` dates the last full pass from these files. |
 | `<project>/.worktrees/<repo>/maintain-weekly` | weekly worktrees | Reused between runs. |
 | `~/.agents/hooks/telegram.json`, `~/.agents/hooks/.turns/` | `hooks/notify.ts` | The credentials file and turn start marks the hand-kept `notify.py` used; an install keeps working with them. |

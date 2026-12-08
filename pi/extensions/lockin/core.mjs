@@ -320,6 +320,90 @@ export function sessionArgs(sessionsRoot, parentId, agentName, rand) {
 
 export const COLD_COMPACT_MIN_TOKENS = 100_000;
 
+// ---------------------------------------------------------------------------
+// Cache counter: the session's prompt cache and dollars in the footer (tokens.ts reads the same logs for a month).
+// ---------------------------------------------------------------------------
+
+export const CACHE_STATUS = "lockin-cache";
+const CACHE_MISS_TOKENS = 5000; // tokens.ts MISS: a smaller re-write is normal growth
+
+/**
+ * A session's entries -> { reads, prompt } (cache-read and all prompt tokens of its replies), misses (replies that re-wrote
+ * 5k+ tokens the previous reply had cached, a compaction aside) with missUsd (their cache-write dollars), usd (its replies),
+ * warmUsd (cache warming refreshes), and subagents with subReads, subPrompt and subUsd (each subagent tool result's
+ * children, from the usage the tool reports).
+ */
+export function cacheStats(entries) {
+	const s = { reads: 0, prompt: 0, misses: 0, missUsd: 0, usd: 0, warmUsd: 0, subagents: 0, subReads: 0, subPrompt: 0, subUsd: 0 };
+	let prev;
+	for (const e of entries) {
+		if (e.type === "compaction") prev = undefined;
+		if (e.type === "usage") s.warmUsd += e.usage?.cost?.total ?? 0;
+		const m = e.type === "message" ? e.message : undefined;
+		if (m?.role === "toolResult" && m.toolName === "subagent") {
+			for (const r of m.details?.results ?? []) {
+				const u = r.usage ?? {};
+				s.subagents++;
+				s.subUsd += u.cost?.total ?? 0;
+				s.subReads += u.cacheRead ?? 0;
+				s.subPrompt += (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
+			}
+		}
+		if (m?.role !== "assistant" || !m.usage) continue;
+		const u = m.usage, ctx = (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
+		s.usd += u.cost?.total ?? 0;
+		s.reads += u.cacheRead ?? 0;
+		s.prompt += ctx;
+		if (prev !== undefined && prev - (u.cacheRead ?? 0) > CACHE_MISS_TOKENS && (u.cacheWrite ?? 0) > CACHE_MISS_TOKENS) {
+			s.misses++;
+			s.missUsd += u.cost?.cacheWrite ?? 0;
+		}
+		prev = ctx;
+	}
+	return s;
+}
+
+/** `main 96% hit · 2 lost $1.10 · $14.20 │ 3 subs 98% hit · $5.40`, or undefined before the first reply; short, as the
+ * footer joins every status on one line. */
+export function cacheStatusText(s) {
+	if (!s.prompt) return undefined;
+	const usd = (n) => `$${n.toFixed(2)}`, pct = (a, b) => `${Math.round((100 * a) / (b || 1))}%`;
+	const subs = s.subagents ? ` │ ${s.subagents} sub${s.subagents === 1 ? "" : "s"} ${pct(s.subReads, s.subPrompt)} hit · ${usd(s.subUsd)}` : "";
+	return `main ${pct(s.reads, s.prompt)} hit · ${s.misses} lost ${usd(s.missUsd)} · ${usd(s.usd + s.warmUsd)}${subs}`;
+}
+
+// ---------------------------------------------------------------------------
+// Plan limits: a Claude subscription's 5 hour and weekly usage, from the unified rate limit headers Anthropic sends on
+// every response to a subscription (OAuth) request; an API key gets none.
+// ---------------------------------------------------------------------------
+
+export const LIMITS_HEADER = "time\t5h\tweek\toverage\tstatus\tclaim\t5h_reset\tweek_reset";
+const H = "anthropic-ratelimit-unified-";
+
+/** Response headers -> { fiveHour, week, overage (shares, 1 = the limit), resets in ms, status, claim }, or undefined. */
+export function planLimits(headers) {
+	const num = (k) => (headers?.[H + k] === undefined ? NaN : Number(headers[H + k]));
+	if (Number.isNaN(num("5h-utilization")) || Number.isNaN(num("7d-utilization"))) return undefined;
+	return {
+		fiveHour: num("5h-utilization"), fiveHourReset: num("5h-reset") * 1000, week: num("7d-utilization"), weekReset: num("7d-reset") * 1000,
+		overage: Number.isNaN(num("overage-utilization")) ? 0 : num("overage-utilization"), status: headers[H + "status"] ?? "", claim: headers[H + "representative-claim"] ?? "",
+	};
+}
+
+/** `5h 85% →14:00 · week 9% →Mon 09:00` (usage, then the local reset time), plus the usage credits share once a limit is spent. */
+export function limitsStatusText(l) {
+	const at = (ms, o) => new Date(ms).toLocaleString("en-GB", { hour12: false, ...o });
+	const pct = (x) => `${Math.round(x * 100)}%`;
+	const credits = l.fiveHour >= 1 || l.week >= 1 ? ` · credits ${pct(l.overage)} of limit` : "";
+	return `5h ${pct(l.fiveHour)} →${at(l.fiveHourReset, { hour: "2-digit", minute: "2-digit" })} · week ${pct(l.week)} →${at(l.weekReset, { weekday: "short", hour: "2-digit", minute: "2-digit" })}${credits}`;
+}
+
+/** One ledger row (LIMITS_HEADER columns) for a reading at `now`. */
+export function limitsRow(l, now) {
+	const iso = (ms) => new Date(ms).toISOString();
+	return [iso(now), l.fiveHour, l.week, l.overage, l.status, l.claim, iso(l.fiveHourReset), iso(l.weekReset)].join("\t");
+}
+
 /**
  * { idleMin, tokens } when the next prompt should compact first: the last request to the provider (a reply or a
  * cache warming refresh) is older than the cache lifetime `ttlSec` and the context holds 100k+ tokens; else undefined.

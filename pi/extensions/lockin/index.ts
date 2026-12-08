@@ -23,6 +23,10 @@
  *   is in progress and the feature dir has not changed for 10 min; `/lockin board` toggles it.
  * - Cold compaction (input): a prompt that starts a run after the prompt cache expired (no reply or cache warming
  *   refresh within the model's cache lifetime) compacts a context of 100k+ tokens first (core.coldCompact).
+ * - Cache counter (footer): the main session's cache hit share, replies that re-wrote the cache and their cost, its dollars
+ *   with cache warming, then its subagents' hit share and dollars (core.cacheStats), per turn and before each warming refresh.
+ * - Plan limits (footer, after_provider_response): a subscription's 5 hour and weekly usage with their reset times, from
+ *   Anthropic's unified rate limit headers, logged on change to ~/.agents/lockin/limits/<YYYY-MM>.tsv.
  * - Keep awake (macOS): one `caffeinate -i -w <pi pid>` while an agent run of this process is active or
  *   ended under 2 min ago; on battery only above 30% (core.holdAwake).
  *
@@ -559,7 +563,43 @@ export default function (pi: ExtensionAPI) {
 		awake.timer ??= setInterval(awakeTick, 30_000);
 		awake.timer.unref?.();
 	});
-	pi.on("agent_settled", () => {
+	// ------------------------------------------------------------ cache counter
+	// One footer status, plan limits first so a narrow terminal keeps them: `5h 86% →13:40 · week 9% →Sat 15:00 │ main 96% hit · …`.
+	const footer = { limits: "", cache: "" };
+	const showFooter = (ctx: ExtensionContext) => {
+		if (ctx.hasUI) ctx.ui.setStatus(core.CACHE_STATUS, [footer.limits, footer.cache].filter(Boolean).join(" │ ") || undefined);
+	};
+	const showCache = (ctx: ExtensionContext) => {
+		footer.cache = core.cacheStatusText(core.cacheStats(ctx.sessionManager.getEntries())) ?? "";
+		showFooter(ctx);
+	};
+	// Plan limits: the footer shows the subscription's 5 hour and weekly usage after each response, and a ledger keeps a
+	// row per change (at most one per 10 min when nothing moves) in ~/.agents/lockin/limits/<YYYY-MM>.tsv for tokens.ts.
+	const ledger = { key: "", at: 0 };
+	pi.on("after_provider_response", (event, ctx) => {
+		const l = core.planLimits(event.headers);
+		if (!l) return;
+		footer.limits = core.limitsStatusText(l);
+		showFooter(ctx);
+		const now = Date.now(), key = [l.fiveHour, l.week, l.overage, l.status].join("|");
+		if (key === ledger.key && now - ledger.at < 10 * 60_000) return;
+		Object.assign(ledger, { key, at: now });
+		const d = new Date(now), dir = path.join(os.homedir(), ".agents", "lockin", "limits");
+		const file = path.join(dir, `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}.tsv`);
+		try {
+			fs.mkdirSync(dir, { recursive: true });
+			if (!fs.existsSync(file)) fs.writeFileSync(file, core.LIMITS_HEADER + "\n");
+			fs.appendFileSync(file, core.limitsRow(l, now) + "\n");
+		} catch {
+			// a ledger that cannot be written never blocks a request
+		}
+	});
+
+	// Before each warming refresh: the one before it is in the session by then, so idle warming shows too.
+	pi.on("cache_warming_decision", (_event, ctx) => void showCache(ctx));
+
+	pi.on("agent_settled", (_event, ctx) => {
+		showCache(ctx);
 		if (!awake.running) return;
 		awake.running = false;
 		awake.lastBusyAt = Date.now();
@@ -586,6 +626,7 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	pi.on("session_start", (_event, ctx) => {
+		showCache(ctx);
 		state.enabled = core.lockinFromEntries(ctx.sessionManager.getBranch());
 		// A resumed lockin session re-reads the skill once in this process.
 		state.pendingActivation = state.enabled;
@@ -635,6 +676,7 @@ export default function (pi: ExtensionAPI) {
 	// A final reply whose status line names a playbook that was never loaded gets one nudge per name to load it and redo the reply.
 	const nudged = new Set<string>();
 	pi.on("turn_end", (event, ctx) => {
+		showCache(ctx);
 		if (event.outcome !== "completed" || event.toolResults.length > 0) return undefined;
 		const known = fs.readdirSync(path.join(REPO_ROOT, "skills", "genre", "playbooks")).filter((f) => f.endsWith(".md")).map((f) => f.slice(0, -3));
 		const name = core.unloadedPlaybook(ctx.sessionManager.getBranch(), known);

@@ -15,7 +15,8 @@ Then a `grind.sh metrics --all` table (gate metrics of grind runs) per project f
 session worked in during those months.
 --pack defaults to the repo this script sits in.
 --telegram also sends the table through the notify hook's `say` (the user's Telegram bot); --remind adds a line asking
-for the prune pass (the monthly launchd job uses it).
+for the prune pass and saves last month's token report (`tokens.ts save`, its path and total in the message); the
+monthly launchd job uses both.
 */
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -364,7 +365,8 @@ function main() {
 	const text = report(opt.months, pack);
 	console.log(text);
 	if (opt.telegram) {
-		const note = opt.remind ? `\n\nPrune pass: open an agent in ${opt.pack.replaceAll(HOME, "~")} and run /replay trends.` : "";
+		const tokens = opt.remind ? spawnSync(process.execPath, [path.join(path.dirname(SCRIPT), "tokens.ts"), "save"], { encoding: "utf8" }).stdout.trim() : "";
+		const note = opt.remind ? `\n\nPrune pass: open an agent in ${opt.pack.replaceAll(HOME, "~")} and run /replay trends.${tokens ? `\nTokens: ${tokens.replaceAll(HOME, "~").replace("\n", " - ")}` : ""}` : "";
 		say(text + note);
 	}
 }
