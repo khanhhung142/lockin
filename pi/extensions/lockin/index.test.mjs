@@ -60,6 +60,7 @@ function harness() {
 		modelRegistry: { getAvailable: () => [{ provider: "anthropic", id: "claude-opus-5-5" }, { provider: "anthropic", id: "claude-sonnet-5" }] },
 		sessionManager: { getBranch: () => extra.branch ?? h.entries, getSessionId: () => extra.sessionId ?? "parent-1234" },
 		isIdle: () => true,
+		getContextUsage: () => undefined,
 		ui: { setStatus: (k, v) => (h.status[k] = v), notify: (m) => h.notes.push(m), confirm: async () => extra.confirm ?? true, setWidget: (k, v) => (h.widgets[k] = v) },
 		...extra,
 	});
@@ -129,6 +130,27 @@ test("lockin mode: no task just arms it; resume restores it; busy agent gets fol
 	const injected = viaSkill.handlers.before_agent_start({ messageType: "user" }, { cwd: home }).message.content;
 	assert.doesNotMatch(injected, /just turned on/, "skill command already loads the skill");
 	assert.match(injected, /LOCKIN MODE ACTIVE/);
+});
+
+test("cold compaction: a typed prompt after the cache expired compacts a 100k+ context first, and never blocks the prompt", async () => {
+	const h = harness();
+	const old = new Date(Date.now() - 40 * 60_000).toISOString();
+	const branch = [{ type: "message", timestamp: old, message: { role: "assistant" } }];
+	const compactions = [];
+	const ctx = (tokens, fail) => h.ctx({ branch, model: { provider: "anthropic", id: "claude-opus-5-5", promptCache: { short: 300, long: 3600 } }, getContextUsage: () => ({ tokens }), compact: (o) => { compactions.push(o); setTimeout(() => (fail ? o.onError(new Error("Nothing to compact")) : o.onComplete({})), 10); } });
+	let settled = false;
+	const run = h.handlers.input({ text: "next", source: "interactive" }, ctx(412_000)).then((r) => ((settled = true), r));
+	await new Promise((r) => setTimeout(r, 1));
+	assert.equal(settled, false, "the prompt waits for the compaction");
+	assert.deepEqual(await run, { action: "continue" });
+	assert.equal(compactions.length, 1);
+	assert.match(h.notes[0], /cache expired \(40 min idle\).*412k tokens/);
+	for (const [event, tokens] of [[{ text: "x", source: "extension" }, 412_000], [{ text: "x", source: "interactive", streamingBehavior: "steer" }, 412_000], [{ text: "x", source: "interactive" }, 50_000]]) {
+		assert.deepEqual(await h.handlers.input(event, ctx(tokens)), { action: "continue" });
+	}
+	assert.equal(compactions.length, 1, "extension messages, mid-run steering and small contexts never compact");
+	assert.deepEqual(await h.handlers.input({ text: "x", source: "interactive" }, ctx(412_000, true)), { action: "continue" }, "a failed compaction (pi reports it) still sends the prompt");
+	assert.equal(compactions.length, 2);
 });
 
 test("keep awake: an agent run holds one caffeinate -w <pi pid>, a child process never does, shutdown releases it", { skip: process.platform !== "darwin" && "macOS only" }, async () => {

@@ -16,7 +16,8 @@ tui.ts - drive a real pi TUI in kitty, with a scripted fake model, to see and sc
 there). Load the extension under test with `-- -ne -e <worktree>/pi/extensions/<name>/index.ts`.
 The fake model answers pi from <state-dir>/scripts/<name>.json once a user message says `script:<name>`: a JSON array
 with one step per model turn after that message, `{"text": "..."}`, `{"bash": "<command>"}` or
-`{"tools": [{"name": "subagent", "args": {...}}]}`, each with an optional `"delay": <ms>` before the turn ends.
+`{"tools": [{"name": "subagent", "args": {...}}]}`, each with an optional `"delay": <ms>` before the turn ends and `"promptTokens": <n>` as the context size it reports (default 100).
+A fake model seeded in --home's models.json keeps its extra fields, such as `promptCache`.
 A message without `script:` gets the text "no script".
 Screenshots render kitty's own screen buffer (`kitten @ get-text --ansi`) with Playwright's chrome-headless-shell
 (TUI_CHROME overrides the path), so they work with the display locked, where screencapture returns black frames.
@@ -101,7 +102,7 @@ export function seedHome(home: string, port: number): void {
 	const modelsFile = path.join(agent, "models.json");
 	const models = fs.existsSync(modelsFile) ? JSON.parse(fs.readFileSync(modelsFile, "utf8")) : {};
 	models.providers = { ...models.providers, fake: { baseUrl: `http://127.0.0.1:${port}/v1`, api: "openai-completions", apiKey: "fake",
-		models: [{ id: "fake", contextWindow: 200000, maxTokens: 8000 }] } };
+		models: [{ id: "fake", contextWindow: 200000, maxTokens: 8000, ...models.providers?.fake?.models?.[0] }] } };
 	fs.writeFileSync(modelsFile, JSON.stringify(models, null, 2) + "\n");
 	const settings = path.join(agent, "settings.json");
 	if (!fs.existsSync(settings)) {
@@ -149,7 +150,8 @@ export function fakeModel(state: string): Server {
 				chunk({ role: "assistant", content: String(step.text ?? "") });
 				chunk({}, "stop");
 			}
-			chunk(null, null, { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 });
+			const prompt = Number(step.promptTokens ?? 100);
+			chunk(null, null, { prompt_tokens: prompt, completion_tokens: 10, total_tokens: prompt + 10 });
 			setTimeout(() => res.end("data: [DONE]\n\n"), Number(step.delay ?? 0));
 		});
 	});
@@ -310,7 +312,7 @@ async function selftest(): Promise<number> {
 
 	const t = fs.mkdtempSync(path.join(os.tmpdir(), "tui-"));
 	fs.mkdirSync(path.join(t, "scripts"));
-	fs.writeFileSync(path.join(t, "scripts/demo.json"), JSON.stringify([{ bash: "ls" }, { text: "hi" }]));
+	fs.writeFileSync(path.join(t, "scripts/demo.json"), JSON.stringify([{ bash: "ls" }, { text: "hi", promptTokens: 150000 }]));
 	const server = fakeModel(t);
 	await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
 	const port = (server.address() as { port: number }).port;
@@ -322,7 +324,7 @@ async function selftest(): Promise<number> {
 	const call = first[0]?.choices[0]?.delta?.tool_calls?.[0]?.function;
 	check("model: step 0 of the script calls bash", call?.name === "bash" && JSON.parse(call.arguments).command === "ls" && first[1].choices[0].finish_reason === "tool_calls", first);
 	const second = await ask([{ role: "user", content: "go script:demo" }, { role: "assistant", content: "" }, { role: "tool", content: "a" }]);
-	check("model: step 1 after one assistant turn answers", second[0]?.choices[0]?.delta?.content === "hi" && second.at(-1)?.usage?.total_tokens === 110, second);
+	check("model: step 1 after one assistant turn answers", second[0]?.choices[0]?.delta?.content === "hi" && second.at(-1)?.usage?.total_tokens === 150010, second);
 	const none = await ask([{ role: "user", content: "hello" }]);
 	check("model: a message without a script", none[0]?.choices[0]?.delta?.content === "no script", none);
 	const missing = await ask([{ role: "user", content: "script:nope" }]);
@@ -330,9 +332,12 @@ async function selftest(): Promise<number> {
 	server.close();
 
 	const h = path.join(t, "home");
+	fs.mkdirSync(path.join(h, ".pi/agent"), { recursive: true });
+	fs.writeFileSync(path.join(h, ".pi/agent/models.json"), JSON.stringify({ providers: { fake: { models: [{ id: "fake", promptCache: { short: 3 } }] } } }));
 	seedHome(h, 4321);
 	const models = JSON.parse(fs.readFileSync(path.join(h, ".pi/agent/models.json"), "utf8"));
 	check("home: models.json names the fake provider", models.providers.fake.baseUrl === "http://127.0.0.1:4321/v1", models);
+	check("home: a seeded fake model keeps its extra fields", models.providers.fake.models[0].promptCache?.short === 3 && models.providers.fake.models[0].contextWindow === 200000, models);
 	const real = spawnSync(process.execPath, [import.meta.filename, "start", t, "--home", os.homedir()], { encoding: "utf8" });
 	check("start refuses the real home", real.status === 2 && /must not be the real home/.test(real.stderr), real.stderr);
 	fs.rmSync(t, { recursive: true, force: true });
@@ -340,7 +345,7 @@ async function selftest(): Promise<number> {
 		console.log("selftest FAIL: " + bad.join("; "));
 		return 1;
 	}
-	console.log("selftest ok: 11 checks");
+	console.log("selftest ok: 12 checks");
 	return 0;
 }
 

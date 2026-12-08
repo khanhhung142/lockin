@@ -20,6 +20,8 @@
  *   shows instead of the counts and is retried after 2 s, doubling up to 5 min), then each ticket a subagent works on,
  *   matched by the child's worktree, with a spinner on the live view's 1 s ticker. Gone once no subagent runs, no ticket
  *   is in progress and the feature dir has not changed for 10 min; `/lockin board` toggles it.
+ * - Cold compaction (input): a prompt that starts a run after the prompt cache expired (no reply or cache warming
+ *   refresh within the model's cache lifetime) compacts a context of 100k+ tokens first (core.coldCompact).
  * - Keep awake (macOS): one `caffeinate -i -w <pi pid>` while an agent run of this process is active or
  *   ended under 2 min ago; on battery only above 30% (core.holdAwake).
  *
@@ -586,12 +588,25 @@ export default function (pi: ExtensionAPI) {
 		showStatus(ctx);
 	});
 
-	pi.on("input", (event, ctx) => {
+	/** A prompt after the prompt cache expired would re-write the whole context; a 100k+ one is compacted first. */
+	const compactIfCold = async (ctx: ExtensionContext) => {
+		const cache = ctx.model?.promptCache;
+		const ttl = (process.env.PI_CACHE_RETENTION === "long" ? cache?.long : cache?.short) ?? 300;
+		const cold = core.coldCompact(ctx.sessionManager.getBranch(), Date.now(), ttl, ctx.getContextUsage()?.tokens);
+		if (!cold) return;
+		if (ctx.hasUI) ctx.ui.notify(`Prompt cache expired (${cold.idleMin} min idle): compacting ${Math.round(cold.tokens / 1000)}k tokens before this prompt instead of re-caching them.`, "info");
+		// pi shows a failed compaction itself; the prompt goes out either way.
+		await new Promise<void>((resolve) => ctx.compact({ onComplete: () => resolve(), onError: () => resolve() }));
+	};
+
+	pi.on("input", async (event, ctx) => {
 		// `/skill:lockin` loads the skill itself, so only the sticky reminder is needed.
 		if (/^\/skill:lockin(?:\s|$)/.test(event.text)) {
 			setEnabled(true, ctx);
 			state.pendingActivation = false;
 		}
+		// Only a prompt that starts a run: an extension's message or a steer into a running turn keeps the context.
+		if (event.source !== "extension" && !event.streamingBehavior) await compactIfCold(ctx);
 		return { action: "continue" } as const;
 	});
 

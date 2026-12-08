@@ -561,3 +561,18 @@ test("board: /lockin board toggles, other args unchanged", () => {
 	assert.deepEqual(core.parseLockinArgs(" Board "), { action: "board" });
 	assert.deepEqual(core.parseLockinArgs("board the train"), { action: "on", task: "board the train" });
 });
+
+test("coldCompact: compact first only when the prompt cache expired and the context is 100k+ tokens", () => {
+	const at = (min) => new Date(Date.UTC(2026, 11, 1, 10, min)).toISOString();
+	const now = Date.parse(at(40));
+	const reply = (min) => ({ type: "message", timestamp: at(min), message: { role: "assistant" } });
+	const warm = (min) => ({ type: "usage", kind: "cache_warm", timestamp: at(min) });
+	const user = (min) => ({ type: "message", timestamp: at(min), message: { role: "user" } });
+	assert.deepEqual(core.coldCompact([reply(0), user(1)], now, 300, 412_000), { idleMin: 40, tokens: 412_000 }, "40 min after the last request");
+	assert.equal(core.coldCompact([reply(0)], now, 300, 99_999), undefined, "a small context is cheap to re-cache");
+	assert.equal(core.coldCompact([reply(0)], now, 300, undefined), undefined, "unknown context size");
+	assert.equal(core.coldCompact([reply(0), warm(36)], now, 300, 412_000), undefined, "cache warming kept it alive 4 min ago");
+	assert.deepEqual(core.coldCompact([reply(0), warm(30)], now, 300, 412_000), { idleMin: 10, tokens: 412_000 }, "warming stopped 10 min ago");
+	assert.equal(core.coldCompact([reply(0)], now, 3600, 412_000), undefined, "a 1 h cache is still alive at 40 min");
+	assert.equal(core.coldCompact([user(0)], now, 300, 412_000), undefined, "nothing was ever sent");
+});
