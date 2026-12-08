@@ -218,7 +218,7 @@ test("live progress: tool events set activity, stats line reads like Claude Code
 
 test("truncate: byte limit with marker", () => {
 	assert.equal(core.truncate("short", 100), "short");
-	const t = core.truncate("é".repeat(100), 51);
+	const t = core.truncate("é".repeat(100), 51); // allow-lang: test data, a two-byte letter
 	assert.ok(Buffer.byteLength(t.split("\n\n[")[0]) <= 51 && t.includes("[Output truncated"));
 });
 
@@ -258,11 +258,11 @@ test("lockin: args, entries, injection", () => {
 
 test("writeAsk: a brief asking for a file, the briefs five spec-auditor runs got (retro 2026-12-06)", () => {
 	for (const brief of [
-		"read the branch with git show/grep, not a working tree. Write your table to /Users/hung/Desktop/work/ai-ops/.scratch/customer-ui-refresh/spec-coverage.md and return the summary and every NOT FOUND.",
-		"Write your table to /Users/hung/Desktop/work/ai-ops/.scratch/metrics/spec-coverage.md and return it.",
-		"Write the table to /Users/hung/Desktop/work/ai-ops/.scratch/strict-model/spec-coverage.md and return it.",
-		"Write your table also to /Users/hung/Desktop/work/ai-ops/.scratch/customer-frontend/spec-coverage.md.",
-		"Write the table and gaps also to /Users/hung/Desktop/work/ai-ops/.scratch/journeys/spec-coverage.md.",
+		"read the branch with git show/grep, not a working tree. Write your table to /home/me/work/shop/.scratch/checkout-refresh/spec-coverage.md and return the summary and every NOT FOUND.",
+		"Write your table to /home/me/work/shop/.scratch/metrics/spec-coverage.md and return it.",
+		"Write the table to /home/me/work/shop/.scratch/strict-mode/spec-coverage.md and return it.",
+		"Write your table also to /home/me/work/shop/.scratch/storefront/spec-coverage.md.",
+		"Write the table and gaps also to /home/me/work/shop/.scratch/journeys/spec-coverage.md.",
 		"save the report into `out/report.json`",
 	]) assert.ok(core.writeAsk(brief), brief);
 	for (const brief of [
@@ -300,7 +300,7 @@ test("parsePower: pmset -g batt on AC, on battery, and on a Mac without a batter
 	assert.deepEqual(core.parsePower(""), { ac: true, percent: undefined }, "unreadable pmset: assume plugged in");
 });
 
-test("holdAwake: busy (a run now, or one within 2 min) and on AC or battery above 30% (Hung's rule, retro 2026-12-07)", () => {
+test("holdAwake: busy (a run now, or one within 2 min) and on AC or battery above 30% (the user's rule, retro 2026-12-07)", () => {
 	const now = 10 * 60_000;
 	const ac = { ac: true, percent: 12 };
 	const at = (percent) => ({ ac: false, percent });
@@ -321,8 +321,8 @@ test("holdAwake: busy (a run now, or one within 2 min) and on AC or battery abov
 
 test("unloadedPlaybook: a status line naming a playbook that genre.sh show never loaded (replay 2026-12-07)", () => {
 	const known = ["prod-triage", "investigation", "bug-fix"];
-	const real = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "fixtures", "unloaded-playbook-2026-12-07.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-	assert.equal(core.unloadedPlaybook(real, known), "prod-triage", "the real 2026-12-07 cs-legacy session");
+	const session = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "fixtures", "unloaded-playbook.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+	assert.equal(core.unloadedPlaybook(session, known), "prod-triage", "a synthetic prod-triage session shaped like the real one (replay 2026-12-07)");
 	const reply = (text, calls = []) => ({ type: "message", message: { role: "assistant", content: [{ type: "text", text }, ...calls.map((command) => ({ type: "toolCall", name: "bash", arguments: { command } }))] } });
 	const show = (n) => reply("loading", [`~/.claude/skills/genre/genre.sh show ${n}`]);
 	assert.equal(core.unloadedPlaybook([show("prod-triage"), reply("lockin · genre/prod-triage · step 2/5")], known), undefined);
@@ -333,4 +333,231 @@ test("unloadedPlaybook: a status line naming a playbook that genre.sh show never
 	assert.equal(core.unloadedPlaybook([reply("lockin · genre/prod-triage · 1/5"), reply("done, no status line")], known), undefined, "only the last reply counts");
 	assert.equal(core.unloadedPlaybook([], known), undefined);
 	assert.match(core.unloadedPlaybookText("prod-triage"), /genre\.sh show prod-triage/);
+});
+
+// ---------------------------------------------------------------------------
+// Board
+// ---------------------------------------------------------------------------
+
+const STATUS = {
+	feature: "graph-engineering",
+	tickets: ["08 in-progress", "14 ready-for-agent", "15 ready-for-agent", "16 needs-human"].map((t) => ({ number: t.split(" ")[0], status: t.split(" ")[1] })),
+	// as status --json prints it: the frontier and ready count leave out 16, which waits on the user
+	counts: { done: 12, total: 18, ready: 3, blocked: 3, needsHuman: 1 },
+	frontier: ["08", "14", "15"],
+	eta: { left: 5, recent: 4, minutes: 42 },
+};
+const child = (cwd, extra = {}) => ({ cwd, task: "build it", activity: "bash: node --test core.test.mjs", startedAt: 0, ...extra });
+const plain = (_color, text) => text;
+
+test("board: grind detection from a bash command, each layout and form the session writes", () => {
+	const home = "/Users/u";
+	const p = "/Users/u/proj";
+	const dir = (command, cwd = p) => core.grindDir(command, cwd, home);
+	assert.equal(dir("~/.claude/skills/grind/grind.sh status .scratch/feat"), `${p}/.scratch/feat`);
+	assert.equal(dir("bash ~/.claude/skills/grind/grind.sh status --json /Users/u/proj/.scratch/feat/"), `${p}/.scratch/feat`);
+	assert.equal(dir("G=x; ~/.claude/skills/grind/grind.sh set '.scratch/feat/issues/03-a b.md' done"), `${p}/.scratch/feat`);
+	assert.equal(dir("~/.claude/skills/grind/grind.sh tick .scratch/feat/03-flat.md 1 ok"), `${p}/.scratch/feat`, "flat layout: tickets beside the spec");
+	assert.equal(dir('cd /Users/u/other && "$HOME/.claude/skills/grind/grind.sh" recheck .scratch/f2/issues/01-x.md .worktrees/f2'), "/Users/u/other/.scratch/f2");
+	assert.equal(dir("cd .scratch && ~/.claude/skills/grind/grind.sh frontier feat"), `${p}/.scratch/feat`);
+	assert.equal(dir("git status && ~/.claude/skills/grind/grind.sh live .scratch/feat | tail -5"), `${p}/.scratch/feat`);
+	assert.equal(dir("~/.claude/skills/grind/grind.sh selftest"), undefined, "no feature dir");
+	assert.equal(dir("cat ~/.claude/skills/grind/grind.sh .scratch/feat/spec.md"), undefined, "reading the script is not running it");
+	assert.equal(dir("grep -n status .scratch/feat/issues/01-a.md"), undefined);
+	assert.equal(dir(undefined), undefined);
+});
+
+test("board: grind detection through shell variables and indirection, as orchestrator sessions write it", () => {
+	const home = "/Users/u";
+	const p = "/Users/u/proj";
+	const fd = `${p}/.scratch/feat`;
+	const dir = (command, vars = {}, cwd = p) => core.grindDir(command, cwd, home, vars);
+	// the shapes real orchestrator sessions write (a third of their grind commands went undetected before)
+	const set = "cd ~/proj; G=skills/grind/grind.sh; F=.scratch/feat; I=.worktrees/app/feat";
+	assert.equal(dir(`${set}; bash $G check $F 2>&1 | cut -c1-300`), fd, "bash $G");
+	assert.equal(dir(`${set}; $G set $F/issues/03-*.md done 2>&1 | head -5`), fd, "$G as the command");
+	assert.equal(dir(`${set}; "$G" status --json "$F"`), fd, "quoted");
+	assert.equal(dir(`${set}; bash "\${G}" live "\${F}/"`), fd, "braced");
+	assert.equal(dir(`${set}\nfor n in 01 05; do t=$(ls $F/issues/$n-*.md); echo "== $n"; bash $G recheck $t $I 2>&1 | tail -4; done`), fd, "a ticket file from $(ls ...) in a loop");
+	assert.equal(dir("cd ~/proj && G=~/.claude/skills/grind/grind.sh; f=$(ls .scratch/feat/issues/06-*)\n$G tick $f 1 \"proof: a; b\""), fd);
+	assert.equal(dir("S=$PWD/.scratch; G=~/.claude/skills/grind/grind.sh; f61=$S/feat/issues/61-x.md; $G tick $f61 1 ok"), fd, "$PWD");
+	assert.equal(dir("cd ~/proj/.scratch; G=~/.claude/skills/grind/grind.sh; for f in feat other; do $G status $f; done"), fd, "a loop over feature names");
+	assert.equal(dir("G=~/.claude/skills/grind/grind.sh; nohup sh -c \"$G recheck .scratch/feat/issues/09-x.md . './x check'\" > /tmp/r.log 2>&1 &"), fd, "sh -c");
+	assert.equal(dir("nohup bash -c 'cd ~/proj && ~/.claude/skills/grind/grind.sh recheck .scratch/feat/issues/33-*.md $PWD/.worktrees/a' &", {}, "/"), fd, "bash -c");
+	assert.equal(dir(`${set}; out=$($G status --json $F); echo "$out" | head`), fd, "inside $(...)");
+	assert.equal(dir(`${set}; (cd $I && git merge -q x); $G set $F/issues/01-a.md done`), fd, "a subshell's cd stays inside it");
+	assert.equal(dir(`${set}\ncat >> $F/QUESTIONS.md <<'EOF'\nit's the other's: grind.sh status .scratch/other\nEOF\n$G check $F`), fd, "a heredoc body is not run");
+	assert.equal(dir("G=skills/grind/grind.sh \\\n  && $G frontier .scratch/feat"), fd, "a backslash-newline continues the line");
+
+	// variables assigned by an earlier command of the session
+	const session = {};
+	assert.equal(dir("cd ~/proj; G=~/.claude/skills/grind/grind.sh; export F=$PWD/.scratch/feat", session), undefined);
+	assert.equal(dir("$G status $F", session, "/elsewhere"), fd);
+	assert.equal(dir("bash $G set $F/issues/02-b.md in-progress", session), fd);
+
+	// every subcommand that takes a feature dir or a ticket file
+	for (const args of ["status $F", "status --json $F", "reread $F", "metrics $F", "live $F", "finish $F main", "frontier $F", "new $F slug",
+		"reviewed $F 'Wave 1' report.md", "set $F/issues/01-a.md done", "tick $F/issues/01-a.md 2 proof", "tick $F/issues/01-a.md --from-evidence",
+		"recheck --fresh $F/issues/01-a.md $I 'go test ./x'", "repos $F", "check $F"])
+		assert.equal(dir(`${set}; $G ${args}`), fd, args);
+
+	assert.equal(dir(`${set}; $G metrics --all ~/proj`), undefined, "no feature dir");
+	assert.equal(dir(`${set}; echo "$G status $F"`), undefined, "printing a command is not running it");
+	assert.equal(dir(`${set}; G=other.sh $G status $F`), fd, "a prefix assignment applies to the command's env, not its words");
+	assert.equal(dir("$G status $F"), undefined, "unknown variables expand to nothing");
+});
+
+test("board: grind detection never throws into pi and caps its work per command", () => {
+	const time = (command) => {
+		const start = performance.now();
+		const found = core.grindDir(command, "/p", "/h", {});
+		return { found, ms: performance.now() - start };
+	};
+	assert.equal(time(`x=${"$(".repeat(10_000)}`).found, undefined, "10,000 nested $( overflowed the stack");
+	assert.equal(time(`grind.sh status .scratch/f; x=${"$(echo ".repeat(2000)}${")".repeat(2000)}`).found, "/p/.scratch/f", "deep but closed nesting still finds the grind");
+	const heredocs = Array.from({ length: 8000 }, (_, i) => `cat <<E${i}\nx y\n`).join("").slice(0, 160 * 1024);
+	// the bound is 50x what the cap costs on a quiet host, so a loaded host stays far under it
+	for (const command of [heredocs, `x=${"$(echo ".repeat(2000)}`, "x".repeat(160 * 1024)]) assert.ok(time(command).ms < 250, `${command.slice(0, 20)}... took ${time(command).ms} ms`);
+	assert.equal(core.grindDir(`${"echo x; ".repeat(5000)}grind.sh status .scratch/f`, "/p", "/h"), undefined, "past the first 32 KB nothing is read");
+});
+
+test("board: grind detection reads heredocs, quoting and bash -c as the hooks do", () => {
+	const dir = (command) => core.grindDir(command, "/p", "/h", {});
+	assert.equal(dir("bash <<'EOF'\ngrind.sh status .scratch/f\nEOF"), "/p/.scratch/f", "a heredoc a shell runs is run");
+	assert.equal(dir("cat > run.sh <<'EOF'\ngrind.sh status .scratch/f\nEOF"), undefined, "a heredoc that is data is not");
+	assert.equal(dir("zsh -lc 'grind.sh status .scratch/f'"), "/p/.scratch/f", "every shell -c the hooks unwrap");
+	assert.equal(dir(`echo 'a; grind.sh status .scratch/f'`), undefined, "a separator inside quotes splits nothing");
+	assert.equal(dir(`t="$(ls "/p/.scratch/f/issues"/01-*.md)"; grind.sh set $t done`), "/p/.scratch/f", "quotes nested in a quoted $(...)");
+});
+
+test("board: tickets matched by the child's working directory, then the worktree its brief names", () => {
+	const f = "graph-engineering";
+	assert.equal(core.ticketOfChild(child("/p/.worktrees/lockin/graph-engineering-15-pi-board"), f), "15");
+	assert.equal(core.ticketOfChild(child("/p/.worktrees/graph-engineering-08-x/sub/dir"), f), "08", "single-repo layout, a subdir of the worktree");
+	assert.equal(core.ticketOfChild(child("/p", { task: "Ticket 15: ...\nRepo: /p/lockin (worktree at /p/.worktrees/lockin/graph-engineering-15-pi-board)." }), f), "15");
+	assert.equal(core.ticketOfChild(child("/p/.worktrees/lockin/graph-engineering"), f), undefined, "the integration worktree is no ticket");
+	assert.equal(core.ticketOfChild(child("/p/.worktrees/lockin/graph-engineering-v2-03-x"), f), undefined, "another feature");
+	assert.equal(core.ticketOfChild(child("/p/.worktrees/lockin/other-03-x"), f), undefined);
+	assert.equal(core.ticketOfChild(child("/p", { task: "review wave 3" }), f), undefined);
+	assert.equal(core.ticketOfChild(child("/p/.worktrees/a.b-07-x"), "a.b"), "07", "the feature name is matched literally");
+	assert.equal(core.ticketOfChild(child("/p/.worktrees/axb-07-x"), "a.b"), undefined);
+
+	const children = [
+		child("/p/.worktrees/lockin/graph-engineering-15-pi-board", { startedAt: 5 }),
+		child("/p/.worktrees/lockin/graph-engineering-8-x", { activity: "read a.ts", startedAt: 1 }),
+		child("/p/.worktrees/lockin/graph-engineering-14-y", { endedAt: 9 }),
+		child("/p", { task: "spec audit" }),
+		child("/p/.worktrees/lockin/graph-engineering-15-pi-board", { activity: "edit core.mjs", startedAt: 7 }),
+		undefined,
+	];
+	assert.deepEqual(core.activeTickets(children, STATUS), [
+		{ number: "08", activity: "read a.ts", startedAt: 1 },
+		{ number: "15", activity: "edit core.mjs", startedAt: 7 },
+	], "running children only, one line per ticket (the latest child), numbered as the ticket files write it, in ticket order");
+});
+
+test("board: the progress line carries done of total, ready, needs you and live's ETA", () => {
+	const [line] = core.boardLines({ status: STATUS, tickets: [], now: 0 }, 120, plain);
+	assert.equal(line, "grind graph-engineering · 12/18 done · 3 ready · 1 needs you · ETA ~42 min");
+	const eta = (e) => core.boardLines({ status: { ...STATUS, eta: e }, tickets: [], now: 0 }, 120, plain)[0].split(" · ").at(-1);
+	const ready = (n) => core.boardLines({ status: { ...STATUS, counts: { ...STATUS.counts, ready: n } }, tickets: [], now: 0 }, 120, plain)[0].split(" · ")[2];
+	assert.equal(ready(0), "0 ready", "status --json's ready count as is: grind.sh selftest E checks it counts only buildable tickets");
+	assert.equal(eta({ left: 5, recent: 1, minutes: null }), "ETA unknown");
+	assert.equal(eta({ left: 0, recent: 3, minutes: null }), "no buildable ticket left");
+	assert.deepEqual(core.boardLines({ feature: "feat", tickets: [], now: 0 }, 80, plain), ["grind feat · reading status…"], "before the first status answers");
+	assert.deepEqual(core.boardLines({ feature: "feat", error: "status.ts: boom\nmore", tickets: [], now: 0 }, 80, plain), ["grind feat · status failed: status.ts: boom"]);
+	assert.deepEqual(core.boardLines({ status: STATUS, error: "boom", tickets: [], now: 0 }, 80, plain), ["grind graph-engineering · status failed: boom"], "a failed reread shows instead of the last counts and ETA");
+	const crash = "node:fs:441\n    return binding.readFileUtf8(path);\n                   ^\n\nError: EACCES: permission denied, open '/p/issues/09-t.md'\n    at readFileSync (node:fs:441:20)";
+	assert.deepEqual(core.boardLines({ feature: "feat", error: crash, tickets: [], now: 0 }, 200, plain), ["grind feat · status failed: Error: EACCES: permission denied, open '/p/issues/09-t.md'"], "a Node crash shows its error line, not the source line above it");
+	assert.equal(core.inProgress(STATUS), true);
+	assert.equal(core.inProgress({ ...STATUS, tickets: STATUS.tickets.slice(1) }), false);
+	assert.equal(core.inProgress(undefined), false);
+	const painted = core.boardLines({ status: STATUS, tickets: [], now: 0 }, 120, (c, t) => `<${c}>${t}</${c}>`)[0];
+	assert.match(painted, /<dim> · <\/dim><warning>1 needs you<\/warning>/, "the count that needs the user stands out, its separator stays dim");
+	assert.match(core.boardLines({ status: { ...STATUS, counts: { ...STATUS.counts, needsHuman: 0 } }, tickets: [], now: 0 }, 120, (c, t) => `<${c}>${t}</${c}>`)[0], /<dim> · <\/dim><dim>0 need you<\/dim>/);
+});
+
+test("board: one line per active ticket with a spinner that moves each second", () => {
+	const tickets = [{ number: "08", activity: "read a.ts", startedAt: 0 }];
+	const at = (now) => core.boardLines({ status: STATUS, tickets, now }, 120, plain)[1];
+	assert.equal(at(65_000), "⠴ 08 · 1m 5s · read a.ts");
+	assert.notEqual(at(65_000)[0], at(66_000)[0], "the frame follows the clock");
+	assert.equal(at(65_999)[0], at(65_000)[0], "one frame per second");
+	assert.equal(core.boardLines({ status: STATUS, tickets: [{ number: "09", startedAt: 0 }], now: 0 }, 120, plain)[1], "⠋ 09 · 0s · starting…");
+});
+
+test("board: six lines at most, +N more past five active tickets", () => {
+	const many = (n) => Array.from({ length: n }, (_, i) => ({ number: String(i + 1).padStart(2, "0"), activity: "bash: x", startedAt: 0 }));
+	const lines = (n) => core.boardLines({ status: STATUS, tickets: many(n), now: 0 }, 100, plain);
+	assert.equal(lines(0).length, 1);
+	assert.equal(lines(5).length, 6);
+	assert.equal(lines(5).at(-1), "⠋ 05 · 0s · bash: x");
+	assert.equal(lines(6).length, 6);
+	assert.deepEqual(lines(6).slice(4), ["⠋ 04 · 0s · bash: x", "  +2 more"]);
+	assert.equal(lines(8).at(-1), "  +4 more");
+});
+
+test("board: every line fits narrow and wide widths, the least needed part goes first", () => {
+	const tickets = [{ number: "15", activity: `bash: ${"x".repeat(200)} 漢字漢字`, startedAt: 0 }, ...Array.from({ length: 7 }, (_, i) => ({ number: String(i), activity: "漢字".repeat(60), startedAt: 0 }))]; // allow-lang: test data, wide characters
+	for (let width = 0; width <= 220; width++) {
+		const out = core.boardLines({ status: STATUS, tickets, now: 3_725_000 }, width, plain);
+		assert.ok(out.length <= 6);
+		for (const line of out) assert.ok(core.cellWidth(line) <= width, `width ${width}: ${JSON.stringify(line)} is ${core.cellWidth(line)} cells`);
+	}
+	const at = (w) => core.boardLines({ status: STATUS, tickets: tickets.slice(0, 1), now: 3_725_000 }, w, plain);
+	assert.equal(at(60)[0], "grind · 12/18 done · 3 ready · 1 needs you · ETA ~42 min", "the feature name goes first");
+	assert.equal(at(40)[0], "grind · 12/18 done · 1 needs you", "then the ETA, then ready");
+	assert.equal(at(20)[0], "grind · 12/18 done");
+	assert.equal(at(12)[0], "grind · 12/…");
+	assert.equal(at(40)[1], `⠴ 15 · 1h 2m · bash: ${"x".repeat(18)}…`);
+	assert.equal(at(14)[1], "⠴ 15 · bash: …", "the elapsed time goes before the activity");
+	assert.equal(core.cellWidth("漢字a\u0301"), 5, "wide CJK and combining marks"); // allow-lang: test data, wide characters
+	const painted = core.boardLines({ status: STATUS, tickets: tickets.slice(0, 1), now: 0 }, 30, (c, t) => `<${c}>${t}</${c}>`);
+	assert.ok(painted.every((l) => core.cellWidth(l.replace(/<\/?\w+>/g, "")) <= 30), "colour wraps the fitted text, never adds cells");
+});
+
+test("subagent live view: every row fits one line at any width, cut with an ellipsis like the Board", () => {
+	const wide = "漢字".repeat(40); // allow-lang: test data, wide characters
+	const tasks = [{ task: `script:child review ${wide}\nmore` }, { agent: "implementer" }, { task: "x".repeat(90) }, { task: "queued one" }];
+	const details = {
+		running: true,
+		results: [
+			{ activity: `bash: sleep 45 && echo ${wide}`, toolUses: 1, contextTokens: 12_400, startedAt: 0 },
+			{ toolUses: 0, startedAt: 0 },
+			{ failed: true, errorMessage: `403 balance\n${"y".repeat(200)}`, toolUses: 2, startedAt: 0, endedAt: 3_000 },
+			undefined,
+		],
+	};
+	const done = { running: false, results: [{ toolUses: 1, contextTokens: 110, startedAt: 0, endedAt: 49_000 }] };
+	const call = (args, w) => core.liveCallLine(args, w, plain);
+	for (let width = 0; width <= 220; width++) {
+		const lines = [...core.liveLines(details, tasks, width, plain, 65_000), ...core.liveLines(done, [], width, plain), call({ tasks }, width), call({ agent: "implementer", task: `${wide} ${"z".repeat(100)}` }, width)];
+		assert.equal(lines.length, 9, `width ${width}: two lines per running child, one per ended or queued child, one call line each`);
+		for (const line of lines) assert.ok(!line.includes("\n") && core.cellWidth(line) <= width, `width ${width}: ${JSON.stringify(line)} is ${core.cellWidth(line)} cells`);
+	}
+	const at = (w) => core.liveLines(details, tasks, w, plain, 65_000);
+	assert.deepEqual(at(56), [
+		"  ⎿  1. script:child revi… · bash: sleep 45 && echo 漢…", // allow-lang: test data, wide characters; the next one needs 2 cells, 1 is left
+		"     1 tool use · 12k tokens · 1m 5s",
+		"  ⎿  2. implementer · starting…",
+		"     0 tool uses · 0 tokens · 1m 5s",
+		`  ⎿  3. ${"x".repeat(17)}… · Failed: 403 balance ${"y".repeat(6)}…`,
+		"  ⎿  4. queued one · queued",
+	], "the label takes at most a third of the width, the rest goes to the activity");
+	assert.equal(at(200)[0], `  ⎿  1. script:child review ${"漢字".repeat(4)}漢… · bash: sleep 45 && echo ${"漢字".repeat(31)}漢…`, "a wide terminal keeps the 40-cell label, counted in cells"); // allow-lang: test data, wide characters
+	assert.deepEqual(core.liveLines(done, [], 41, plain), ["  ⎿  Done (1 tool use · 110 tokens · 49s)"]);
+	assert.deepEqual(core.liveLines(done, [], 30, plain), ["  ⎿  Done (1 tool use · 110 t…"]);
+	assert.equal(call({ agent: "implementer", task: "look around\nmore" }, 200), "Subagent(implementer) look around");
+	assert.equal(call({ chain: [{}, {}] }, 200), "Subagent(chain · 2)");
+	assert.equal(call({ task: "z".repeat(100) }, 30), `Subagent(pi) ${"z".repeat(16)}…`);
+	const painted = core.liveLines(details, tasks, 56, (c, t) => `<${c}>${t}</${c}>`, 65_000);
+	assert.ok(painted.every((l) => core.cellWidth(l.replace(/<\/?\w+>/g, "")) <= 56), "colour wraps the fitted text, never adds cells");
+	assert.match(painted[0], /<accent>1\. script:child revi… · <\/accent>bash: /);
+	assert.match(painted[1], /^     <dim>1 tool use/);
+});
+
+test("board: /lockin board toggles, other args unchanged", () => {
+	assert.deepEqual(core.parseLockinArgs("board"), { action: "board" });
+	assert.deepEqual(core.parseLockinArgs(" Board "), { action: "board" });
+	assert.deepEqual(core.parseLockinArgs("board the train"), { action: "on", task: "board the train" });
 });

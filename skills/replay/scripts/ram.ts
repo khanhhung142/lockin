@@ -191,10 +191,9 @@ export function report(samples: Sample[], since: string): string {
 }
 
 function notify(text: string) {
-	const ts = path.join(HOME, ".agents/hooks/notify.ts"), py = path.join(HOME, ".agents/hooks/notify.py");
-	const [cmd, file] = fs.existsSync(ts) ? ["node", ts] : fs.existsSync(py) ? ["python3", py] : [];
-	if (!cmd) return console.error("ram: no ~/.agents/hooks/notify.ts or notify.py; report printed only");
-	spawnSync(cmd, [file!, "say", "ram"], { input: text, stdio: ["pipe", "inherit", "inherit"] });
+	const ts = path.join(HOME, ".agents/hooks/notify.ts");
+	if (!fs.existsSync(ts)) return console.error("ram: no ~/.agents/hooks/notify.ts; report printed only");
+	spawnSync("node", [ts, "say", "ram"], { input: text, stdio: ["pipe", "inherit", "inherit"] });
 }
 
 function plist(label: string, args: string[], when: string, log: string): string {

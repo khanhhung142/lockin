@@ -12,7 +12,8 @@ Issues and specs for this repo live as markdown files in `.scratch/`.
 
 ## When a skill says "publish to the issue tracker"
 
-Create a new file under `.scratch/<feature-slug>/` (creating the directory if needed).
+Create a new file under `.scratch/<feature-slug>/`.
+Create a missing directory with `~/.claude/skills/grind/grind.sh init .scratch/<feature-slug>`, which opts it into Link IDs from its first line.
 
 ## When a skill says "fetch the relevant ticket"
 

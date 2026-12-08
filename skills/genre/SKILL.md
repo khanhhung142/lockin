@@ -59,6 +59,10 @@ Route the task to one playbook, log the use, then run its steps as a checklist.
   Technical questions get decided, logged as one line `question - decision - why` in `.scratch/<feature>/DECISIONS.md`, and work continues.
   While a business question waits, keep working on everything it does not block.
   Ask in the plain format of the `tactics` skill: a numbered question per line, the recommendation on the next line after `->`, and "ok" accepts them all.
+  Before recommending, run `node ~/.claude/skills/lore/scripts/precedent.ts <two or three distinctive words>` and show the lines it prints (at most three) under the recommendation as `precedent: <line>`; a Precedent never answers for the user, so the question is still asked.
+  A recommendation that contradicts a Precedent you show ends with `reverses Q:<feature>#<n>` on its `->` line, so "ok" never reverses an earlier answer silently.
+  Record each business answer the moment it arrives in the task's `.scratch/<slug>/QUESTIONS.md` (the same dir as its DECISIONS.md; create a missing one with `~/.claude/skills/grind/grind.sh init .scratch/<slug>`, which opts it into Link IDs), as a numbered item `<n>. <question>` with the answer on the next line, indented, as `-> <YYYY-MM-DD>: <answer>`, so it becomes a Precedent for later questions.
+  An answer that contradicts a Precedent is a Reversal: add `reverses Q:<feature>#<n>` to its answer line, run `node ~/.claude/skills/lore/scripts/precedent.ts deps Q:<feature>#<n>`, list every record it prints on a `dependents:` line of the item, then ask the user about each dependent, one numbered question each (keep it, or what changes), and write each answer beside its ID (`~/.claude/skills/grind/SKILL.md`, "Reversal").
 - **Reversible work proceeds** without asking: local commits, worktrees, scratch files, targeted tests, local stacks, reading anything.
   **Irreversible work waits for the user's explicit go**: push, opening or merging an MR, force-push, deploy, data deletion, and messaging people (chat, tickets, email, MR comments).
   "Keep going" or "going to bed" keeps reversible work moving; it never grants an irreversible action.
@@ -78,6 +82,7 @@ Route the task to one playbook, log the use, then run its steps as a checklist.
 - **Long commands run detached.** Anything that can pass 10 minutes (a full suite, a benchmark, a stack launch on a loaded host) starts as `nohup <cmd> > <log> 2>&1 &` and you poll the log in short calls; a tool timeout kills a blocking call mid-run and leaves half-cleaned state (a killed harness run left 2.6 GB that filled the next run's database).
 - **Infra** comes from `~/shared-infra` with the project's own database or prefix; any container you start follows the naming and label rules in `~/shared-infra/DOCKER_RULES.md`, and code-tier ones are removed when the run ends.
 - **Numbers** need a probe command, a baseline measured first, and an explanation of what limits them (`~/.claude/skills/grind/references/perf-gate.md`).
+- **Matchers and parsers** of what people or agents wrote (commands, session logs, records, user config) are measured on the real input against the old code, every changed verdict listed (`~/.claude/skills/grind/references/corpus-gate.md`), not only on cases made up for the tests.
 - **Root causes.** Fix at the first place the system went wrong; a guard is a fix only when the state it handles is legitimate.
 - **Candor.** When asked whether to do something, give the real judgment, including "no, this does not earn its place".
 

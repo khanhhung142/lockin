@@ -8,7 +8,7 @@
 # order), migrations edited in place (an environment that already ran them misses the edit), and the diff of config
 # templates and examples (new, renamed, removed keys). --sql writes every added migration into one file, repo by repo.
 # Refs are read as given; pass origin/<branch> after a fetch for what the remote holds.
-# Hung asked "gom tất cả sql thành 1 file" in run after run, built by hand each time (retro 2026-12-06).
+# The user asked for "all the SQL in one file" in run after run, built by hand each time (retro 2026-12-06).
 set -euo pipefail
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 

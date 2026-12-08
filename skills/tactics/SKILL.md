@@ -18,7 +18,8 @@ Keep a round short and plain:
 1. <question in one sentence>?
 -> <recommended answer>
 2. <question>: A / B / C?
--> B, <reason in a few words>
+-> B, <reason in a few words>; reverses Q:billing#2
+   precedent: 2026-01-05 Q:billing#2 ~/<project>/.scratch/billing/QUESTIONS.md:4 - A, keep it simple
 
 Reply "ok" to take every recommendation, or name the numbers to change.
 ```
@@ -27,6 +28,13 @@ Reply "ok" to take every recommendation, or name the numbers to change.
 - Add one sentence of context only when the question cannot be understood without it.
 - No emoji, headings, separators or bold titles per question.
 - List options inline only when the choice is between named options.
+- Before recommending, search the user's earlier answers: `node ~/.claude/skills/lore/scripts/precedent.ts <two or three distinctive words>`.
+  Show each line it prints (at most three) under the recommendation as `precedent: <line>`, and show nothing when it prints nothing.
+  A Precedent informs the recommendation and never answers for the user: the question is still asked, even when a Precedent matches it exactly.
+- A recommendation that contradicts a Precedent you show ends with `reverses Q:<feature>#<n>` on its `->` line, so "ok" never reverses an earlier answer silently.
+- Before the first line you write to a feature's `QUESTIONS.md`, create a missing feature dir with `~/.claude/skills/grind/grind.sh init .scratch/<feature>`, so it is opted into Link IDs and `grind.sh check` checks its Reversals.
+- When an answer contradicts a Precedent, it is a Reversal: record it in the feature's `QUESTIONS.md` with `reverses Q:<feature>#<n>`, run `node ~/.claude/skills/lore/scripts/precedent.ts deps Q:<feature>#<n>`, and list every record it prints on the item's `dependents:` line (form in `~/.claude/skills/grind/SKILL.md`, "Reversal").
+  Ask about each dependent in the next round, one numbered question each (keep it, or what changes), and write each answer beside its ID.
 
 Each answer can open or close other decisions; recompute what is askable and ask the next round.
 

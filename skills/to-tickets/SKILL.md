@@ -35,6 +35,7 @@ Break the work into **tracer bullet** tickets.
 - Each slice cuts a narrow but COMPLETE path through every layer (schema, API, UI, tests): vertical, NOT a horizontal slice of one layer
 - A completed slice is demoable or verifiable on its own
 - A slice that adds or changes a user path has an acceptance box naming the journey it adds or updates and the end state it asserts (`~/.claude/skills/scout/references/journeys.md`); a journey in another repo is that repo's own ticket, blocked by this one; a project without journeys yet gets no such boxes
+- A slice whose code decides something from input written outside its tests (commands agents ran, session or hook logs, hand-written records, config the user edits) has the corpus acceptance box from `~/.claude/skills/grind/references/corpus-gate.md`, measured on the real input, not on examples made up for the tests
 - Each slice is sized to fit in a single fresh context window
 - Any prefactoring should be done first
 
@@ -74,6 +75,8 @@ Publish the approved tickets.
 **How** depends on the tracker `/warmup` configured; the tickets are the same either way, only the shape of the blocking edges changes:
 
 - **Local files** → write one file per ticket under `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, numbered from `01` in dependency order (blockers first).
+  Create a missing feature dir first with `~/.claude/skills/grind/grind.sh init .scratch/<feature-slug>`: `grind.sh new` refuses a dir that does not exist.
+  Create each file with `~/.claude/skills/grind/grind.sh new .scratch/<feature-slug> <slug>` (in dependency order it numbers them the same), then write the ticket into the path it prints: the first one opts the feature dir into Link IDs when its records already pass the link check (grind `SKILL.md`, "Link IDs").
   Each file's "Blocked by" lists the numbers/titles it depends on.
   Use the per-ticket file template below: one ticket per file, never a single combined file.
 - **A real issue tracker (GitHub, Linear, …)** → publish one issue per ticket in dependency order (blockers first) so each ticket's blocking edges can reference real identifiers.

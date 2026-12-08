@@ -7,7 +7,12 @@
 #
 # usage:
 #   grind.sh status   <feature-dir>          progress table + summary + frontier
-#   grind.sh frontier <feature-dir>          ready ticket numbers (blockers all done), one per line
+#   grind.sh status   --json <feature-dir>   (or <feature-dir> --json) the same as JSON: feature, tickets (number, status, repo, blockers),
+#                                            counts (done, total, ready, blocked, needsHuman), frontier, eta (left, recent,
+#                                            minutes: live's ETA, null while unknown; next: epoch second it next
+#                                            changes with time alone, or null)
+#   grind.sh frontier <feature-dir>          ready ticket numbers (buildable: not done, needs-human, needs-triage,
+#                                            wontfix or cancelled; blockers all done), one per line
 #   grind.sh set      <ticket-file> <status> stamp the Status line (done refuses an open "- [ ]" box or a ticked one without Proof)
 #   grind.sh tick     <ticket-file> <n> <proof> tick acceptance box n (1-based, file order) and put "  Proof: <proof>" under it
 #   grind.sh tick     <ticket-file> --from-evidence  tick each row "<n>\t<proof>" of evidence/<NN>/acceptance.tsv (the
@@ -17,9 +22,17 @@
 #                                            with no <cmd>, the lines of evidence/<NN>/tests.sh (blank and # lines skipped);
 #                                            skips journeys.sh commands (journeys run once, at the final gates' last step)
 #   grind.sh new      <feature-dir> <slug>   file a ticket at the next free number, atomically (another session may file
-#                                            in the same dir at once); prints the new file's path
+#                                            in the same dir at once); prints the new file's path; the first ticket opts
+#                                            the dir into Link IDs when its records already pass the link check
+#   grind.sh init     <feature-dir>          create a feature dir opted into Link IDs (tactics, to-spec and genre call it
+#                                            before writing the dir's first line); an existing dir only with no ticket
+#                                            and records that pass the link check
 #   grind.sh reviewed <feature-dir> "<## Wave heading>" <report|"skip: why">  record a wave's review on the ledger
 #                                            outside the feature dir; set done refuses while a wave before the newest has none
+#   grind.sh gate     <feature-dir> <gate> <artifact|"skip: why">  record a final gate (review coverage verify fixwave
+#                                            suite deploy journeys replay, in that order; an earlier one missing refuses,
+#                                            naming the one due; recording one again clears every later one) beside the ledger
+#   grind.sh gate     <feature-dir>          the gates recorded (artifact or skip reason), and the next due; read-only
 #   grind.sh evidence <feature-dir> <dest> <file>...  copy wave-review evidence into <feature-dir>/evidence/<dest>/,
 #                                            the hidden review's paths cut from text files; prints each path to cite
 #   grind.sh repos    <feature-dir>          repos the tickets touch (multi-repo projects)
@@ -27,18 +40,27 @@
 #                                            each busy worktree's branch and last commit, the Mac's sleep periods since the
 #                                            oldest of them started (macOS), pi subagent sessions written in the last 2 h
 #                                            with their last tool call, ticket counts, a rough ETA
-#   grind.sh finish   <feature-dir> [branch] remove the integration worktree(s) (branch feature/<feature> or <feature>,
-#                                            or the one named) and done tickets' worktrees, when clean and idle; branches stay
+#   grind.sh finish   <feature-dir> [branch] refuse while a final gate is missing; then remove the integration
+#                                            worktree(s) (branch feature/<feature> or <feature>, or the one named) and
+#                                            done tickets' worktrees, when clean and idle; branches stay
 #   grind.sh reread   <feature-dir>          record the lockin commit as loaded, after re-reading the pack files status,
 #                                            frontier and set name in a NOTICE (pi loads skills once per session)
 #   grind.sh metrics  <feature-dir>... | --all <project-dir>  gate metrics per feature (tickets, done, fix rounds,
-#                                            rechecks, flaky, waves, review findings, spar, questions) and totals; read-only
+#                                            rechecks, flaky, waves, review findings, spar, questions) and totals; read-only;
+#                                            from a feature's Event log also refusals per gate and wall time per done ticket
+# Every command but the read-only ones (READ_ONLY at the bottom) appends one line to the Event log (see `logged`),
+# refusals and usage errors included.
 #   grind.sh selftest                        exercise the commands on temp git repos (both feature dir layouts)
 #   grind.sh check    <feature-dir>          fail unless every ticket names exactly one existing repo,
 #                                            or when a feature-dir file mentions the hidden wave review,
 #                                            or a DECISIONS.md follow-up has no route ("-> ticket NN", POLISH N, QUESTIONS N, docs sync),
 #                                            or a route to POLISH N (DECISIONS, QUESTIONS answers) lands on an item not carrying it,
-#                                            or two tickets share a number
+#                                            or two tickets share a number,
+#                                            or (a dir with the .link-ids marker `init` or `new` writes) a top-level
+#                                            DECISIONS.md bullet or numbered item lacks its T:<feature>#<NN>, a Q:/T: link is
+#                                            malformed, or a code fence is unclosed,
+#                                            or a QUESTIONS.md Reversal ("reverses Q:<feature>#<n>") omits a record
+#                                            `precedent.ts deps` reports for that question that existed before it
 # set ... done also removes the ticket's worktree <project>/.worktrees/[<repo>/]<feature>-<NN>-* once it is clean and its
 # commits are on another branch (the branch stays).
 # Multi-repo projects (project folder is not a git repo): each ticket has a
@@ -62,21 +84,80 @@ leaks(){ grep -rIniE 'wave[- ]?review' "$1" 2>/dev/null || true; }
 pack_leaks(){ local d; d=$(dirname "$0")
   grep -HniE 'wave[- ]?review' "$d/../../agents/implementer.md" "$d/references/implementer-brief.md" "$d/references/ui-gate.md" \
     "$d/../scout/references/journeys.md" 2>/dev/null || true; }
-# An implementer logs what its unit leaves to others as "<id> - follow-up for <repo|Hung|docs>: <what>"; left
-# unrouted, consumers built on the old contract (agency-itoken: five follow-ups, four ticketed waves later, retro 2026-11-28).
+# An implementer logs what its unit leaves to others as "<id> - follow-up for <repo|the user|docs>: <what>"; left
+# unrouted, consumers built on the old contract (one run: five follow-ups, four ticketed waves later, retro 2026-11-28).
 # Older wordings ("found, not fixed", "note, not built") count too; "no contract follow-up" does not (retro 2026-11-29).
 followups(){ [ -f "$1/DECISIONS.md" ] && grep -nIiE 'follow-up for|found[^,]*, not fixed|note, not built' "$1/DECISIONS.md" \
   | grep -viE -- '-> *(ticket [0-9]+|POLISH [0-9]+|QUESTIONS [0-9]+|docs sync)' || true; }
-# Each wave's review goes on a ledger outside the feature dir (wave-review.md, Secrecy); set done refuses while a wave
-# before the newest has none. customer-wallet ran waves 14-28 unreviewed, the third run to drift so (retro 2026-12-05).
-ledger_of(){ local fd; fd=$(cd "$1" && pwd -P); echo "$(dirname "$fd")/.wave-review/$(basename "$fd")/LEDGER"; }
+# The run's records that implementers must not read (wave reviews, LEDGER, GATES.tsv, EVENTS.tsv) sit outside the
+# feature dir, in <home>/.scratch/.wave-review/<feature>/, home being the checkout that owns .worktrees/.
+# A feature dir tracked inside the integration worktree once kept them inside that worktree: finish refused it for
+# untracked files, or, with them git-ignored, removing it deleted the Event log and the gate list.
+# A run started before that moves its records out the first time it names the dir, merged into the records already
+# there: one run wrote its wave reports to the main checkout while its LEDGER stayed in the worktree, so set done
+# refused every reviewed wave and finish would have deleted the LEDGER.
+ledger_dir(){ local fd p new old; fd=$(cd "$1" && pwd -P); p=$(dirname "$fd")
+  new="$(home_of "$fd")/$(basename "$p")/.wave-review/$(basename "$fd")"; old="$p/.wave-review/$(basename "$fd")"
+  if [ "$old" != "$new" ] && [ -d "$old" ]; then merge_ledger "$old" "$new" >/dev/null 2>&1 || true; fi
+  echo "$new"; }
+# Move the old ledger dir's files into the new one: a file only there moves; a record file (LEDGER, GATES.tsv,
+# EVENTS.tsv) gains the old lines it lacks, old ones first (they predate the move), paths into the old dir pointed at
+# the new one; a report both hold that differs stays as <name>.from-worktree. Each old file goes only once it landed, so
+# an interrupted merge reruns with the next command and adds no duplicate line. Commands run at once (a wave's
+# implementers) merge under a mkdir lock, treated as stale after about 2 s.
+merge_ledger(){ local o=$1 n=$2 r f lock=$2.merging i
+  mkdir -p "$(dirname "$n")"
+  for i in $(seq 40); do mkdir "$lock" 2>/dev/null && break; sleep 0.05; done
+  if [ -d "$o" ]; then mkdir -p "$n"
+    (cd "$o" && find . -type f) | while IFS= read -r r; do r=${r#./}; f=$n/$r
+      case $r in
+        LEDGER|GATES.tsv|EVENTS.tsv) [ -e "$f" ] || : > "$f"
+          O="$o/" N="$n/" awk 'function fix(s,  o, out, i) { o = ENVIRON["O"]; out = ""
+              while ((i = index(s, o)) > 0) { out = out substr(s, 1, i - 1) ENVIRON["N"]; s = substr(s, i + length(o)) } return out s }
+            { $0 = fix($0) } !seen[$0]++' "$o/$r" "$f" > "$f.tmp" && mv "$f.tmp" "$f" && rm "$o/$r" ;;
+        *) if [ ! -e "$f" ]; then mkdir -p "$(dirname "$f")" && mv "$o/$r" "$f"
+           elif cmp -s "$o/$r" "$f"; then rm "$o/$r"
+           else mv "$o/$r" "$f.from-worktree"; fi ;;
+      esac
+    done
+    find "$o" -depth -type d -empty -delete; rmdir "$(dirname "$o")" 2>/dev/null || true  # .wave-review, once no feature's records are left
+  fi
+  rmdir "$lock" 2>/dev/null || true; }
+# Each wave's review goes on the ledger (wave-review.md, Secrecy); set done refuses while a wave before the newest has
+# none. One run ran waves 14-28 unreviewed, the third run to drift so (retro 2026-12-05).
+ledger_of(){ echo "$(ledger_dir "$1")/LEDGER"; }
 unreviewed(){ local w="$1/WAVES.md" l; [ -f "$w" ] || return 0; l=$(ledger_of "$1")
   grep -E '^## Wave' "$w" | sed '$d' | awk -v l="$l" 'BEGIN{FS="\t"; while ((getline x < l) > 0) { split(x, a, "\t"); r[a[1]]=1 }} !($0 in r)'; }
 UNREVIEWED_FIX='Review each listed wave (references/wave-review.md), then record it: grind.sh reviewed <feature-dir> "<heading, as in WAVES.md>" <report path>; a wave no user or caller can observe records "skip: <reason>".'
 
 # A route must land on what carries it: POLISH.md renumbered mid-run sent six follow-ups and two answers to unrelated,
-# finished items, so nobody built them (customer-wallet, retro 2026-12-05). polish_routes.py lists each miss.
-misroutes(){ python3 "$(dirname "$0")/polish_routes.py" "$1" || true; }
+# finished items, so nobody built them (retro 2026-12-05). polish_routes.ts lists each miss.
+misroutes(){ node "$(dirname "$0")/polish_routes.ts" "$1" || true; }
+# Link IDs let scripts follow references between records that lived only as prose (question numbers, tickets).
+# A dir opts in through this marker, which `init` writes when a skill creates a feature dir (tactics, to-spec,
+# genre) and `new` with a dir's first ticket, while the dir's records already pass links.ts: tactics records answers
+# before any ticket exists, and a dir from before Link IDs, whose old lines would fail check on every line (a multi-repo
+# run cannot start while check fails), stays out. links.ts lists each malformed or missing link.
+LINK_MARKER=.link-ids
+# A node checker's report (exit 1 with one line per problem); one failing without a report (a crash) is reported with its
+# error, so check never passes on a checker that did not run. Its warnings go to stderr as they came.
+checker_report(){ local c=0 out e; e=$(mktemp); out=$(node "$@" 2>"$e") || c=$?
+  if [ "$c" = 0 ] || { [ "$c" = 1 ] && [ -n "$out" ]; }; then cat "$e" >&2; [ -z "$out" ] || echo "$out"
+  else echo "$(basename "$1") ${*:2} failed (exit $c) without a report: $(grep -m1 -E 'Error' "$e" || head -1 "$e")"; fi
+  rm -f "$e"; }
+bad_links(){ [ -f "$1/$LINK_MARKER" ] || return 0; checker_report "$(dirname "$0")/links.ts" "$1"; }
+has_tickets(){ ls "$(issues_dir "$1")" 2>/dev/null | grep -qE '^[0-9]+-.*\.md$'; }
+opt_in(){ [ ! -e "$1/$LINK_MARKER" ] && node "$(dirname "$0")/links.ts" "$1" >/dev/null 2>&1 || return 0
+  echo 'Link IDs on: DECISIONS.md lines start with T:<feature>#<NN>, citations use Q:<feature>#<n>; grind.sh check enforces them.' > "$1/$LINK_MARKER"; }
+LINKS_FIX='Start each top-level DECISIONS.md bullet with its ticket'"'"'s Link ID ("- T:<feature>#<NN> - <question> - <decision> - <why>"), cite an answer as Q:<feature>#<n> and a ticket as T:<feature>#<NN>; a commit sha or a session id may follow.'
+# Reversal: a QUESTIONS.md answer carrying `reverses Q:<feature>#<n>` (any case, optional colon or brackets) lists the
+# Link ID of every record `precedent.ts deps` reports for that question, so no record that relied on the old answer is
+# forgotten. Opted-in dirs only, as for Link IDs: a dir without the marker passes check as before. Node starts only for
+# a Reversal.
+bad_reversals(){ [ -f "$1/$LINK_MARKER" ] || return 0
+  grep -qiE 'reverses[[:space:]]*:?[[:space:]]*\[?[[:space:]]*Q:' "$1/QUESTIONS.md" 2>/dev/null || return 0
+  checker_report "$(dirname "$0")/../lore/scripts/precedent.ts" check "$1"; }
+REVERSAL_FIX='List each missing Link ID in the Reversal'"'"'s QUESTIONS.md item, with the user'"'"'s call on it ("dependents: T:<feature>#<NN> (keep), Q:<feature>#<n> (changes -> ticket NN)"); a question it cannot find is a typo in its Link ID.'
 MISROUTE_FIX='Point each line at the POLISH item that carries it, or append a new item for it ("<id> - <what, where, expected>"); a cross-reference adds "(also <id>)" to the item. Never renumber POLISH.md: routes cite its numbers.'
 FOLLOWUP_FIX='Route each line, then end it with the route: "-> ticket NN" (a contract change: a ticket in the repo that owns the contract, consumers blocked by it; another defect: a needs-triage ticket), "-> POLISH N", "-> QUESTIONS N" (a business call for the human) or "-> docs sync".'
 unproven(){ # ticked boxes whose block (box line to the next box, heading or blank line) has no Proof: line
@@ -87,13 +168,8 @@ unproven(){ # ticked boxes whose block (box line to the next box, heading or bla
     /^[[:space:]]+Proof:/ { proof=1 }
     END { flush() }' "$1"
 }
-blockers_of(){ # numbers on the Blocked by line; empty if None
-  local line; line=$(grep -iE '^\**Blocked by:' "$1" | head -1 || true)
-  echo "$line" | grep -qi none && return 0
-  echo "$line" | grep -oE '[0-9]+' || true
-}
 
-# pi loads skills once per session, so a 19 h orchestrator never saw the pack edits made mid-run (hanbubble v2, retro
+# pi loads skills once per session, so a 19 h orchestrator never saw the pack edits made mid-run (a 93-ticket run, retro
 # 2026-12-07). The feature dir keeps the lockin commit its run loaded; status, frontier and set name what changed since.
 LOCKIN_REPO=${GRIND_LOCKIN_REPO:-$(git -C "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" rev-parse --show-toplevel 2>/dev/null || true)}
 PACK_PATHS=(skills/grind agents skills/scout/references/journeys.md)
@@ -115,35 +191,17 @@ cmd_reread(){
   echo "$head" > "$1/.lockin-rev"; echo "recorded lockin $head as loaded"
 }
 
-cmd_status(){
-  local dir; dir=$(issues_dir "$1"); local done=0 total=0 fr
-  printf "%-4s %-16s %-24s %s\n" "NN" "STATUS" "REPO" "BLOCKED-BY"
-  for f in "$dir"/[0-9]*.md; do
-    [ -e "$f" ] || continue
-    total=$((total+1))
-    local n s b r; n=$(num_of "$f"); s=$(status_of "$f"); b=$(blockers_of "$f" | paste -sd, - ); r=$(repo_of "$f")
-    printf "%-4s %-16s %-24s %s\n" "$n" "$s" "${r:--}" "${b:-none}"
-    if is_done "$f"; then done=$((done+1)); fi
-  done
-  fr=$(cmd_frontier "$1" | paste -sd' ' -)
-  local ready; ready=$(cmd_frontier "$1" | grep -c . || true)
-  echo "---"
-  echo "done $done / $total   ready(frontier): ${fr:-none}   blocked: $((total-done-ready))"
-}
-
-cmd_frontier(){
-  local dir; dir=$(issues_dir "$1") done_nums=" "
-  for f in "$dir"/[0-9]*.md; do [ -e "$f" ] || continue; is_done "$f" && done_nums="$done_nums$(num_of "$f") "; done
-  for f in "$dir"/[0-9]*.md; do
-    [ -e "$f" ] || continue
-    is_done "$f" && continue
-    local ok=1
-    for b in $(blockers_of "$f"); do case "$done_nums" in *" $b "*) ;; *) ok=0 ;; esac; done
-    if [ "$ok" = 1 ]; then num_of "$f"; fi  # an && here returned 1 when the last ticket was blocked, failing status under set -e
-  done
-}
+# One TypeScript pass reads every ticket for status, frontier and status --json: the grep pipelines per field per
+# ticket took 5.8 s on a 93-ticket run, too slow for a script or the pi Board to poll.
+tickets(){ [ -d "${2:-}" ] || { echo "usage: grind.sh status [--json] <feature-dir> | frontier <feature-dir>" >&2; return 1; }
+  node "$(dirname "$0")/status.ts" "$1" "$2"; }
+# --json before or after the dir: written after it, the table once came back with exit 0
+cmd_status(){ local m=table; [ "${1:-}" != --json ] || { m=json; shift; }; [ "${2:-}" != --json ] || { m=json; set -- "$1"; }
+  [ $# = 1 ] || set -- ""; tickets "$m" "$1"; }
+cmd_frontier(){ tickets frontier "${1:-}"; }
 
 cmd_set(){
+  [ -f "${1:-}" ] && [ -n "${2:-}" ] || { echo "usage: grind.sh set <ticket-file> <status>" >&2; return 1; }
   local f=$1 st=$2 open bare leak
   leak=$(leaks "$(feature_of "$f")")
   if [ -n "$leak" ]; then
@@ -181,7 +239,7 @@ cmd_set(){
     echo "Tick each box the implementer's acceptance field proves (grind.sh tick <file> <n> <proof>), or set needs-human with what is left." >&2
     return 1
   fi
-  # done means the orchestrator reran the proof itself; implementers reported green tests that were red or never ran (Hung, 2026-12-02).
+  # done means the orchestrator reran the proof itself; implementers reported green tests that were red or never ran (the user, 2026-12-02).
   local rl; rl="$(feature_of "$f")/evidence/$(num_of "$f")/recheck.log"
   if echo "$st" | grep -qi done && ! { [ -f "$rl" ] && [ "$(tail -1 "$rl")" = "recheck: pass" ]; }; then
     echo "$(basename "$f"): not done, no passing recheck at $rl" >&2
@@ -212,7 +270,7 @@ cmd_set(){
 # and ran the disk under 1 GB, and the cleanup by name that followed removed another feature's worktrees (retro
 # 2026-12-04). Removed here, by the ticket's own name, once clean and merged elsewhere; the branch stays.
 # The root is home_of, as for live and finish: with project_of a feature dir inside a worktree found nothing, and 67
-# merged worktrees held 32 GB (hanbubble v2, retro 2026-12-07).
+# merged worktrees held 32 GB (a 93-ticket run, retro 2026-12-07).
 drop_worktrees(){
   local fd feat n proj repo w own why
   fd=$(feature_of "$1"); feat=$(basename "$fd"); n=$(num_of "$1"); proj=$(home_of "$fd"); repo=$(repo_of "$1")
@@ -228,10 +286,11 @@ drop_worktrees(){
 }
 
 # Next free number under a mkdir lock: two sessions filing at once each get their own (retro 2026-12-04: three clashes
-# in two days, customer-wallet 55 and 57, calls-archive 34).
+# in two days, across two runs).
 cmd_new(){
   local dir slug n f lock i=0; slug=${2:-}
-  echo "$slug" | grep -qE '^[a-z0-9][a-z0-9-]*$' && [ -d "${1:-}" ] || { echo "usage: grind.sh new <feature-dir> <slug> (lowercase, digits, dashes)" >&2; return 1; }
+  echo "$slug" | grep -qE '^[a-z0-9][a-z0-9-]*$' || { echo "usage: grind.sh new <feature-dir> <slug> (lowercase, digits, dashes)" >&2; return 1; }
+  [ -d "$1" ] || { echo "no feature dir $1: create it first (mkdir -p $1), then grind.sh new $1 $slug" >&2; return 1; }
   dir=$(issues_dir "$1"); ls "$dir"/[0-9]*.md >/dev/null 2>&1 || dir="$1/issues"
   mkdir -p "$dir"; lock="$dir/.new.lock"
   until mkdir "$lock" 2>/dev/null; do
@@ -241,14 +300,24 @@ cmd_new(){
   n=$( (ls "$dir" | grep -oE '^[0-9]+' || true) | sed 's/^0*//' | sort -n | tail -1); n=$(( ${n:-0} + 1 ))
   f="$dir/$(printf '%02d' "$n")-$slug.md"
   printf '# %02d: %s\n\n**Status:** needs-triage\n' "$n" "$slug" > "$f"
-  rmdir "$lock"; echo "$f"
+  rmdir "$lock"
+  [ "$n" != 1 ] || opt_in "$1"  # with the ticket filed, so a decision line without its ID keeps an older dir out
+  echo "$f"
+}
+
+# A skill creating a feature dir (tactics before its first QUESTIONS.md line, to-spec, genre) opts it into Link IDs
+# from its first line; an existing dir is opted in only while it has no ticket and its records pass links.ts.
+cmd_init(){
+  [ -n "${1:-}" ] && [ $# = 1 ] || { echo "usage: grind.sh init <feature-dir>" >&2; return 1; }
+  mkdir -p "$1"; has_tickets "$1" || opt_in "$1"
+  [ -e "$1/$LINK_MARKER" ] && echo "$1: Link IDs on" || echo "$1: Link IDs off (a dir from before them)"
 }
 
 dup_numbers(){ { ls "$(issues_dir "$1")" 2>/dev/null || true; } | { grep -E '^[0-9]+-.*\.md$' || true; } \
   | awk -F- '{n=$1+0; s[n]=s[n] " " $0; c[n]++} END{for (n in c) if (c[n]>1) print n ":" s[n]}'; }
 
 # The orchestrator retyped implementers' proofs and commands into its own scripts, and one slip dropped an ANDROID_HOME=
-# prefix for a false red (hanbubble v2, retro 2026-12-07); the implementer's evidence files are read as written.
+# prefix for a false red (a 93-ticket run, retro 2026-12-07); the implementer's evidence files are read as written.
 tick_from_evidence(){
   local f=$1 tsv n proof total bad
   tsv="$(feature_of "$f")/evidence/$(num_of "$f")/acceptance.tsv"
@@ -265,8 +334,8 @@ tick_from_evidence(){
 
 cmd_tick(){
   [ "${2:-}" = --from-evidence ] && { tick_from_evidence "$1"; return; }
-  local f=$1 n=$2; shift 2; local proof="$*"
-  [ -n "$proof" ] || { echo "usage: grind.sh tick <ticket-file> <n> <proof>" >&2; return 1; }
+  local f=${1:-} n=${2:-}; shift 2 2>/dev/null || shift $#; local proof="$*"
+  [ -f "$f" ] && [ -n "$proof" ] || { echo "usage: grind.sh tick <ticket-file> <n> <proof>" >&2; return 1; }
   local total; total=$(grep -cE "$BOX" "$f" || true)
   [ "$n" -ge 1 ] 2>/dev/null && [ "$n" -le "$total" ] || { echo "$(basename "$f"): box $n not found ($total boxes)" >&2; return 1; }
   local tmp; tmp=$(mktemp)
@@ -299,17 +368,21 @@ cmd_recheck(){
   # The verify skill's runners read the ticket's repo from its integration worktree, not the main checkout.
   [ -n "$r" ] && export "VERIFY_$(echo "$r" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Z0-9\n' '_')_DIR=$(cd "$dir" && pwd)"
   echo "# recheck $(date '+%Y-%m-%dT%H:%M:%S') $(git -C "$dir" rev-parse --abbrev-ref HEAD 2>/dev/null)@$(git -C "$dir" rev-parse --short HEAD 2>/dev/null) in $dir" >> "$log"
-  local guard=~/.agents/hooks/test_guard.py
+  # A missing guard once skipped the check silently; a rerun nobody guarded is no proof.
+  local guard=${GRIND_TEST_GUARD:-$HOME/.agents/hooks/test_guard.ts}
+  if [ ! -f "$guard" ]; then
+    echo "recheck: refused, no test guard at $guard (run ./install.sh in the lockin repo)" | tee -a "$log" >&2; return 1
+  fi
   for c in "$@"; do
-    # Journeys are the slowest check; a run proves them once, after Hung's go at the final gates (Hung, 2026-12-04).
+    # Journeys are the slowest check; a run proves them once, after the user's go at the final gates (the user, 2026-12-04).
     if echo "$c" | grep -q 'journeys\.sh'; then echo "skipped, journeys run at the final gates: $c" >> "$log"; continue; fi
     # The hook sees this command quoted, so it would miss a whole suite inside it.
-    if [ -f "$guard" ] && ! python3 "$guard" --check "$c" >/dev/null; then echo "recheck: refused" >> "$log"; return 1; fi
+    local g; if ! g=$(node "$guard" --check "$c"); then echo "recheck: refused" >> "$log"; echo "${g:-test guard refused: $c}" >&2; return 1; fi
     echo "\$ $c" >> "$log"
     # set -e must not stop the loop on a failing command
     code=0; (cd "$dir" && bash -c "$c") >> "$log" 2>&1 || code=$?
     echo "exit=$code" >> "$log"
-    if [ "$code" != 0 ]; then verdict=fail; echo "FAIL ($code): $c"; fi
+    if [ "$code" != 0 ]; then verdict=fail; echo "FAIL ($code): $c" >&2; fi  # on stderr, so the Event log keeps the reason
   done
   echo "recheck: $verdict" >> "$log"
   echo "recheck: $verdict ($log)"
@@ -377,40 +450,17 @@ print_sleeps(){ # <start> <file holding sleeps' output>
 }
 
 # pi subagents save their sessions under sessions/subagents/<parent session id>/<time>_<agent>-<rand>.jsonl; with
-# --no-session, 54 subagent-hours of one run left nothing to look at (retro 2026-12-07). One line per file written in
-# the last 2 h: agent, parent, age of its last entry, its last tool call.
+# --no-session, 54 subagent-hours of one run left nothing to look at (retro 2026-12-07). subagents.ts lists them.
 SUBAGENT_SESSIONS=${GRIND_SUBAGENT_SESSIONS:-$HOME/.pi/agent/sessions/subagents}
-subagents(){ [ -d "$SUBAGENT_SESSIONS" ] || return 0
-  find "$SUBAGENT_SESSIONS" -name '*.jsonl' -mmin -120 2>/dev/null | python3 -c '
-import json, os, re, sys, time
-from datetime import datetime
-rows = []
-for f in sys.stdin.read().split():
-    agent = re.sub(r"(-[0-9a-f]{8})?\.jsonl$", "", os.path.basename(f).split("_", 1)[-1])
-    last, tool = None, "-"
-    for line in open(f, errors="ignore"):
-        try:
-            o = json.loads(line)
-        except ValueError:
-            continue
-        last = o.get("timestamp", last)
-        for c in (o.get("message") or {}).get("content") or []:
-            if isinstance(c, dict) and c.get("type") == "toolCall":
-                a = c.get("arguments") or {}
-                a = a.get("command") if isinstance(a.get("command"), str) else json.dumps(a, ensure_ascii=False)
-                tool = c.get("name", "?") + ": " + " ".join(a.split())[:80]
-    age = int(time.time() - datetime.fromisoformat(last.replace("Z", "+00:00")).timestamp()) // 60 if last else "?"
-    rows.append((str(age), agent, os.path.basename(os.path.dirname(f))[:12], tool))
-for age, agent, parent, tool in sorted(rows, key=lambda r: int(r[0]) if r[0].isdigit() else 1e9):
-    print(f"{agent:<16} parent {parent:<12} last entry {age:>4} min ago  {tool}")
-'; }
+subagents(){ [ -d "$SUBAGENT_SESSIONS" ] || return 0; node "$(dirname "$0")/subagents.ts" "$SUBAGENT_SESSIONS"; }
 
 # "What is the grind doing / how long left" cost 39-66 tool calls per answer, six times in two weeks (retro 2026-12-06).
 cmd_live(){
   local fd proj wt hits now; fd=$(cd "$1" && pwd -P); proj=$(home_of "$fd"); wt="$proj/.worktrees/"; now=$(date +%s)
   hits=$(cwds | awk -v p="$wt" '{c=$0; sub(/^[0-9]+ /, "", c)} index(c,p)==1')
-  # pmset -g log takes ~15 s, so it reads in the background while the rest prints
-  local oldest start sl=""; oldest=$(printf '%s\n' "$hits" | while read -r pid _; do if [ -n "$pid" ]; then ps -o etime= -p "$pid" 2>/dev/null | xargs | secs; fi; done | sort -n | tail -1)
+  # pmset -g log takes ~15 s, so it reads in the background while the rest prints; || true because a process lsof
+  # listed may exit before ps reads it (grind.sh's own children when run from a worktree), which ended live here
+  local oldest start sl=""; oldest=$(printf '%s\n' "$hits" | while read -r pid _; do if [ -n "$pid" ]; then ps -o etime= -p "$pid" 2>/dev/null | xargs | secs || true; fi; done | sort -n | tail -1)
   if [ -n "$oldest" ] && command -v pmset >/dev/null; then
     start=$(date -r $((now - oldest)) '+%Y-%m-%d %H:%M:%S'); sl=$(mktemp); (pmset -g log 2>/dev/null | sleeps "$start" > "$sl") &
   fi
@@ -432,32 +482,78 @@ cmd_live(){
   local sa; sa=$(subagents); echo "${sa:-none}"
   if [ -n "$sl" ]; then wait; print_sleeps "$start" "$sl"; rm -f "$sl"; fi
   echo "== tickets"
-  local dir f n s; dir=$(issues_dir "$fd")
+  local dir f; dir=$(issues_dir "$fd")
   for f in "$dir"/[0-9]*.md; do [ -e "$f" ] && status_of "$f"; done | sort | uniq -c | sort -rn
   for f in "$dir"/[0-9]*.md; do [ -e "$f" ] && status_of "$f" | grep -qi human && echo "needs-human: $(basename "$f")"; done || true
-  # ETA from the pace of the last 24 h: each done ticket's last recheck time (recheck runs right before set done).
-  local first="" k=0 left=0 t
-  for f in "$dir"/[0-9]*.md; do
-    [ -e "$f" ] || continue; n=$(num_of "$f"); s=$(status_of "$f")
-    if is_done "$f"; then
-      t=$( (grep -h '^# recheck ' "$fd/evidence/$n/recheck.log" 2>/dev/null || true) | tail -1 | awk '{print $3}')  # older tickets have no log
-      t=$( [ -n "$t" ] && date -j -f %Y-%m-%dT%H:%M:%S "$t" +%s 2>/dev/null || true)
-      if [ -n "$t" ] && [ $((now - t)) -lt 86400 ]; then k=$((k + 1)); { [ -z "$first" ] || [ "$t" -lt "$first" ]; } && first=$t; fi
-    elif ! echo "$s" | grep -qiE 'human|triage|wontfix|won.t|cancel'; then left=$((left + 1)); fi
-  done
-  if [ "$left" = 0 ]; then echo "ETA: no buildable ticket left (final gates, or waiting on needs-human)"
-  elif [ "$k" -ge 2 ] && [ $((now - first)) -gt 0 ]; then
-    echo "ETA: ~$(( left * (now - first) / k / 60 )) min for $left buildable tickets at the last 24 h pace ($k done), final gates not included"
-  else echo "ETA: unknown, fewer than 2 tickets done in the last 24 h ($left buildable left)"; fi
+  node "$(dirname "$0")/status.ts" eta "$fd"   # one ETA rule with status --json, which the pi Board shows
 }
 
-# A finished run left feature/<feature> checked out in its integration worktree, so Hung could not check it out
-# in his own checkout (retro 2026-12-06). Removing a clean worktree loses nothing: the branch keeps every commit.
+# The end-of-run steps were prose, so their order depended on memory: a run ran the full suite before review and paid two
+# more hour-long suites for the fixes after it (retro log, 2026-12). Each step is recorded in this order, on a list
+# beside the ledger (outside the feature dir), and finish refuses while one is missing, so a run cannot end silently
+# incomplete.
+GATES=(review coverage verify fixwave suite deploy journeys replay)
+GATE_USE="usage: grind.sh gate <feature-dir> [<gate> <artifact path | \"skip: <reason>\">]; gates in order: ${GATES[*]}"
+gates_of(){ echo "$(ledger_dir "$1")/GATES.tsv"; }
+missing_gates(){ local f; f=$(gates_of "$1"); [ -f "$f" ] || { printf '%s\n' "${GATES[@]}"; return; }
+  awk -F'\t' -v gs="${GATES[*]}" '{ r[$1] = 1 } END { n = split(gs, a, " "); for (i = 1; i <= n; i++) if (!(a[i] in r)) print a[i] }' "$f"; }
+cmd_gate(){
+  local fd=${1:-} g=${2:-} a=${3:-} f x due="" from="" cleared
+  [ -d "$fd" ] || { echo "$GATE_USE" >&2; return 1; }
+  f=$(gates_of "$fd")
+  if [ -z "$g" ]; then  # gate <dir>: what is recorded, and what is due
+    for x in "${GATES[@]}"; do
+      due=$(awk -F'\t' -v g="$x" '$1 == g {print $2 "   " $3}' "$f" 2>/dev/null || true); printf '%-9s %s\n' "$x" "${due:--}"
+    done
+    due=$(missing_gates "$fd"); due=${due%%$'\n'*}
+    if [ -n "$due" ]; then echo "next due: $due"; else echo "all ${#GATES[@]} gates recorded"; fi
+    return 0
+  fi
+  [[ " ${GATES[*]} " == *" $g "* ]] || { echo "no gate '$g'; gates in order: ${GATES[*]}" >&2; return 1; }
+  [ -n "$a" ] || { echo "$GATE_USE" >&2; return 1; }
+  case "$a" in
+    skip:*[![:space:]]*) ;;
+    skip:*) echo "a skip needs its reason: \"skip: <reason>\"" >&2; return 1 ;;
+    *) [ -e "$a" ] || { echo "no artifact at $a (an existing path, or \"skip: <reason>\")" >&2; return 1; }
+       a="$(cd "$(dirname "$a")" && pwd -P)/$(basename "$a")" ;;
+  esac
+  due=$(missing_gates "$fd"); due=${due%%$'\n'*}
+  for x in "${GATES[@]}"; do
+    [ "$x" != "$g" ] || break
+    [ "$x" != "$due" ] || { echo "gate $g refused: $due is due first (gates in order: ${GATES[*]})" >&2; return 1; }
+  done
+  mkdir -p "$(dirname "$f")"
+  # recording a gate again (after the fix wave loops back) clears it and every later gate: they ran on the old code
+  for x in "${GATES[@]}"; do [ "$x" != "$g" ] && [ -z "$from" ] || from="$from $x "; done
+  cleared=$(awk -F'\t' -v later="$from" -v g="$g" '$1 != g && index(later, " " $1 " ") { printf "%s%s", s, $1; s = " " }' "$f" 2>/dev/null || true)
+  { awk -F'\t' -v later="$from" 'index(later, " " $1 " ") == 0' "$f" 2>/dev/null || true; printf '%s\t%s\t%s\n' "$g" "$(oneline "$a")" "$(date '+%Y-%m-%dT%H:%M')"; } > "$f.tmp"
+  mv "$f.tmp" "$f"; echo "recorded gate $g"
+  # on stderr, so the Event log names them: a silent clear left the run unsure why finish refused
+  [ -z "$cleared" ] || echo "cleared gates $cleared: recorded before $g, they ran on the old code; record them again in order" >&2
+}
+
+# A finished run left feature/<feature> checked out in its integration worktree, so the user could not check it out
+# in their own checkout (retro 2026-12-06). Removing a clean worktree loses nothing: the branch keeps every commit.
+# A kept worktree is a refusal: finish exits 1 and its reason goes to stderr, so the Event log records it.
 cmd_finish(){
+  [ -d "${1:-}" ] || { echo "usage: grind.sh finish <feature-dir> [branch]" >&2; return 1; }
+  local out miss; miss=$(missing_gates "$1" | paste -sd' ' -)
+  if [ -n "$miss" ]; then
+    echo "finish refused, final gates not recorded: $miss" >&2
+    echo "Record each final step as it ends (grind SKILL.md step 5): grind.sh gate <feature-dir> <gate> <artifact | \"skip: <reason>\">; grind.sh gate <feature-dir> shows the next due." >&2
+    return 1
+  fi
+  out=$(finish_worktrees "$@")
+  [ -z "$out" ] || printf '%s\n' "$out" | grep -v '^kept ' || true
+  ! printf '%s\n' "$out" | grep '^kept ' >&2
+}
+finish_worktrees(){
   local fd proj feat br repo top w b busy; fd=$(cd "$1" && pwd -P); proj=$(home_of "$fd"); feat=$(basename "$fd"); br=${2:-}
   for f in "$(issues_dir "$fd")"/[0-9]*.md; do [ -e "$f" ] && is_done "$f" && drop_worktrees "$f"; done
   busy=$(cwds | sed -E 's/^[0-9]+ //')
   { if git -C "$proj" rev-parse --show-toplevel >/dev/null 2>&1; then echo "$proj"; else cmd_repos "$fd" | sed "s|^|$proj/|"; fi; } | while read -r repo; do
+    # a ticket naming a missing repo (check reports it) once ended finish on git's error, before its list
+    git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 || { echo "skipped $repo: not a git repo (a ticket's Repo line names it; grind.sh check)"; continue; }
     git -C "$repo" worktree list --porcelain | awk '/^worktree /{w=substr($0,10)} /^branch /{print w "\t" substr($0,19)}' | while IFS=$'\t' read -r w b; do
       [ "$w" != "$(git -C "$repo" rev-parse --show-toplevel)" ] || continue  # never the main checkout
       if [ -n "$br" ]; then [ "$b" = "$br" ] || continue
@@ -471,7 +567,7 @@ cmd_finish(){
 }
 
 # Fix rounds and POLISH items cite evidence copied out of the hidden review; a log or stack trace copied as is carried
-# the review's path into the feature dir (customer-ui-refresh wave 5, palette.txt), and each wave rebuilt the cp by hand.
+# the review's path into the feature dir (one run's wave 5, palette.txt), and each wave rebuilt the cp by hand.
 cmd_evidence(){
   local fd=${1:-} dest=${2:-}; shift 2 2>/dev/null || true
   if [ ! -d "$fd" ] || [ -z "$dest" ] || [ $# = 0 ]; then echo "usage: grind.sh evidence <feature-dir> <dest, e.g. 05/fix> <file>..." >&2; return 2; fi
@@ -505,6 +601,14 @@ cmd_check(){
   if [ -n "$mr" ]; then
     echo "a route to POLISH.md lands on an item that does not carry it:"; echo "$mr"; echo "$MISROUTE_FIX"; bad=1
   fi
+  local lk; lk=$(bad_links "$1")
+  if [ -n "$lk" ]; then
+    echo "a Link ID is missing or malformed ($LINK_MARKER opts this dir in):"; echo "$lk"; echo "$LINKS_FIX"; bad=1
+  fi
+  local rv; rv=$(bad_reversals "$1")
+  if [ -n "$rv" ]; then
+    echo "a Reversal does not list every record that relied on the answer it reverses:"; echo "$rv"; echo "$REVERSAL_FIX"; bad=1
+  fi
   local dn; dn=$(dup_numbers "$1")
   if [ -n "$dn" ]; then
     echo "two tickets share a number; renumber the one fewer files cite, and file new tickets with grind.sh new:"; echo "$dn"; bad=1
@@ -528,12 +632,77 @@ cmd_check(){
   return "$bad"
 }
 
+# The Event log: a refused set printed to stderr and was gone, so nobody could tell which gate fires or never fires.
+# Every command not on READ_ONLY goes through `logged`, at the dispatcher, so a command added later is logged too.
+# It appends one line beside the ledger, outside the feature dir, so the secrecy check never sees it: UTC time,
+# command (set carries its status, recheck its --fresh), ticket number (reviewed: the wave heading), exit status,
+# first stderr line, the harness session id.
+# A command naming no existing feature dir (a ticket path under one counts) has nowhere to log and is not logged.
+# Writing it is best effort and never changes the exit status.
+# Each Event log's absolute path goes once into the registry, so replay finds it however the commands named the dir.
+events_of(){ echo "$(ledger_dir "$1")/EVENTS.tsv"; }
+EVENT_LOGS=${GRIND_EVENT_LOGS:-$HOME/.agents/lockin/event-logs.txt}
+oneline(){ printf '%s' "$1" | tr '\t\r\n' '   '; }
+# One field of an Event log line, cut to 300 characters: lines over about 1 KB from commands run at once interleaved,
+# since the append is then more than one write.
+field(){ local x; x=$(oneline "$1"); printf '%s' "${x:0:300}"; }
+# A feature dir: it holds issues/ or a ticket file directly.
+is_feature(){ [ -d "$1/issues" ] || ls "$1"/[0-9]*.md >/dev/null 2>&1; }
+# The session id of the harness running this command, its nearest ancestor process named claude or pi: a Claude Code
+# started from a pi shell inherits PI_SESSION_ID, and a pi started from Claude Code CLAUDE_CODE_SESSION_ID.
+# Only one id set (or none): that one, with no process listed. Both set and no such ancestor (nohup, no ps): Claude Code's.
+session_id(){ local h
+  if [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] || [ -z "${PI_SESSION_ID:-}" ]; then echo "${CLAUDE_CODE_SESSION_ID:-${PI_SESSION_ID:-}}"; return; fi
+  h=$(ps -A -o pid=,ppid=,comm= 2>/dev/null | awk -v p="$PPID" '{ c = $3; for (i = 4; i <= NF; i++) c = c " " $i; sub(/.*\//, "", c); up[$1] = $2; name[$1] = c }
+    END { for (n = 0; p > 1 && (p in up) && n < 100; n++) { if (name[p] == "claude" || name[p] == "pi") { print name[p]; exit } p = up[p] } }')
+  case $h in pi) echo "$PI_SESSION_ID" ;; *) echo "$CLAUDE_CODE_SESSION_ID" ;; esac; }
+# Add an Event log's path to the registry once. Commands that start at once (a wave's implementers) would each find it
+# missing and add it, so the check and the append run under a mkdir lock; a lock left by a killed command is removed
+# after about 2 s.
+register(){ local f=$1 lock=$EVENT_LOGS.lock i
+  grep -qxF "$f" "$EVENT_LOGS" 2>/dev/null && return 0
+  mkdir -p "$(dirname "$EVENT_LOGS")"
+  for i in $(seq 40); do mkdir "$lock" 2>/dev/null && break; sleep 0.05; done
+  grep -qxF "$f" "$EVENT_LOGS" 2>/dev/null || echo "$f" >> "$EVENT_LOGS"
+  rmdir "$lock" 2>/dev/null || true; }
+logged(){ # <command> <args...>: run cmd_<command>, stderr shown as it comes and its first line kept, then log one line
+  local c=$1 fd="" t="" a e code f; shift
+  # a closed stderr (2>&-) made tee fail, so the command died of SIGPIPE (141) and its reason went unlogged
+  [ -e /dev/fd/2 ] || exec 2>/dev/null  # bash's test checks the descriptor itself, silently
+  a=${1:-}  # the first argument names the run: a ticket file or the feature dir
+  if [ "$c" = recheck ] && [ "$a" = --fresh ]; then a=${2:-}; c="recheck --fresh"; fi
+  if [ -f "$a" ]; then fd=$(feature_of "$a"); t=$(num_of "$a" 2>/dev/null || true)
+  elif [ -d "$a" ]; then fd=$a; t=${2:-}          # new: the slug, reviewed: the heading, evidence: the dest, finish: the branch
+  elif [ -n "$a" ] && is_feature "$(feature_of "$a")"; then  # a mistyped ticket file, or a glob that matched nothing
+    fd=$(feature_of "$a"); t=$(num_of "$a" 2>/dev/null || true); fi
+  [ "$c" != set ] || c="set ${2:-}"
+  [ "$c" != gate ] || case ${3:-} in skip:*) c="gate skip" ;; esac
+  # where to log, found before the command runs: finish may remove the worktree holding the feature dir
+  f=""; [ ! -d "$fd" ] || f=$(events_of "$fd" 2>/dev/null) || f=""
+  e=$(mktemp 2>/dev/null) || e=/dev/null
+  set +e
+  { (set -e; "cmd_${c%% *}" "$@") 2>&1 1>&3 3>&- | tee "$e" >&2 2>/dev/null; code=${PIPESTATUS[0]}; } 3>&1
+  set -e
+  if [ "$c" = new ] && [ "$code" = 0 ]; then  # the number it filed: the newest ticket with that slug
+    t=$( (ls "$(issues_dir "$fd")" | grep -E "^[0-9]+-$t\.md\$" | sort -n | tail -1 | grep -oE '^[0-9]+') 2>/dev/null || echo "$t")
+  fi
+  if [ -n "$f" ]; then
+    { mkdir -p "$(dirname "$f")" && printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(field "$c")" "$(field "$t")" "$code" \
+      "$(field "$(head -1 "$e")")" "$(field "$(session_id)")" >> "$f"
+      register "$f"; } 2>/dev/null || true
+  fi
+  [ "$e" = /dev/null ] || rm -f "$e"
+  return "$code"
+}
+
 # Temp repos only; each layout a real run uses: the feature dir in the main checkout, and inside a worktree
-# (.scratch tracked on the integration branch, hanbubble v2).
+# (.scratch tracked on the integration branch, a 93-ticket run).
 cmd_selftest(){
   local self t fails=0 p fd tk out
   set +e  # a failing command is a FAIL line below, not the end of the selftest
   self="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; t=$(cd "$(mktemp -d)" && pwd -P)
+  export GRIND_TEST_GUARD; GRIND_TEST_GUARD=$(dirname "$self")/../../hooks/test_guard.ts  # the repo's guard, not the installed one
+  export GRIND_EVENT_LOGS=$t/event-logs.txt  # the Event log registry: never the real home's
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   ok(){ echo "ok   $*"; }
   bad(){ echo "FAIL $*"; fails=$((fails + 1)); }
@@ -568,6 +737,10 @@ cmd_selftest(){
   fd=$p/.scratch/feat; tk=$(ticket "$fd" 01); printf '**Repo:** app\n' >> "$tk"; ticket_wt "$p/app" "$p/.worktrees/app/feat-01-x" main "$p/app"
   finish_ticket "$tk" "$p/app"; out=$("$self" set "$tk" done 2>&1)
   has "removed worktree $p/.worktrees/app/feat-01-x" && [ ! -d "$p/.worktrees/app/feat-01-x" ] && ok "B multi-repo: set done removes the merged ticket worktree" || bad "B multi-repo: $out"
+  printf '**Status:** done\n**Repo:** gone\n' > "$fd/issues/02-gone.md"; git -C "$p/app" worktree add -q -b feature/feat "$p/.worktrees/app/feat"
+  for c in "${GATES[@]}"; do "$self" gate "$fd" "$c" "skip: selftest" >/dev/null 2>&1; done
+  out=$("$self" finish "$fd" 2>&1); [ $? = 0 ] && has "skipped $p/gone: not a git repo" && has "removed $p/.worktrees/app/feat " \
+    && ok "B multi-repo: finish with a ticket naming a missing repo still removes and lists the worktrees" || bad "B missing repo: $out"
 
   # D. a pack edit made after the run loaded the pack is named until reread
   local lk=$t/lockin; git init -q -b main "$lk"; mkdir -p "$lk/skills/grind" "$lk/agents"
@@ -596,17 +769,80 @@ cmd_selftest(){
   printf '1\tran it\n7\tno such box\n' > "$fd/evidence/03/acceptance.tsv"; out=$("$self" tick "$tk" --from-evidence 2>&1) \
     && bad "H a row naming a missing box must fail" || { has "2: 7" && ok "H tick --from-evidence refuses a row naming a missing box" || bad "H missing box: $out"; }
 
-  # S. metrics count by the replay's rules (metrics.py has the fixtures)
-  out=$(python3 "$(dirname "$self")/metrics.py" --selftest 2>&1); has "selftest ok" && ok "S metrics.py --selftest" || bad "S metrics: $out"
+  # R. recheck runs the test guard, and refuses loudly when the guard file is missing (it once skipped it silently)
+  # (HOME=$t below: the guard logs a block to ~/.agents/hooks/test-guard.log, which replay scores)
+  out=$(GRIND_TEST_GUARD=$t/no-guard.ts "$self" recheck "$tk" "$t/normal" true 2>&1) && bad "R recheck with no guard must fail" \
+    || { has "no test guard at $t/no-guard.ts" && [ "$(tail -1 "$fd/evidence/03/recheck.log")" != "recheck: pass" ] && ok "R recheck refuses when the guard file is missing" || bad "R no guard: $out"; }
+  out=$(HOME=$t "$self" recheck "$tk" "$t/normal" 'make test' 2>&1) && bad "R a whole-suite command must be refused" \
+    || { [ "$(tail -1 "$fd/evidence/03/recheck.log")" = "recheck: refused" ] && ok "R recheck runs the guard on each command" || bad "R guard: $out"; }
+
+  # J. status --json carries what the human table shows, from the same parser; the table keeps its content
+  fd=$t/json/.scratch/feat; mkdir -p "$fd/issues"
+  printf '**Status:** done\n**Repo:** `app`\n**Blocked by:** None\n' > "$fd/issues/01-a.md"
+  printf '**Status:** in-progress\n**Blocked by:** 01\n' > "$fd/issues/02-b.md"
+  printf '**Status:** needs-human\n**Blocked by:** 02\n' > "$fd/issues/03-c.md"
+  printf '**Repo:** api\n**Blocked by:** 1\n\n**Status:** ready-for-agent\n' > "$fd/issues/04-d.md"
+  out=$("$self" status "$fd" 2>&1)
+  [ "$out" = "$(printf '%s\n' 'NN   STATUS           REPO                     BLOCKED-BY' \
+    '01   done             app                      none' '02   in-progress      -                        01' \
+    '03   needs-human      -                        02' '04   ready-for-agent  api                      1' '---' \
+    'done 1 / 4   ready(frontier): 02 04   blocked: 1')" ] && ok "J status prints the table and summary line" || bad "J table: $out"
+  out=$("$self" status --json "$fd" 2>&1 | TABLE=$out node -e '
+    const s = JSON.parse(require("fs").readFileSync(0, "utf8")), rows = process.env.TABLE.split("\n"), c = s.counts, bad = [];
+    s.tickets.forEach((t, i) => { const r = rows[i + 1].split(/ +/);
+      if (r[0] !== t.number || r[1] !== t.status || r[2] !== (t.repo ?? "-") || r[3] !== (t.blockers.join(",") || "none")) bad.push(rows[i + 1]); });
+    if (rows.at(-1) !== `done ${c.done} / ${c.total}   ready(frontier): ${s.frontier.join(" ")}   blocked: ${c.blocked}`) bad.push(rows.at(-1));
+    if (s.feature !== "feat" || s.tickets.length !== rows.length - 3 || c.ready !== s.frontier.length || c.needsHuman !== 1) bad.push(JSON.stringify(s));
+    console.log(bad.length ? bad.join("\n") : "same");' 2>&1)
+  [ "$out" = same ] && ok "J status --json matches the table: numbers, statuses, repos, blockers, counts, frontier" || bad "J json: $out"
+  [ "$("$self" frontier "$fd" | paste -sd' ' -)" = "02 04" ] && ok "J frontier lists the ready tickets, a blocker 1 waiting on 01" || bad "J frontier"
+
+  # P. status --json answers well under a second on a 100-ticket run (it took ~6 s as grep pipelines)
+  fd=$t/big/.scratch/big; mkdir -p "$fd/issues"
+  for i in $(seq 1 100); do printf '**Repo:** app\n**Blocked by:** %02d\n**Status:** %s\n' $((i - 1)) "$([ $((i % 3)) = 0 ] && echo done || echo ready-for-agent)" > "$fd/issues/$(printf %02d "$i")-t.md"; done
+  out=$(node -e 'const t = performance.now(), j = JSON.parse(require("child_process").execFileSync("bash", process.argv.slice(1), { encoding: "utf8" }));
+    console.log(j.counts.total, Math.round(performance.now() - t))' "$self" status --json "$fd" 2>&1)
+  [ "${out% *}" = 100 ] && [ "${out#* }" -lt 1000 ] && ok "P status --json on 100 tickets in ${out#* } ms (under 1000)" || bad "P 100 tickets: $out"
+
+  # E. one ETA rule: status --json carries the estimate live prints (the pi Board shows the JSON one)
+  fd=$t/eta/.scratch/eta; mkdir -p "$fd/issues" "$fd/evidence/01" "$fd/evidence/02" "$fd/evidence/03"
+  ago(){ node -e 'const d = new Date(Date.now() - process.argv[1] * 60000), p = (n) => String(n).padStart(2, "0");
+    console.log(`${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`)' "$1"; }
+  for n in 01 02 03; do printf '**Status:** done\n**Blocked by:** None\n' > "$fd/issues/$n-d.md"; done
+  printf '# recheck %s main@abc in /w\nexit=1\n# recheck %s main@abc in /w\nexit=0\n' "$(ago 200)" "$(ago 60)" > "$fd/evidence/01/recheck.log"
+  printf '# recheck %s main@abc in /w\nexit=0\n' "$(ago 30)" > "$fd/evidence/02/recheck.log"
+  printf '# recheck %s main@abc in /w\nexit=0\n' "$(ago 1500)" > "$fd/evidence/03/recheck.log"  # older than 24 h: not in the pace
+  for n in 04 05 06; do printf '**Status:** ready-for-agent\n**Blocked by:** None\n' > "$fd/issues/$n-r.md"; done
+  printf '**Status:** needs-human\n' > "$fd/issues/07-h.md"; printf '**Status:** wontfix\n' > "$fd/issues/08-w.md"
+  out=$("$self" status --json "$fd" | node -e 'const e = JSON.parse(require("fs").readFileSync(0, "utf8")).eta, wait = e.next - Date.now() / 1000;
+    console.log(JSON.stringify({ ...e, next: wait > 30 && wait <= 40 ? "in 40 s" : wait }))')
+  [ "$out" = '{"left":3,"recent":2,"minutes":90,"next":"in 40 s"}' ] && ok "E status --json carries the ETA: 3 buildable at 2 done in 60 min, next (91 min) 40 s on" || bad "E eta json: $out"
+  out=$("$self" live "$fd" 2>&1 | grep '^ETA')
+  [ "$out" = "ETA: ~90 min for 3 buildable tickets at the last 24 h pace (2 done), final gates not included" ] && ok "E live prints the same ETA" || bad "E live eta: $out"
+  rm "$fd/evidence/02/recheck.log"
+  out=$("$self" status --json "$fd" | node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(0, "utf8")).eta))')
+  [ "$out" = '{"left":3,"recent":1,"minutes":null,"next":null}' ] && [ "$("$self" live "$fd" 2>&1 | grep '^ETA')" = "ETA: unknown, fewer than 2 tickets done in the last 24 h (3 buildable left)" ] \
+    && ok "E unknown ETA under 2 recent tickets, in both" || bad "E unknown: $out"
+  printf '**Status:** needs-triage\n' > "$fd/issues/09-t.md"
+  out=$("$self" status --json "$fd" | node -e 'const s = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(s.frontier.join(" "), s.counts.ready, s.eta.left)')
+  [ "$out" = "04 05 06 3 3" ] && [ "$("$self" frontier "$fd" | paste -sd' ' -)" = "04 05 06" ] \
+    && ok "E the frontier and ready count leave out needs-human and needs-triage tickets, as the ETA does" || bad "E buildable: $out"
+  out=$("$self" status "$fd" --json 2>&1 | node -e 'console.log(JSON.parse(require("fs").readFileSync(0, "utf8")).feature)' 2>&1)
+  [ "$out" = eta ] && ok "E status <dir> --json prints the JSON too" || bad "E --json after the dir: $out"
+  out=$("$self" status "$fd" extra 2>&1) && bad "E status with an extra argument must fail" || { has "usage: grind.sh status" && ok "E status with an extra argument prints its usage" || bad "E status extra: $out"; }
+
+  # S. metrics count by the replay's rules (metrics.ts has the fixtures)
+  out=$(node "$(dirname "$self")/metrics.ts" --selftest 2>&1); has "selftest ok" && ok "S metrics.ts --selftest" || bad "S metrics: $out"
+  out=$(node "$(dirname "$self")/subagents.ts" --selftest 2>&1); has "selftest ok" && ok "S subagents.ts --selftest" || bad "S subagents: $out"
 
   # A. sleep periods from a pmset log (the 2026-12-05 idle sleep on AC); off macOS live skips them
-  printf '%s\n' "2026-12-05 14:00:00 +0700 Sleep               	Entering Sleep state due to 'Idle Sleep':TCPKeepAlive=active Using AC (Charge:100%) 61 secs" \
-    "2026-12-05 14:21:33 +0700 Sleep               	Entering Sleep state due to 'Idle Sleep':TCPKeepAlive=active Using AC (Charge:100%) 761 secs" \
-    "2026-12-05 14:31:01 +0700 DarkWake            	DarkWake from Deep Idle [CDNP] : due to rtc/Maintenance Using AC (Charge:100%) 62 secs" \
-    "2026-12-05 14:32:03 +0700 Sleep               	Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using AC (Charge:100%) 138 secs" \
-    "2026-12-05 14:32:05 +0700 Wake Requests       	[process=mDNSResponder request=Maintenance deltaSecs=1563]" \
-    "2026-12-05 15:40:21 +0700 Wake                	Wake from Deep Idle [CDNVA] : due to HID Activity Using AC (Charge:100%)" \
-    "2026-12-06 10:27:00 +0700 Sleep               	Entering Sleep state due to 'Idle Sleep':TCPKeepAlive=active Using Batt (Charge:61%) 9 secs" \
+  printf '%s\n' "2026-12-05 14:00:00 +0000 Sleep               	Entering Sleep state due to 'Idle Sleep':TCPKeepAlive=active Using AC (Charge:100%) 61 secs" \
+    "2026-12-05 14:21:33 +0000 Sleep               	Entering Sleep state due to 'Idle Sleep':TCPKeepAlive=active Using AC (Charge:100%) 761 secs" \
+    "2026-12-05 14:31:01 +0000 DarkWake            	DarkWake from Deep Idle [CDNP] : due to rtc/Maintenance Using AC (Charge:100%) 62 secs" \
+    "2026-12-05 14:32:03 +0000 Sleep               	Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using AC (Charge:100%) 138 secs" \
+    "2026-12-05 14:32:05 +0000 Wake Requests       	[process=mDNSResponder request=Maintenance deltaSecs=1563]" \
+    "2026-12-05 15:40:21 +0000 Wake                	Wake from Deep Idle [CDNVA] : due to HID Activity Using AC (Charge:100%)" \
+    "2026-12-06 10:27:00 +0000 Sleep               	Entering Sleep state due to 'Idle Sleep':TCPKeepAlive=active Using Batt (Charge:61%) 9 secs" \
     > "$t/pmset.log"
   sleeps "2026-12-05 14:10:00" < "$t/pmset.log" > "$t/sleeps"; out=$(print_sleeps "2026-12-05 14:10:00" "$t/sleeps")
   has "asleep 2026-12-05 14:21:33 -> 2026-12-05 15:40:21    78 min  Idle Sleep, AC" && has "asleep 2026-12-06 10:27:00 -> now" \
@@ -624,25 +860,299 @@ cmd_selftest(){
   printf '**Status:** done\n' > "$t/normal/.scratch/feat/issues/04-old.md"; printf '**Status:** wontfix\n' > "$t/normal/.scratch/feat/issues/05-no.md"
   out=$("$self" live "$t/normal/.scratch/feat" 2>&1); has "== tickets" && has " 1 buildable" && ok "G live runs to the end with no process in the worktrees" || bad "G live idle: $out"
 
+  # E. the Event log: one line per state command, refusals included, beside the ledger outside the feature dir
+  local ev n0 nosess="env -u PI_SESSION_ID -u CLAUDE_CODE_SESSION_ID"
+  git init -q -b main "$t/ev"; fd=$t/ev/.scratch/feat; tk=$(ticket "$fd" 01); ev=$t/ev/.scratch/.wave-review/feat/EVENTS.tsv
+  # a harness is the nearest ancestor process named claude or pi; `; :` keeps the shell from exec'ing away its name
+  mkdir -p "$t/bin"; ln -s "$(command -v bash)" "$t/bin/claude"; ln -s "$(command -v bash)" "$t/bin/pi"
+  under(){ local h=$1; shift; "$t/bin/$h" -c '"$@"; :' _ "$@"; }
+  out=$(under pi $nosess PI_SESSION_ID=sess-1 "$self" set "$tk" in-progress 2>&1; tail -1 "$ev" 2>&1)
+  printf '%s\n' "$out" | grep -qE $'^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\tset in-progress\t01\t0\t\tsess-1$' \
+    && ok "E a state command appends UTC time, command, ticket, exit 0, no error, the session id" || bad "E success: $out"
+  out=$($nosess "$self" set "$tk" done 2>&1) && bad "E set done over an open box must fail" \
+    || { [ "$(tail -1 "$ev" | cut -f2-6)" = "$(printf 'set done\t01\t1\t01-x.md: not done, acceptance boxes still open:\t')" ] && has "acceptance boxes still open" \
+      && ok "E a refused set done is logged with its reason, and still printed" || bad "E refusal: $out / $(tail -1 "$ev")"; }
+  if ps -A -o pid=,ppid=,comm= >/dev/null 2>&1; then
+    out=$(under claude env PI_SESSION_ID=pi-1 CLAUDE_CODE_SESSION_ID=cc-1 "$self" set "$tk" done 2>&1; tail -1 "$ev" | cut -f6)
+    [ "${out##*$'\n'}" = cc-1 ] && ok "E inside Claude Code the log carries Claude Code's session id, not the pi id it inherited" || bad "E claude session: $out"
+    out=$(under pi env PI_SESSION_ID=pi-1 CLAUDE_CODE_SESSION_ID=cc-1 "$self" set "$tk" done 2>&1; tail -1 "$ev" | cut -f6)
+    [ "${out##*$'\n'}" = pi-1 ] && ok "E inside pi the log carries pi's session id, not a Claude Code id it inherited" || bad "E pi session: $out"
+  else echo "skip E the harness by process (ps cannot list processes here)"; fi
+  # the fallback order: one id set is that id, with no process listed; both set and no process list, Claude Code's
+  mkdir -p "$t/spy" "$t/nops"; printf '#!/bin/sh\necho ran >> "%s"\nexit 1\n' "$t/spy.log" > "$t/spy/ps"; printf '#!/bin/sh\nexit 1\n' > "$t/nops/ps"; chmod +x "$t/spy/ps" "$t/nops/ps"
+  out=$(under claude env -u CLAUDE_CODE_SESSION_ID PATH="$t/spy:$PATH" PI_SESSION_ID=pi-2 "$self" set "$tk" done 2>&1; tail -1 "$ev" | cut -f6)
+  out=$out,$(under pi env -u PI_SESSION_ID PATH="$t/spy:$PATH" CLAUDE_CODE_SESSION_ID=cc-2 "$self" set "$tk" done 2>&1; tail -1 "$ev" | cut -f6)
+  out=$out,$(under pi env PATH="$t/nops:$PATH" PI_SESSION_ID=pi-3 CLAUDE_CODE_SESSION_ID=cc-3 "$self" set "$tk" done 2>&1; tail -1 "$ev" | cut -f6)
+  [ "$(printf '%s' "$out" | grep -oE '(pi|cc)-[0-9]' | paste -sd, -)" = pi-2,cc-2,cc-3 ] && [ ! -e "$t/spy.log" ] \
+    && ok "E one session id set: that id, no process listed; both set and no process list: Claude Code's" || bad "E fallback: $out $(cat "$t/spy.log" 2>/dev/null)"
+  [ "$(grep -cxF "$ev" "$GRIND_EVENT_LOGS")" = 1 ] && [ -z "$(sort "$GRIND_EVENT_LOGS" | uniq -d)" ] \
+    && ok "E the registry names each Event log once, by its absolute path" || bad "E registry: $(cat "$GRIND_EVENT_LOGS")"
+  local i; mkdir -p "$t/ev/.scratch/many/issues"
+  for i in $(seq 10 39); do printf '**Status:** todo\n\n- [ ] it works\n' > "$t/ev/.scratch/many/issues/$i-x.md"; done
+  for i in $(seq 10 39); do GRIND_EVENT_LOGS=$t/many-logs.txt "$self" set "$t/ev/.scratch/many/issues/$i-x.md" in-progress >/dev/null 2>&1 & done; wait
+  [ "$(wc -l < "$t/many-logs.txt")" -eq 1 ] && [ ! -e "$t/many-logs.txt.lock" ] \
+    && ok "E 30 commands at once into a fresh registry list its Event log once" || bad "E concurrent registry: $(cat "$t/many-logs.txt")"
+  out=$(env -u GRIND_EVENT_LOGS HOME=$t/h "$self" set "$tk" done 2>&1; cat "$t/h/.agents/lockin/event-logs.txt")
+  [ "${out##*$'\n'}" = "$ev" ] && ok "E the registry's default is the lockin data dir, ~/.agents/lockin/event-logs.txt" || bad "E registry default: $out"
+  mkdir -p "$t/ev/.scratch/flat"; printf '**Status:** todo\n\n- [ ] it works\n' > "$t/ev/.scratch/flat/05-x.md"
+  "$self" set "$t/ev/.scratch/flat/05-x.md" done >/dev/null 2>&1
+  [ "$(tail -1 "$t/ev/.scratch/.wave-review/flat/EVENTS.tsv" | cut -f2-4)" = "$(printf 'set done\t05\t1')" ] \
+    && ok "E a ticket directly in its feature dir (no issues/) logs to that feature's Event log" || bad "E flat ticket: $(ls -R "$t/ev/.scratch/.wave-review")"
+  out=$("$self" new "$fd" extra 2>&1); [ "$(tail -1 "$ev" | cut -f2-4)" = "$(printf 'new\t02\t0')" ] && ok "E new logs the number it filed" || bad "E new: $out / $(tail -1 "$ev")"
+  out=$("$self" new "$t/nodir" extra 2>&1) && bad "E new in a missing dir must fail" \
+    || { has "no feature dir $t/nodir: create it first" && ok "E new in a missing dir names it" || bad "E new nodir: $out"; }
+  "$self" set "$tk" done 2>&-; [ $? = 1 ] && [ "$(tail -1 "$ev" | cut -f2-5)" = "$(printf 'set done\t01\t1\t01-x.md: not done, acceptance boxes still open:')" ] \
+    && ok "E with stderr closed a refusal still exits 1 and logs its reason" || bad "E closed stderr: $(tail -1 "$ev")"
+  "$self" set "$fd/issues/77-typo.md" done >/dev/null 2>&1; "$self" tick "$fd/issues/88-*.md" 1 p >/dev/null 2>&1
+  [ "$(tail -2 "$ev" | cut -f2-4 | paste -sd' ' -)" = "$(printf 'set done\t77\t1 tick\t88\t1')" ] && tail -2 "$ev" | cut -f5 | grep -c '^usage: grind.sh' | grep -qx 2 \
+    && ok "E a mistyped ticket path and an empty glob are logged under their feature dir, with the usage line" || bad "E mistyped: $(tail -2 "$ev")"
+  local tk9; tk9=$(ticket "$fd" 09)
+  out=$("$self" recheck --fresh "$tk9" "$t/ev" true false 2>&1); [ $? = 1 ] && has "FAIL (1): false" \
+    && [ "$(tail -1 "$ev" | cut -f2-5)" = "$(printf 'recheck --fresh\t09\t1\tFAIL (1): false')" ] \
+    && ok "E a failed recheck logs its reason, and --fresh in the command" || bad "E recheck fail: $out / $(tail -1 "$ev")"
+  out=$(HOME=$t "$self" recheck "$tk9" "$t/ev" 'make test' 2>&1); tail -1 "$ev" | cut -f4-5 | grep -q $'^1\ttest-guard: blocked' && has "test-guard: blocked" \
+    && ok "E a recheck the test guard refuses logs the guard's reason" || bad "E recheck guard: $out / $(tail -1 "$ev")"
+  n0=$(wc -l < "$ev"); local long; long=$t/$(printf 'x%.0s' $(seq 2000))
+  for c in $(seq 20); do "$self" evidence "$fd" 01/fix "$long" >/dev/null 2>&1 & done; wait
+  [ "$(($(wc -l < "$ev") - n0))" = 20 ] && [ -z "$(tail -20 "$ev" | awk -F'\t' 'NF != 6 || $2 != "evidence" || length($5) != 300')" ] \
+    && ok "E 20 commands at once with a 2000-character error: 20 whole lines, the error cut to 300 characters" || bad "E long lines: $(tail -20 "$ev" | cut -c1-120)"
+  n0=$(wc -l < "$ev"); "$self" status "$fd" >/dev/null 2>&1; "$self" status --json "$fd" >/dev/null 2>&1; "$self" frontier "$fd" >/dev/null 2>&1
+  "$self" check "$fd" >/dev/null 2>&1; "$self" metrics "$fd" >/dev/null 2>&1; "$self" gate "$fd" >/dev/null 2>&1
+  [ "$(wc -l < "$ev")" = "$n0" ] && ok "E read-only commands append nothing" || bad "E read-only: $(tail -2 "$ev")"
+  out=$("$self" check "$fd" 2>&1) && [ -z "$(find "$fd" -name 'EVENTS*')" ] && ! grep -rqF "$ev" "$fd" \
+    && ok "E the log stays outside the feature dir, check (secrecy included) passes" || bad "E secrecy: $out"
+  finish_ticket "$tk" "$t/ev"; "$self" set "$tk" done >/dev/null 2>&1
+  out=$("$self" metrics "$fd" 2>&1); has "refusals per gate" && has "set: open box" && printf '%s\n' "$out" | grep -qE '^ +[0-9][0-9hms]* +01$' && ! has " 02" \
+    && ok "E metrics shows refusals per gate and wall time per done ticket from the log" || bad "E metrics: $out"
+  out=$("$self" metrics "$t/json/.scratch/feat" 2>&1); ! has "refusals per gate" && has "1 features" && ok "E metrics without a log prints its table alone" || bad "E metrics no log: $out"
+  # every command in the usage line is logged or read-only, a missing argument (usage error) logged like a refusal
+  local use cmds c arg miss="" iw last
+  use=$("$self" 2>/dev/null); cmds=$(sed 's/^usage: grind.sh {//; s/}$//' <<< "$use" | tr '|' '\n' | awk '$1 ~ /^[a-z]+$/ {print $1}' | sort -u)
+  [ "$cmds" = "$(declare -F | awk '$3 ~ /^cmd_/ {print substr($3, 5)}' | sort -u)" ] && ok "E the usage line names every command" || bad "E usage: $cmds"
+  for c in $cmds; do
+    [ "$c" != selftest ] || continue
+    arg=$fd; ! grep -qE "[{|]$c (\[--fresh\] )?<ticket-file>" <<< "$use" || arg=$tk
+    n0=$(wc -l < "$ev"); "$self" "$c" "$arg" $([ "$c" != gate ] || echo review) >/dev/null 2>&1  # gate <dir> alone only prints
+    if [[ " ${READ_ONLY[*]} " == *" $c "* ]]; then [ "$(wc -l < "$ev")" = "$n0" ] || miss="$miss $c:read-only-but-logged"
+    else [ $(($(wc -l < "$ev") - n0)) = 1 ] && [ "$(tail -1 "$ev" | cut -f2 | cut -d' ' -f1)" = "$c" ] || miss="$miss $c:not-logged"
+      case $c in finish|reread|init) ;; *) tail -1 "$ev" | cut -f4-5 | grep -q $'^[12]\tusage: grind.sh' || miss="$miss $c:no-usage-line" ;; esac; fi
+  done
+  [ -z "$miss" ] && ok "E each usage-line command is logged (missing argument: its usage line) or on READ_ONLY" || bad "E dispatch:$miss"
+  # evidence, finish and reread: success, refusal, usage error
+  miss=""
+  last(){ tail -1 "$ev" | cut -f2-5; }
+  echo text > "$t/a.txt"
+  "$self" evidence "$fd" 01/fix "$t/a.txt" >/dev/null 2>&1; [ "$(last)" = "$(printf 'evidence\t01/fix\t0\t')" ] || miss="$miss evidence-ok"
+  "$self" evidence "$fd" 01/fix "$t/nope" >/dev/null 2>&1; [ "$(last)" = "$(printf 'evidence\t01/fix\t1\tmissing: %s' "$t/nope")" ] || miss="$miss evidence-refused"
+  "$self" evidence "$fd" 01/fix >/dev/null 2>&1; last | grep -q $'^evidence\t01/fix\t2\tusage: grind.sh evidence' || miss="$miss evidence-usage"
+  GRIND_LOCKIN_REPO=$t/none "$self" reread "$fd" >/dev/null 2>&1; [ "$(last)" = "$(printf 'reread\t\t1\tno lockin git repo found beside grind.sh')" ] || miss="$miss reread-refused"
+  "$self" reread "$fd" >/dev/null 2>&1; [ "$(last)" = "$(printf 'reread\t\t0\t')" ] || miss="$miss reread-ok"
+  for c in "${GATES[@]}"; do "$self" gate "$fd" "$c" "skip: selftest" >/dev/null 2>&1; done
+  git -C "$t/ev" commit -q --allow-empty -m init; iw=$t/ev/.worktrees/feat; git -C "$t/ev" worktree add -q -b feature/feat "$iw"; touch "$iw/dirty"
+  out=$("$self" finish "$fd" 2>&1 >/dev/null); [ $? = 1 ] && [ "$(last)" = "$(printf 'finish\t\t1\tkept %s: uncommitted or untracked files' "$iw")" ] && has "kept $iw" || miss="$miss finish-refused"
+  rm "$iw/dirty"; out=$("$self" finish "$fd" 2>/dev/null); [ $? = 0 ] && [ "$(last)" = "$(printf 'finish\t\t0\t')" ] && has "removed $iw" || miss="$miss finish-ok"
+  [ -z "$miss" ] && ok "E evidence, finish and reread log a success, a refusal and a usage error" || bad "E evidence/finish/reread:$miss / $(tail -3 "$ev")"
+  # the gates finish needs are recorded first, then the log's dir made unwritable with no log in it
+  fd=$t/ro/.scratch/feat; tk=$(ticket "$fd" 01); ev=$t/ro/.scratch/.wave-review/feat
+  for c in "${GATES[@]}"; do "$self" gate "$fd" "$c" "skip: selftest" >/dev/null 2>&1; done; rm -f "$ev/EVENTS.tsv"; chmod 500 "$ev"
+  out=$("$self" tick "$tk" 1 proof 2>&1 >/dev/null) && [ -z "$out" ] && ok "E an unwritable log dir: a success still exits 0, nothing on stderr" || bad "E unwritable ok: $out"
+  "$self" set "$tk" done >/dev/null 2>&1; [ $? = 1 ] && [ ! -e "$ev/EVENTS.tsv" ] && ok "E an unwritable log dir: a refusal still exits 1" || bad "E unwritable refusal"
+  miss=""; out=$("$self" evidence "$fd" 01/fix "$t/a.txt" 2>&1 >/dev/null) && [ -z "$out" ] || miss="$miss evidence-ok"
+  "$self" evidence "$fd" 01/fix "$t/nope" >/dev/null 2>&1; [ $? = 1 ] || miss="$miss evidence-refused"
+  "$self" evidence "$fd" >/dev/null 2>&1; [ $? = 2 ] || miss="$miss evidence-usage"
+  out=$("$self" reread "$fd" 2>&1 >/dev/null) && [ -z "$out" ] || miss="$miss reread-ok"
+  GRIND_LOCKIN_REPO=$t/none "$self" reread "$fd" >/dev/null 2>&1; [ $? = 1 ] || miss="$miss reread-refused"
+  out=$("$self" finish "$fd" 2>&1 >/dev/null) && [ -z "$out" ] || miss="$miss finish-ok"
+  [ -z "$miss" ] && [ ! -e "$ev/EVENTS.tsv" ] && ok "E an unwritable log dir: evidence, finish and reread keep their exit status" || bad "E unwritable:$miss"
+  chmod 700 "$ev"
+
+  # F. final gates: recorded in order, each with an artifact or a skip and its reason; finish refuses while one is missing
+  git init -q -b main "$t/fg"; git -C "$t/fg" commit -q --allow-empty -m init; printf '.scratch/\n.worktrees/\n' > "$t/fg/.git/info/exclude"
+  fd=$t/fg/.scratch/feat; ticket "$fd" 01 >/dev/null; ev=$t/fg/.scratch/.wave-review/feat/EVENTS.tsv
+  echo report > "$t/review.md"; echo log > "$t/suite.log"
+  # the mistake that made them code: a run ran the full suite before review (retro log, 2026-12 hotfix run)
+  out=$("$self" gate "$fd" suite "$t/suite.log" 2>&1) && bad "F the full suite before review must be refused" \
+    || { has "review is due first" && [ "$(tail -1 "$ev" | cut -f2-5)" = "$(printf 'gate\tsuite\t1\t%s' "$(head -1 <<< "$out")")" ] \
+      && ok "F the full suite before review is refused, naming review, and logged" || bad "F suite first: $out"; }
+  out=$("$self" gate "$fd" review "$t/nope.md" 2>&1) && bad "F a missing artifact must be refused" || { has "no artifact at $t/nope.md" && ok "F a missing artifact path is refused" || bad "F artifact: $out"; }
+  out=$("$self" gate "$fd" review "skip: " 2>&1) && bad "F a skip without a reason must be refused" || { has "needs its reason" && ok "F a skip without a reason is refused" || bad "F bare skip: $out"; }
+  out=$("$self" gate "$fd" lint "$t/review.md" 2>&1) && bad "F an unknown gate must be refused" || { has "gates in order: review coverage" && ok "F an unknown gate is refused, the gates listed" || bad "F unknown: $out"; }
+  out=$(cd "$t" && "$self" gate "$fd" review review.md 2>&1) && [ "$(tail -1 "$ev" | cut -f2-4)" = "$(printf 'gate\treview\t0')" ] \
+    && ok "F review recorded with its report, logged" || bad "F review: $out"
+  out=$("$self" gate "$fd" coverage "skip: no spec" 2>&1) && [ "$(tail -1 "$ev" | cut -f2-4)" = "$(printf 'gate skip\tcoverage\t0')" ] \
+    && ok "F a skip is recorded and logged as one" || bad "F skip: $out"
+  n0=$(wc -l < "$ev"); out=$("$self" gate "$fd" 2>&1)
+  [ "$(grep -c '^review ' <<< "$out")" = 1 ] && has "$t/review.md" && has "skip: no spec" && has "next due: verify" && [ "$(wc -l < "$ev")" = "$n0" ] \
+    && ok "F gate <dir> prints the recorded gates once each, skips with reasons, the next due, and logs nothing" || bad "F print: $out"
+  iw=$t/fg/.worktrees/feat; git -C "$t/fg" worktree add -q -b feature/feat "$iw"
+  out=$("$self" finish "$fd" 2>&1); [ $? = 1 ] && has "final gates not recorded: verify fixwave suite deploy journeys replay" && [ -d "$iw" ] \
+    && [ "$(tail -1 "$ev" | cut -f2-4)" = "$(printf 'finish\t\t1')" ] && ok "F finish refuses while gates are missing, naming them, and keeps the worktree" || bad "F finish: $out"
+  for c in verify fixwave suite deploy journeys; do "$self" gate "$fd" "$c" "$t/suite.log" >/dev/null 2>&1; done
+  out=$("$self" finish "$fd" 2>&1); [ $? = 1 ] && has "final gates not recorded: replay" && ok "F finish names the one gate left" || bad "F finish one: $out"
+  # the fix wave loops back after the suite ran: the suite and every step after it ran on the old code
+  local cl; cl=$("$self" gate "$fd" fixwave "$t/review.md" 2>&1 >/dev/null)
+  [ "$cl" = "cleared gates suite deploy journeys: recorded before fixwave, they ran on the old code; record them again in order" ] \
+    && [ "$(tail -1 "$ev" | cut -f2-5)" = "$(printf 'gate\tfixwave\t0\t%s' "$cl")" ] && ok "F a gate recorded again names each gate it cleared, in its output and the Event log" || bad "F cleared: $cl / $(tail -1 "$ev")"
+  out=$("$self" gate "$fd" 2>&1); miss=$("$self" finish "$fd" 2>&1)
+  [ "$(grep -c "^fixwave .*$t/review.md" <<< "$out")" = 1 ] && has "next due: suite" && grep -q '^suite  *-$' <<< "$out" && grep -q '^verify .*suite.log' <<< "$out" \
+    && grep -q "final gates not recorded: suite deploy journeys replay" <<< "$miss" && [ -d "$iw" ] \
+    && ok "F a gate recorded again (after a fix wave) clears every later gate: gate <dir> names the next due, finish refuses until they are rerecorded" || bad "F again: $out / $miss"
+  for c in suite deploy journeys; do "$self" gate "$fd" "$c" "$t/suite.log" >/dev/null 2>&1; done
+  "$self" gate "$fd" replay "skip: no session" >/dev/null 2>&1; out=$("$self" gate "$fd" 2>&1); has "all 8 gates recorded" || bad "F all: $out"
+  out=$("$self" finish "$fd" 2>&1) && has "removed $iw" && ok "F finish runs its worktree checks once every gate is recorded" || bad "F finish all: $out"
+
+  # L. Link IDs: new opts a fresh feature dir in (no ticket, no record lines); check validates opted-in dirs only
+  git init -q -b main "$t/ln"; fd=$t/ln/.scratch/feat
+  mkdir -p "$fd"; "$self" new "$fd" first >/dev/null 2>&1; "$self" new "$fd" second >/dev/null 2>&1
+  [ -s "$fd/.link-ids" ] && [ -f "$fd/issues/02-second.md" ] && ok "L new writes the opt-in marker with a dir's first ticket" || bad "L marker: $(ls -a "$fd")"
+  local old=$t/ln/.scratch/old; ticket "$old" 01 >/dev/null; "$self" new "$old" more >/dev/null 2>&1
+  [ ! -e "$old/.link-ids" ] && ok "L new in a dir that has tickets leaves it opted out" || bad "L old dir opted in"
+  local rec; for rec in DECISIONS QUESTIONS; do  # old records the link check fails: a decision without its ID, a bare Q:7
+    mkdir -p "$t/ln/.scratch/rec-$rec"; echo "1. an old record, see Q:7" > "$t/ln/.scratch/rec-$rec/$rec.md"; "$self" new "$t/ln/.scratch/rec-$rec" first >/dev/null 2>&1
+    [ ! -e "$t/ln/.scratch/rec-$rec/.link-ids" ] && [ -f "$t/ln/.scratch/rec-$rec/issues/01-first.md" ] \
+      && ok "L new in a dir with old $rec.md lines the link check fails leaves it opted out" || bad "L $rec dir opted in"
+  done
+  out=$("$self" init "$t/ln/.scratch/rec-DECISIONS" 2>&1); [ ! -e "$t/ln/.scratch/rec-DECISIONS/.link-ids" ] && has "Link IDs off" \
+    && ok "L init leaves a dir with tickets opted out" || bad "L init old: $out"
+  # A Reversal recorded during tactics lands before the first ticket (the spar repros tactics-reversal-unchecked and
+  # optin-after-tactics): the dir is opted in from its first line, by init or by new, and check fails the Reversal
+  # that omits its dependent and a decision without its Link ID.
+  local tp rev='1. Refund the fee on handoff? reverses Q:billing#2\n   -> 2026-12-08: no, keep the fee.\n' how
+  for how in new init; do  # a project each, so one Reversal is no dependent of the other
+    tp=$t/tac-$how; mkdir -p "$tp/.scratch/billing"; git init -q -b main "$tp"
+    printf '# Questions\n\n2. Refund the fee on handoff?\n   -> 2026-01-05: yes, refund it.\n' > "$tp/.scratch/billing/QUESTIONS.md"
+    printf -- '- T:billing#03 - fee cache - in memory - relies on Q:billing#2\n' > "$tp/.scratch/billing/DECISIONS.md"
+    local pd=$tp/.scratch/pay-$how
+    if [ $how = new ]; then mkdir -p "$pd"
+    else out=$("$self" init "$pd" 2>&1); [ -s "$pd/.link-ids" ] && has "Link IDs on" && ok "L init creates a feature dir opted in from its first line" || bad "L init fresh: $out"; fi
+    printf "$rev" > "$pd/QUESTIONS.md"; "$self" new "$pd" first-ticket >/dev/null
+    printf -- '- cache the fee table - in memory - simplest\n' > "$pd/DECISIONS.md"
+    out=$(HOME=$t "$self" check "$pd" 2>&1) && bad "L $how: a Reversal written before the first ticket must fail check" || {
+      [ -s "$pd/.link-ids" ] && has "Q:pay-$how#1 reverses Q:billing#2 but does not list T:billing#03" && has "DECISIONS.md:1: does not start with its ticket's Link ID" \
+        && ok "L $how: a dir whose records start before its first ticket is opted in, and check fails what it must" || bad "L $how: $out"; }
+  done
+  printf '%s\n' '# Decisions' '' '- T:feat#01 - cache - in memory - the 10 ms gate (Q:feat#2, Q:billing#14) commit 1a2b3c4 session 0199abcd-1234' \
+    '  Each sentence on its own line, see https://wiki.test/T:Cache?q=Q:x and Q:feat#2.' 'A lazy continuation sentence, http://x.test/a/T:b.' \
+    '  - a nested bullet: the old note, as T:feat#02' '  | T:feat#01 | 3x |' '| Shape | Ratio |' '| --- | --- |' '| T:feat#01 | 3x |' \
+    '```' '- not a decision: T:feat#x Q:0' '```' '  ~~~' '  Q:bad in an indented fence' '  ~~~' '> quoted prose' \
+    'T:feat#02 - links - the form `Q:<feature>#<n>` in code is quoted, not a link; Q: why stays prose - see T:other#07' \
+    '  A double-backtick span ``Q:bad `x` y`` and a path without its scheme, wiki.test/T:Page.' \
+    '````' '```' 'Q:bad inside a four-backtick fence, past an inner three-backtick line' '~~~' '````' > "$fd/DECISIONS.md"
+  printf '%s\n' '1. Refund on handoff? (from T:feat#01)' '   Answer (2026-01-05): yes. -> ticket 02' '2. Keep it? reverses Q:feat#1 (dependents: T:feat#01)' \
+    '   Recommended: A, see https://wiki.test/T:x/Q:y.' '   - option B: as T:feat#01' '| Q | T: answer |' '```' 'Q:bad T:bad' '```' > "$fd/QUESTIONS.md"
+  out=$("$self" check "$fd" 2>&1) && ok "L check passes well-formed links, continuation lines, nested bullets, tables, fences and URLs" || bad "L pass: $out"
+  printf '%s\n' '- cache - in memory - fast' '- T:feat#1 - short number' '- T:other#01 - another feature' '- T:feat#09 - no such ticket' '- T:feat#01 - cites Q:feat2 and T:feat#x' \
+    '  - nested, cites T:feat#3' '| table, cites Q:feat#x |' '3. a numbered decision - without its ID' '```' 'Q:bad, never checked: the fence above is not closed' >> "$fd/DECISIONS.md"
+  printf '%s\n' '3. Undo? reverses Q:feat#0' >> "$fd/QUESTIONS.md"
+  out=$("$self" check "$fd" 2>&1) && bad "L malformed links must fail check" || {
+    has "DECISIONS.md:25: does not start with its ticket's Link ID, expected \"- T:feat#<NN> - " && has 'DECISIONS.md:26: malformed link "T:feat#1", expected T:<feature>#<NN>' \
+      && has "DECISIONS.md:27: starts with another feature's ticket, expected T:feat#<NN>" && has "DECISIONS.md:28: no ticket 09 in feat" \
+      && has 'DECISIONS.md:29: malformed link "Q:feat2", expected Q:<feature>#<n>' && has 'DECISIONS.md:29: malformed link "T:feat#x"' \
+      && has 'DECISIONS.md:30: malformed link "T:feat#3"' && has 'DECISIONS.md:31: malformed link "Q:feat#x"' \
+      && has "DECISIONS.md:32: does not start with its ticket's Link ID" && has 'DECISIONS.md:33: unclosed code fence' \
+      && has 'QUESTIONS.md:10: malformed link "Q:feat#0"' && [ "$(grep -c '^[A-Z]*\.md:[0-9]*: ' <<< "$out")" = 11 ] && has "Start each top-level DECISIONS.md bullet" \
+      && ok "L check fails on a top-level bullet or numbered item without its ID, on each malformed link, nested and in tables too, and on an unclosed fence, naming the line and the expected form" || bad "L fail: $out"; }
+  cp "$fd/DECISIONS.md" "$fd/QUESTIONS.md" "$old/"; out=$("$self" check "$old" 2>&1)
+  [ "$out" = "single-repo project ($t/ln): Repo lines optional" ] && ok "L a dir without the marker passes check as before" || bad "L opted out: $out"
+
+  # V. Reversal: an answer carrying `reverses Q:<feature>#<n>` lists every record precedent.ts deps reports for that question
+  git init -q -b main "$t/rv"; fd=$t/rv/.scratch/feat; ticket "$fd" 01 >/dev/null; ticket "$fd" 02 >/dev/null
+  printf '%s\n' '- T:feat#01 - cache - in memory - refunds stay fast (Q:feat#1)' '- T:feat#02 - receipts - one per refund - Q:feat#1 again' > "$fd/DECISIONS.md"
+  mkdir -p "$t/rv/.scratch/other"; printf '%s\n' '1. Refund copy? (relies on Q:feat#1)' '   -> 2026-01-03: "refunded"' > "$t/rv/.scratch/other/QUESTIONS.md"
+  printf '%s\n' '1. Refund on handoff?' '   -> 2026-01-02: yes' '2. Quoted only: `reverses Q:feat#5` is no Reversal' '   -> 2026-01-04: ok' \
+    '3. Refund on handoff, again?' '   -> 2026-02-01: no; reverses Q:feat#1' '   dependents: T:feat#01 (keep)' > "$fd/QUESTIONS.md"
+  touch "$fd/.link-ids"; rv(){ HOME=$t "$self" check "$fd" 2>&1; }  # HOME: no Realm config, so the search stays in this project
+  out=$(rv) && bad "V a Reversal missing dependents must fail check" || {
+    has "QUESTIONS.md:5: Q:feat#3 reverses Q:feat#1 but does not list Q:other#1, T:feat#02" && [ "$(grep -c 'reverses Q:' <<< "$out")" = 1 ] \
+      && ok "V check fails on a Reversal omitting a dependent, naming the missing Link IDs (another feature's too)" || bad "V incomplete: $out"; }
+  rm "$fd/.link-ids"; out=$(rv) && ok "V a dir without the Link IDs marker passes check as before" || bad "V opted out: $out"; touch "$fd/.link-ids"
+  sed -i.bak 's/^   dependents: .*/   dependents: T:feat#01 (keep), T:feat#02 (changes -> ticket 03), Q:other#1 (ask)/' "$fd/QUESTIONS.md"; rm "$fd/QUESTIONS.md.bak"
+  out=$(rv) && ok "V check passes a complete Reversal" || bad "V complete: $out"
+  printf '%s\n' '4. Later reliance? -> 2026-02-05: relies on Q:feat#1' >> "$fd/QUESTIONS.md"
+  printf '%s\n' '2. Later copy? -> 2026-03-01: relies on Q:feat#1' >> "$t/rv/.scratch/other/QUESTIONS.md"
+  out=$(rv) && ok "V records written after a Reversal (a later line, a later date) never fail it" || bad "V later: $out"
+  local form; cp "$fd/QUESTIONS.md" "$t/rv-q.md"
+  for form in 'Reverses Q:feat#1' 'reverses: Q:feat#1' 'REVERSES [Q:feat#1]'; do
+    sed -e "s/reverses Q:feat#1\$/$form/" -e 's/`reverses Q:feat#5`/`Q:feat#5`/' -e 's/^   dependents: .*/   dependents: T:feat#01 (keep)/' "$t/rv-q.md" > "$fd/QUESTIONS.md"
+    out=$(rv) && bad "V '$form' must be checked as a Reversal" || {
+      has "Q:feat#3 reverses Q:feat#1 but does not list Q:other#1, T:feat#02" && ok "V a Reversal written '$form' is checked" || bad "V $form: $out"; }
+  done
+  cp "$t/rv-q.md" "$fd/QUESTIONS.md"; mv "$fd/DECISIONS.md" "$t/rv-d.md"; mkdir "$fd/DECISIONS.md"  # both checkers crash on it
+  out=$(rv) && bad "V a checker that crashes must fail check" || {
+    has "precedent.ts check $fd failed (exit 1) without a report: Error: EISDIR" && has "links.ts $fd failed (exit 1) without a report" \
+      && ok "V check fails, with the error, when precedent.ts check or links.ts crashes" || bad "V crash: $out"; }
+  rmdir "$fd/DECISIONS.md"; mv "$t/rv-d.md" "$fd/DECISIONS.md"
+  local wfd=$t/rv/.worktrees/feat-int/.scratch/feat; git init -q -b main "$t/rv/.worktrees/feat-int"; mkdir -p "$wfd"; cp -R "$fd/issues" "$fd/DECISIONS.md" "$fd/.link-ids" "$wfd/"
+  sed 's/^   dependents: .*/   dependents: T:feat#01 (keep)/' "$fd/QUESTIONS.md" > "$wfd/QUESTIONS.md"
+  out=$(HOME=$t "$self" check "$wfd" 2>&1) && bad "V a worktree copy's incomplete Reversal must fail check" || {
+    has "does not list Q:other#1, T:feat#02" && ok "V check reads a feature dir inside a worktree, not the main checkout's copy" || bad "V worktree: $out"; }
+  printf '%s\n' '' '## Answers (2026-03-01)' '' '1. reverses Q:feat#9' >> "$fd/QUESTIONS.md"
+  out=$(rv) && bad "V a Reversal of an unknown question must fail check" || {
+    has "QUESTIONS.md:1: Q:feat#1 reverses Q:feat#9, which is not found" && ok "V check fails on a Reversal of a question it cannot find (an Answers round)" || bad "V dangling: $out"; }
+
+  # W. the feature dir tracked inside the integration worktree: the run's records live in the main checkout, so finish
+  # removes the worktree whether or not git ignores .wave-review, and the Event log and gate list outlive it
+  local w excl
+  for w in plain ignored; do
+    p=$t/w-$w; git init -q -b main "$p"; git -C "$p" commit -q --allow-empty -m init
+    excl='.worktrees/'; [ "$w" = plain ] || excl=$'.worktrees/\n.wave-review/'; printf '%s\n' "$excl" > "$p/.git/info/exclude"
+    iw=$p/.worktrees/v2; git -C "$p" worktree add -q -b feature/v2 "$iw" main
+    fd=$iw/.scratch/v2; mkdir -p "$fd/issues"; printf '# 01\n\n**Status:** done\n' > "$fd/issues/01-x.md"
+    git -C "$iw" add .scratch/v2; git -C "$iw" commit -qm tickets; ev=$p/.scratch/.wave-review/v2
+    # ignored: a run started before the move kept its records in the worktree; they move out with its next command
+    [ "$w" = plain ] || { mkdir -p "$iw/.scratch/.wave-review/v2"; printf 'old\tset in-progress\t01\t0\n' > "$iw/.scratch/.wave-review/v2/EVENTS.tsv"
+      out=$("$self" metrics "$fd" 2>&1); has "== v2 event log: 1 commands" || bad "W $w metrics, the first command, reads the old Event log: $out"; }
+    for c in "${GATES[@]}"; do "$self" gate "$fd" "$c" "skip: n/a" >/dev/null 2>&1; done
+    out=$("$self" metrics "$fd" 2>&1); has "== v2 event log: " || bad "W $w metrics finds the Event log: $out"
+    out=$(cd "$p" && "$self" finish "$fd" 2>&1); c=$?
+    [ "$c" = 0 ] && has "removed $iw " && [ ! -d "$iw" ] && [ -s "$ev/GATES.tsv" ] && [ "$(tail -1 "$ev/EVENTS.tsv" | cut -f2-4)" = "$(printf 'finish\t\t0')" ] \
+      && grep -qxF "$ev/EVENTS.tsv" "$GRIND_EVENT_LOGS" && { [ "$w" = plain ] || head -1 "$ev/EVENTS.tsv" | grep -q '^old' && [ ! -e "$iw/.scratch/.wave-review" ]; } \
+      && ok "W feature dir in the integration worktree ($w .wave-review): finish removes it, the Event log and gate list stay" || bad "W $w: $c $out / $(ls -aR "$p/.scratch" 2>&1 | head)"
+  done
+  # W. a run upgraded mid-way holds records in both places (one real run: reports in the main checkout, LEDGER in the
+  # worktree): the next command merges the old ones in, no line twice, and finish loses none of them
+  p=$t/w-merge; git init -q -b main "$p"; git -C "$p" commit -q --allow-empty -m init; printf '.worktrees/\n.wave-review/\n' > "$p/.git/info/exclude"
+  iw=$p/.worktrees/v2; git -C "$p" worktree add -q -b feature/v2 "$iw" main; fd=$iw/.scratch/v2; tk=$(ticket "$fd" 01)
+  printf '## Wave 1\n01\n## Wave 2\n02\n' > "$fd/WAVES.md"; git -C "$iw" add .scratch/v2; git -C "$iw" commit -qm tickets
+  local ow=$iw/.scratch/.wave-review/v2 x y; ev=$p/.scratch/.wave-review/v2; mkdir -p "$ow/w1" "$ev"
+  x=$(printf '2026-01-01T00:00:01Z\treviewed\t## Wave 1\t0\t\t'); y=$(printf '2026-01-02T00:00:00Z\tset done\t02\t0\t\t')
+  echo r1 > "$ow/w1/report.md"; echo old > "$ow/notes.md"; echo same > "$ow/same.md"
+  printf '## Wave 1\t%s\t2026-01-01T00:00\n' "$ow/w1/report.md" > "$ow/LEDGER"
+  printf 'review\tskip: old\t2026-01-01T00:00\ncoverage\tskip: old\t2026-01-01T00:00\n' > "$ow/GATES.tsv"
+  printf '2026-01-01T00:00:00Z\tset in-progress\t01\t0\t\t\n%s\n' "$x" > "$ow/EVENTS.tsv"
+  echo r2 > "$ev/report-2.md"; echo new > "$ev/notes.md"; echo same > "$ev/same.md"; printf '%s\n%s\n' "$x" "$y" > "$ev/EVENTS.tsv"
+  out=$("$self" gate "$fd" 2>&1)
+  has "coverage  skip: old" && has "next due: verify" && [ ! -e "$iw/.scratch/.wave-review" ] \
+    && ok "W merge: gate <dir> lists the gates the worktree's old ledger recorded, and the old copy is gone" || bad "W merge gate: $out / $(ls -aR "$iw/.scratch" | head)"
+  finish_ticket "$tk" "$iw"; out=$("$self" set "$tk" done 2>&1)
+  [ $? = 0 ] && ok "W merge: set done sees the wave the old ledger reviewed" || bad "W merge set done: $out"
+  for c in "${GATES[@]:2}"; do "$self" gate "$fd" "$c" "skip: n/a" >/dev/null 2>&1; done
+  git -C "$iw" add -A; git -C "$iw" commit -qm done; out=$(cd "$p" && "$self" finish "$fd" 2>&1); c=$?
+  [ "$c" = 0 ] && [ ! -d "$iw" ] && [ "$(cat "$ev/w1/report.md" "$ev/report-2.md" "$ev/notes.md" "$ev/notes.md.from-worktree" "$ev/same.md")" = "$(printf 'r1\nr2\nnew\nold\nsame')" ] \
+    && [ ! -e "$ev/same.md.from-worktree" ] && [ "$(cat "$ev/LEDGER")" = "$(printf '## Wave 1\t%s\t2026-01-01T00:00' "$ev/w1/report.md")" ] \
+    && [ "$(cut -f1 "$ev/GATES.tsv" | paste -sd' ' -)" = "${GATES[*]}" ] && [ "$(grep -cxF "$x" "$ev/EVENTS.tsv")" = 1 ] && [ "$(sed -n 3p "$ev/EVENTS.tsv")" = "$y" ] \
+    && [ "$(head -1 "$ev/EVENTS.tsv" | cut -f2)" = "set in-progress" ] && [ "$(tail -1 "$ev/EVENTS.tsv" | cut -f2-4)" = "$(printf 'finish\t\t0')" ] \
+    && ok "W merge: finish removes the worktree and loses no report, review, gate or Event log line, none twice" \
+    || bad "W merge finish: $c $out / $(ls -aR "$ev" | head -20) / $(cat "$ev/LEDGER" "$ev/EVENTS.tsv" 2>&1)"
+
   rm -rf "$t"
   [ "$fails" = 0 ] && echo "selftest ok" || { echo "selftest: $fails failed"; return 1; }
 }
 
-case "${1:-}" in
-  selftest) cmd_selftest ;;
-  status)   pack_notice "$2"; cmd_status "$2" ;;
-  frontier) pack_notice "$2"; cmd_frontier "$2" ;;
-  set)      pack_notice "$(feature_of "$2")"; cmd_set "$2" "$3" ;;
-  reread)   cmd_reread "${2:-}" ;;
-  metrics)  shift; python3 "$(dirname "$0")/metrics.py" "$@" ;;
-  tick)     shift; cmd_tick "$@" ;;
-  recheck)  shift; cmd_recheck "$@" ;;
-  new)      cmd_new "$2" "$3" ;;
-  reviewed) cmd_reviewed "${2:-}" "${3:-}" "${4:-}" ;;
-  evidence) shift; cmd_evidence "$@" ;;
-  repos)    cmd_repos "$2" ;;
-  check)    cmd_check "$2" ;;
-  live)     cmd_live "$2" ;;
-  finish)   cmd_finish "$2" "${3:-}" ;;
-  *) echo "usage: grind.sh {selftest|status <dir>|reread <dir>|metrics <dir>...|metrics --all <project>|live <dir>|finish <dir> [branch]|frontier <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|repos <dir>|check <dir>}"; exit 1 ;;
-esac
+# metrics reads the records where ledger_dir keeps them, so a run's old in-worktree ones are merged in first.
+# shortcut: --all <project> merges nothing, its feature dirs merge with their next state command.
+cmd_metrics(){ local a; for a in "$@"; do [ ! -d "$a" ] || ! is_feature "$a" || ledger_dir "$a" >/dev/null; done
+  node "$(dirname "$0")/metrics.ts" "$@"; }
+usage(){ echo "usage: grind.sh {selftest|status <dir>|reread <dir>|metrics <dir>...|metrics --all <project>|live <dir>|finish <dir> [branch]|frontier <dir>|init <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|evidence <dir> <dest> <file>...|gate <dir> [<gate> <artifact|skip: why>]|repos <dir>|check <dir>}"; }
+
+# Read-only commands run as they are; any other cmd_<name> is a state command and goes through `logged`, so a command
+# added later is logged unless someone puts it here (the selftest checks the usage line against both).
+READ_ONLY=(selftest status frontier metrics repos check live)
+c=${1:-}; [ $# = 0 ] || shift
+if [[ " ${READ_ONLY[*]} " == *" $c "* ]] || { [ "$c" = gate ] && [ $# -le 1 ]; }; then  # gate <dir> alone only prints
+  case $c in status) for a in "$@"; do [ "$a" = --json ] || pack_notice "$a"; done ;; frontier) pack_notice "${1:-}" ;; esac
+  "cmd_$c" "$@"
+elif [ -n "$c" ] && declare -F "cmd_$c" >/dev/null; then
+  [ "$c" != set ] || [ ! -f "${1:-}" ] || pack_notice "$(feature_of "$1")"
+  logged "$c" "$@"
+else usage; exit 1; fi

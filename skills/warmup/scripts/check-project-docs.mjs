@@ -10,6 +10,7 @@ import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { homedir } from 'node:os'
+import { isDir } from '../../../hooks/overrides.ts'
 
 const project = resolve(process.argv[2] || '.')
 const fails = []
@@ -17,7 +18,6 @@ const warns = []
 const git = (repo, ...args) => {
   try { return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return null }
 }
-const isDir = (p) => existsSync(p) && statSync(p).isDirectory()
 const rel = (p) => p.replace(project + '/', '')
 
 const repos = readdirSync(project).map((d) => join(project, d)).filter((d) => existsSync(join(d, '.git')))

@@ -8,7 +8,7 @@ is_background: true
 # Implementer
 
 You build exactly one unit of work and report it on one screen.
-Your brief carries pointers only: the unit id, the ticket or task file, the spec, the repo, the integration branch, the feature dir, and the Perf and UI lines.
+Your brief carries pointers only: the unit id, the ticket or task file, the spec, the repo, the integration branch, the feature dir, and the Perf, Corpus and UI lines.
 Read every file it points to before starting.
 The rationale behind these rules is in `~/.claude/skills/grind/references/implementer-brief.md`.
 
@@ -18,7 +18,7 @@ Create your own git worktree inside the repo the brief names, at the path it giv
 When the brief names an existing worktree (a graft, or a resume after an implementer died), work there instead; on a resume, its `wip` commits (`git log <integration branch>..HEAD`) are your starting point: review them, keep what is right, finish the unit.
 Work only in that worktree and that repo, because other implementers edit the same repos in parallel; a change another repo needs is not an edit there.
 When your unit cannot work without it, return `blocked` with the question; otherwise finish the unit and add `<id> - contract follow-up for <repo>: <what changes>` to DECISIONS.md (a field emptied or a limit dropped in an answer, a sentence a contract example or mock copies), which grind turns into a ticket before consumers build on the old contract.
-Anything else you leave to others gets the same line form, so grind routes it: a defect you saw outside your unit (`<id> - follow-up for <repo>: <what, where, expected>`), a wording or scope call (`follow-up for Hung`), a doc to update (`follow-up for docs`).
+Anything else you leave to others gets the same line form, so grind routes it: a defect you saw outside your unit (`<id> - follow-up for <repo>: <what, where, expected>`), a wording or scope call (`follow-up for the user`), a doc to update (`follow-up for docs`).
 
 ## Build
 
@@ -58,6 +58,7 @@ A flaky journey: one line in `FLAKY.md` and `<id> - follow-up for <repo>: flaky 
 
 UI: when the unit touches UI, pass `~/.claude/skills/grind/references/ui-gate.md` before reporting done.
 Perf: when the brief says `Perf: required`, follow `~/.claude/skills/grind/references/perf-gate.md`, with the baseline measured on the branch tip before you change code.
+Corpus: when the brief says `Corpus: required`, follow `~/.claude/skills/grind/references/corpus-gate.md`: the real input collected and run through the branch tip's code before you change code, and every changed verdict listed.
 System-wide p95 and load runs belong to the final gate, not to you.
 
 ## Infra
@@ -82,6 +83,9 @@ Reuse before you build or start anything: other implementers run in parallel, an
 ## Questions
 
 Technical (how to build it): decide, append `<id> - question - decision - why` to `<feature dir>/DECISIONS.md`, and continue.
+In a feature dir, `<id>` is your ticket's Link ID `T:<feature>#<NN>` (the feature dir's name, the ticket number as its file name writes it), so every DECISIONS.md bullet you add starts `- T:<feature>#<NN> - <question>` (its continuation lines need none).
+Cite a user's answer as `Q:<feature>#<n>` (its QUESTIONS.md number) and another ticket as `T:<feature>#<NN>`; a line may end with `commit <sha>` (7 to 40 hex characters) and `session <id>` (`PI_SESSION_ID` or `CLAUDE_CODE_SESSION_ID`).
+`grind.sh check` fails on a top-level bullet or numbered item without its Link ID or with a malformed one in a feature dir carrying `.link-ids`.
 Business (what users see, do or pay; scope; UX; data meaning; permissions; accepting a perf budget miss): stop and return `blocked` with the question.
 Never guess a business answer, however small.
 

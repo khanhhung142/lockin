@@ -1,6 +1,7 @@
 // Pure logic for the lockin pi extension. No pi imports, so `node --test` runs it directly.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { dropHeredocs, QUOTED, shlexSplit, unwrapShellC } from "../../../hooks/test_guard.ts";
 
 export const MAX_PARALLEL_TASKS = 8;
 export const MAX_CONCURRENCY = 4;
@@ -300,7 +301,7 @@ function sessionSlug(value) {
 /**
  * pi flags that save a child's session as `<sessionsRoot>/subagents/<parent id>/<time>_<agent>-<rand>.jsonl`,
  * named after its agent, so a long run stays replayable (a grind run left 54 subagent-hours with no transcript, retro 2026-12-07).
- * session-trends.py globs `sessions/*\/*.jsonl` (top level only), so these children stay out of Hung's per-day numbers.
+ * session-trends.ts globs `sessions/*\/*.jsonl` (top level only), so these children stay out of the user's per-day numbers.
  */
 export function sessionArgs(sessionsRoot, parentId, agentName, rand) {
 	const name = agentName || "default";
@@ -324,7 +325,7 @@ export function parsePower(text) {
 
 /**
  * Hold `caffeinate -i` while an agent runs or ran within the last 2 min, the Mac idle-slept mid-run even on AC (retro 2026-12-07).
- * Hung's rule: on battery only while the charge is above 30%.
+ * The user's rule: on battery only while the charge is above 30%.
  */
 export function holdAwake({ running, lastBusyAt, now, power }) {
 	const busy = running || (lastBusyAt !== undefined && now - lastBusyAt < AWAKE_IDLE_RELEASE_MS);
@@ -503,10 +504,11 @@ export function truncate(text, limit = MAX_RESULT_BYTES) {
 // Lockin mode
 // ---------------------------------------------------------------------------
 
-/** `/lockin off|disable|stop` turns off; anything else turns on with that text as the task. */
+/** `/lockin off|disable|stop` turns off, `/lockin board` toggles the Board; anything else turns on with that text as the task. */
 export function parseLockinArgs(args) {
 	const text = String(args ?? "").trim();
 	if (/^(off|disable|stop)$/i.test(text)) return { action: "off" };
+	if (/^board$/i.test(text)) return { action: "board" };
 	return { action: "on", task: text };
 }
 
@@ -569,4 +571,331 @@ export function injectionFor(state, messageType, skillPath, inline) {
 	if (state.pendingActivation) parts.push(activationText(skillPath, inline));
 	parts.push(reminderText(skillPath));
 	return parts.join("\n\n");
+}
+
+// ---------------------------------------------------------------------------
+// Board: a running grind's progress and active tickets, at most 6 lines near the editor
+// ---------------------------------------------------------------------------
+
+export const BOARD_MAX_LINES = 6;
+export const BOARD_SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
+
+// Grind detection runs on every bash command of the session, so its work per command is capped: real commands stay
+// under 34 KB (12,000 commands of local sessions, grind ones under 17 KB), and nesting deeper than 8 `$(...)` is no grind.
+const DETECT_MAX_CHARS = 32 * 1024;
+const DETECT_MAX_DEPTH = 8;
+const SUB = /\uE000(\d+)\uE001/y; // a placeholder for an unquoted substitution, kept whole through word splitting
+const SPECIAL = /[\\`$#&\n;|()]/g; // the characters shellSegments acts on
+
+/** The index of the `)` closing the `(` before `from` (or of the backtick closing one), or the end of `s`. */
+function closing(s, from, tick) {
+	if (tick) {
+		const j = s.indexOf("`", from);
+		return j < 0 ? s.length : j;
+	}
+	for (let depth = 1, i = from; i < s.length; i++) {
+		if (s[i] === "\\") i++;
+		else if (s[i] === "(") depth++;
+		else if (s[i] === ")" && --depth === 0) return i;
+	}
+	return s.length;
+}
+
+/**
+ * The simple commands of a script as words (quotes removed by the hooks' shlexSplit), `(` and `)` between them, and the
+ * inner text of each unquoted `$(...)` or backtick span its words name by placeholder; comments dropped. Heredocs and
+ * `sh -c` bodies are the caller's: it runs the hooks' dropHeredocs and unwrapShellC first.
+ */
+function shellSegments(s) {
+	// quoted text masked to the same length, so a separator or `$(` inside quotes is never seen
+	const m = s.replace(QUOTED, (q) => q[0] + "x".repeat(q.length - 2) + q[q.length - 1]);
+	const segments = [];
+	const subs = [];
+	let text = "";
+	let from = 0;
+	const end = (i) => {
+		text += s.slice(from, i);
+		let words;
+		try {
+			words = shlexSplit(text);
+		} catch {
+			words = text.split(/\s+/).filter(Boolean); // an unclosed quote: the shell would refuse it anyway
+		}
+		if (words.length) segments.push(words);
+		text = "";
+	};
+	for (let i = 0; i < m.length; i++) {
+		SPECIAL.lastIndex = i; // jump over ordinary characters, most of a command
+		if (!SPECIAL.exec(m)) break;
+		i = SPECIAL.lastIndex - 1;
+		const c = m[i];
+		if (c === "\\") i++;
+		else if (c === "`" || m.startsWith("$(", i)) {
+			const tick = c === "`";
+			const j = closing(m, i + (tick ? 1 : 2), tick);
+			text += `${s.slice(from, i)}\uE000${subs.push(s.slice(i + (tick ? 1 : 2), j)) - 1}\uE001`;
+			from = Math.min(j + 1, m.length);
+			i = from - 1;
+		} else if (c === "#" && (i === 0 || /[\s;&|()]/.test(m[i - 1]))) {
+			end(i);
+			const newline = m.indexOf("\n", i);
+			from = newline < 0 ? m.length : newline; // the newline still ends the command
+			i = from - 1;
+		} else if (c === "&" && (m[i - 1] === ">" || m[i + 1] === ">")) continue; // 2>&1, &>
+		else if (c === "\n" || c === ";" || c === "&" || c === "|" || c === "(" || c === ")") {
+			end(i);
+			if (c === "(" || c === ")") segments.push(c); // a subshell's cd stays inside it
+			from = i + 1;
+		}
+	}
+	end(m.length);
+	return { segments, subs };
+}
+
+/** A word's value: `~`, `$NAME`, `${NAME}`, `${NAME:-x}` through `get` (unset is empty), substitutions through `subst`. */
+function expandWord(word, get, subst, subs) {
+	let out = "";
+	for (let i = 0; i < word.length; ) {
+		const c = word[i];
+		SUB.lastIndex = i;
+		const sub = c === "\uE000" && SUB.exec(word);
+		if (sub) {
+			out += subst(subs[Number(sub[1])]);
+			i += sub[0].length;
+		} else if (c === "`" || word.startsWith("$(", i)) {
+			// a quoted substitution, its quotes removed by shlexSplit with the word's
+			const tick = c === "`";
+			const j = closing(word, i + (tick ? 1 : 2), tick);
+			out += subst(word.slice(i + (tick ? 1 : 2), j));
+			i = j + 1;
+		} else if (c === "~" && i === 0 && /^~(\/|$)/.test(word)) {
+			out += get("HOME");
+			i++;
+		} else {
+			const m = c === "$" && word.slice(i).match(/^\$(?:\{([A-Za-z_]\w*)(?::?-([^}]*))?\}|([A-Za-z_]\w*)|[0-9@*#?$!-])/);
+			if (m) {
+				const name = m[1] ?? m[3];
+				out += (name && get(name)) || (m[2] ?? "");
+				i += m[0].length;
+			} else out += word[i++];
+		}
+	}
+	return out;
+}
+
+const ASSIGNMENT = /^[A-Za-z_]\w*=/;
+const LAUNCHER = /^(bash|sh|zsh|env|exec|time|command|nohup)$/;
+// most words name no .scratch path, and resolving each one was a fifth of the detection time
+const scratchOf = (base, word) => ((word.includes(".scratch") || base.includes(".scratch")) && /\.scratch\/[^/]/.test(path.resolve(base, word)) ? path.resolve(base, word) : undefined);
+
+/**
+ * The feature dir (`<project>/.scratch/<feature>`, absolute) a bash command runs `grind.sh` on, or undefined; it never throws.
+ * `grind.sh` may be named directly, through `bash`, or through a shell variable; `vars` carries the session's
+ * assignments from one command to the next (it is updated). Follows `cd`, `for x in`, and `$(...)` values that name a
+ * path under `.scratch/` (`t=$(ls $F/issues/03-*.md)`); the first argument after the subcommand under `.scratch/<name>` wins.
+ * shortcut: single-quoted `$NAME` expands like a double-quoted one, as quotes are gone after shlexSplit; no grind command depends on it.
+ */
+export function grindDir(command, cwd, home, vars = {}) {
+	if (typeof command !== "string") return undefined;
+	let base = cwd;
+	let found;
+	// runs each simple command of text; returns the first `.scratch` path an argument names, a substitution's value
+	const run = (text, depth) => {
+		if (depth > DETECT_MAX_DEPTH) return undefined;
+		let named;
+		const subshell = (inner) => {
+			const outer = base;
+			const value = run(inner, depth + 1);
+			base = outer;
+			return value;
+		};
+		const { segments, subs } = shellSegments(text);
+		const get = (name) => (name in vars ? vars[name] : name === "HOME" ? home : name === "PWD" ? base : "");
+		const exp = (w) => expandWord(w, get, (inner) => subshell(inner) ?? "", subs);
+		const bases = [];
+		for (const raw of segments) {
+			if (raw === "(") bases.push(base);
+			if (raw === ")") base = bases.pop() ?? base;
+			if (typeof raw === "string") continue;
+			let k = 0;
+			while (/^(do|then|else|elif|if|while|until|!|\{|\})$/.test(raw[k] ?? "")) k++;
+			if (raw[k] === "for" && raw[k + 2] === "in") {
+				vars[raw[k + 1]] = raw[k + 3] === undefined ? "" : exp(raw[k + 3]); // the first item stands for the loop
+				continue;
+			}
+			const declare = /^(export|local|declare|readonly|typeset)$/.test(raw[k] ?? "");
+			if (declare || raw.slice(k).every((w) => ASSIGNMENT.test(w))) {
+				for (const w of raw.slice(k)) if (ASSIGNMENT.test(w)) vars[w.slice(0, w.indexOf("="))] = exp(w.slice(w.indexOf("=") + 1));
+				continue;
+			}
+			while (ASSIGNMENT.test(raw[k] ?? "")) k++; // env for this command only
+			const words = raw.slice(k).map(exp);
+			if (words[0] === "cd" && words[1]) {
+				base = path.resolve(base, words[1]);
+				continue;
+			}
+			const at = words.findIndex((w) => path.basename(w) === "grind.sh");
+			if (at >= 0 && (at === 0 || LAUNCHER.test(path.basename(words[0])))) {
+				const dir = words.slice(at + 2).filter((w) => !w.startsWith("-")).map((w) => scratchOf(base, w)).find(Boolean);
+				found ??= dir?.match(/^(.*?\/\.scratch\/[^/]+)/)[1];
+			}
+			named ??= words.slice(1).map((w) => scratchOf(base, w)).find(Boolean);
+		}
+		return named;
+	};
+	try {
+		// a backslash-newline continues the line; heredocs and `sh -c` bodies are read as the hooks read them
+		run(unwrapShellC(dropHeredocs(command.slice(0, DETECT_MAX_CHARS).replace(/\\\n/g, " "))), 0);
+	} catch {
+		return undefined; // a parser bug must never reach pi
+	}
+	return found;
+}
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * The ticket a subagent works on: `.worktrees/[<repo>/]<feature>-<NN>-<slug>` in its working directory,
+ * else the first such worktree its brief names (implementers create their worktree, so they start elsewhere).
+ */
+export function ticketOfChild(child, feature) {
+	if (!child || !feature) return undefined;
+	const re = new RegExp(`\\.worktrees/(?:[^\\s/'"\`]+/)*?${escapeRe(feature)}-(\\d+)(?=[-/\\s'"\`).,]|$)`);
+	return (String(child.cwd ?? "").match(re) ?? String(child.task ?? "").match(re))?.[1];
+}
+
+/**
+ * Running children matched to the status's tickets: one per ticket (the latest started), in ticket order,
+ * numbered as the ticket files write them.
+ */
+export function activeTickets(children, status) {
+	const numbers = new Map((status?.tickets ?? []).map((t) => [Number(t.number), t.number]));
+	const byTicket = new Map();
+	for (const c of children ?? []) {
+		if (!c || c.endedAt) continue;
+		const n = ticketOfChild(c, status?.feature);
+		const number = n === undefined ? undefined : numbers.get(Number(n));
+		if (number === undefined) continue;
+		const seen = byTicket.get(number);
+		if (!seen || (c.startedAt ?? 0) >= seen.startedAt) byTicket.set(number, { number, activity: c.activity, startedAt: c.startedAt ?? 0 });
+	}
+	return [...byTicket.values()].sort((a, b) => Number(a.number) - Number(b.number));
+}
+
+const segmenter = new Intl.Segmenter();
+const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1faff}\u{20000}-\u{3fffd}]/u;
+
+/** Terminal cells of plain text: wide CJK and emoji 2, combining marks 0. */
+export function cellWidth(text) {
+	let n = 0;
+	for (const { segment } of segmenter.segment(String(text))) n += WIDE.test(segment) ? 2 : /^\p{M}+$/u.test(segment) ? 0 : 1;
+	return n;
+}
+
+/**
+ * Fit one line's segments into width: drop optional segments (highest `drop` first) while the rest, a `shrink` segment
+ * counted at its minimum, is too wide; then cut the end with an ellipsis. Returns the kept segments.
+ */
+function fit(segments, width) {
+	let kept = segments.filter((s) => s.text);
+	const need = (list) => list.reduce((n, s) => n + (s.shrink ? Math.min(cellWidth(s.text), s.shrink) : cellWidth(s.text)), 0);
+	while (need(kept) > width && kept.some((s) => s.drop)) {
+		const top = Math.max(...kept.map((s) => s.drop ?? 0));
+		kept = kept.filter((s) => s.drop !== top);
+	}
+	if (need(kept.map((s) => ({ text: s.text }))) <= width) return kept;
+	const out = [];
+	let left = width - 1; // room for the ellipsis
+	for (const s of kept) {
+		let text = "";
+		for (const { segment } of segmenter.segment(s.text)) {
+			const w = cellWidth(segment);
+			if (w > left) break;
+			text += segment;
+			left -= w;
+		}
+		const full = text === s.text;
+		out.push({ ...s, text: full ? text : `${text}…` });
+		if (!full) return width > 0 ? out : [];
+	}
+	return out;
+}
+
+const fitLine = (segments, width, paint) => fit(segments, width).map((s) => (s.color ? paint(s.color, s.text) : s.text)).join("");
+
+/** The subagent tool's call line, `Subagent(<agent or parallel · n>) <first task line>`, fit into width. */
+export function liveCallLine(args, width, paint) {
+	const list = args?.chain ?? args?.tasks ?? [];
+	const head = list.length ? `${args.chain ? "chain" : "parallel"} · ${list.length}` : args?.agent || "pi";
+	const first = list.length ? "" : String(args?.task ?? "").split("\n")[0];
+	return fitLine([{ text: "Subagent", color: "toolTitle" }, { text: `(${head})`, color: "accent" }, { text: first && ` ${first}`, color: "dim" }], width, paint);
+}
+
+/**
+ * The subagent live view: per child `  ⎿  <label><activity>` with its stats below while it runs, `Done (<stats>)` or
+ * `Failed: <error>` once it ended, `queued` before it starts. `list` = the call's chain or tasks, labels only when it has any.
+ * Every line fits `width` terminal cells, cut with an ellipsis like the Board; the label takes at most a third of it.
+ */
+export function liveLines(details, list, width, paint, now = Date.now()) {
+	const cap = Math.max(10, Math.min(40, Math.floor(width / 3)));
+	const line = (...segments) => fitLine([{ text: "  ⎿  " }, ...segments], width, paint);
+	return details.results.flatMap((r, i) => {
+		const t = list[i];
+		const what = t?.agent ?? String(t?.task ?? "").replace(/\s+/g, " ").trim();
+		const label = list.length ? `${i + 1}. ${fit([{ text: what }], cap)[0]?.text ?? ""} · ` : "";
+		if (!r) return [line({ text: `${label}queued`, color: "muted" })];
+		const stats = statsLine(r, now);
+		if (details.running && !r.endedAt)
+			return [line({ text: label, color: "accent" }, { text: r.activity ?? "starting…" }), fitLine([{ text: "     " }, { text: stats, color: "dim" }], width, paint)];
+		const error = r.errorMessage ? `: ${r.errorMessage.replace(/\s+/g, " ").trim()}` : "";
+		return [line({ text: label, color: "accent" }, r.failed ? { text: `Failed${error}`, color: "error" } : { text: "Done", color: "success" }, { text: ` (${stats})`, color: "dim" })];
+	});
+}
+
+/** Whether a ticket of the status is in progress: the Board stays while one is, however quiet the feature dir. */
+export function inProgress(status) {
+	return (status?.tickets ?? []).some((t) => /in-progress/i.test(t.status ?? ""));
+}
+
+function etaText(eta) {
+	if (!eta || eta.left === 0) return "no buildable ticket left";
+	return eta.minutes === null || eta.minutes === undefined ? "ETA unknown" : `ETA ~${eta.minutes} min`;
+}
+
+/**
+ * The Board's lines, at most 6: the progress line, then one line per active ticket (`+N more` past five).
+ * `state` = { status (grind.sh status --json, the last one that answered), feature, error (the last read failed), tickets (activeTickets), now }; `paint(color, text)` applies a theme colour.
+ * Every line fits `width` terminal cells.
+ */
+export function boardLines(state, width, paint) {
+	const { status, tickets = [], now = Date.now() } = state;
+	const feature = status?.feature ?? state.feature ?? "";
+	const head = [{ text: "grind", color: "accent" }, { text: ` ${feature}`, color: "muted", drop: 5 }];
+	if (state.error) {
+		// a Node crash prints the source line first and its `Error: ...` line below; anything else leads with its message
+		const lines = String(state.error).split("\n").map((l) => l.trim()).filter(Boolean);
+		head.push({ text: ` · status failed: ${lines.find((l) => /^\w*Error\b/.test(l)) ?? lines[0] ?? ""}`, color: "error" });
+	} else if (status) {
+		const c = status.counts;
+		head.push(
+			{ text: ` · ${c.done}/${c.total} done`, color: "text" },
+			{ text: ` · ${status.counts.ready} ready`, color: "muted", drop: 3 },
+			{ text: ` · ${c.needsHuman} need${c.needsHuman === 1 ? "s" : ""} you`, color: c.needsHuman ? "warning" : "dim", drop: 2 },
+			{ text: ` · ${etaText(status.eta)}`, color: "muted", drop: 4 },
+		);
+	} else head.push({ text: " · reading status…", color: "dim" });
+
+	const frame = BOARD_SPINNER[Math.floor(now / 1000) % BOARD_SPINNER.length];
+	const room = BOARD_MAX_LINES - 1;
+	const shown = tickets.length > room ? tickets.slice(0, room - 1) : tickets;
+	const rows = shown.map((t) => [
+		{ text: frame, color: "accent" },
+		{ text: ` ${t.number}`, color: "accent" },
+		{ text: ` · ${formatDuration(now - t.startedAt)}`, color: "dim", drop: 1 },
+		{ text: ` · ${t.activity ?? "starting…"}`, color: "text", shrink: 10 },
+	]);
+	if (shown.length < tickets.length) rows.push([{ text: `  +${tickets.length - shown.length} more`, color: "dim" }]);
+	// the " · " a segment starts with stays dim, so only its value carries the colour
+	const painted = (s) => (s.text.startsWith(" · ") ? paint("dim", " · ") + (s.text.length > 3 ? paint(s.color, s.text.slice(3)) : "") : paint(s.color, s.text));
+	return [head, ...rows].map((segments) => fit(segments, width).map(painted).join(""));
 }

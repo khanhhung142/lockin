@@ -58,6 +58,6 @@ Follow-up questions reuse the pinned ref and what you already read.
    - When their model is off, a table `You assumed | What actually happens`, one row per claim.
    - UI labels and glossary terms, numbers with units, no file paths or function names.
    - Anything inferred is worded as such ("probably", "not tested").
-2. **Evidence**, for Hung: `repo@ref (sha)`, then each claim with its `file:line` and level.
+2. **Evidence**, for the user: `repo@ref (sha)`, then each claim with its `file:line` and level.
 3. **Found along the way**: bugs or risks the trace exposed, each with a one-line proposed fix and an offer to file a ticket; leave the code unchanged.
 4. **Not checked**: what would raise the weakest claim, in one line.

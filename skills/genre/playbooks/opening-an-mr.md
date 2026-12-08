@@ -19,7 +19,7 @@ When the forge has no CLI (`gh`, `glab`), use its REST API.
    The base is the repo's MR target from that table (for a pattern such as `version/<xx>`, the version the spec names).
    Without a table, it is the branch this feature branched from, when that is not `main`/`master`, or the repo's convention (`dev`, `stage`, `stable` and so on; check `git branch -r` and recent merge commits).
    If the only candidate is `main`/`master`, or two candidates are plausible, ask the user which branch to target.
-   The `mr_guard` hook (`~/.agents/hooks/mr_guard.py`, wired into Claude Code, pi and Cursor) blocks any push to `main`/`master` and any `merge_request.target=main|master`, unless the repo lands by direct merge.
+   The `mr_guard` hook (`~/.agents/hooks/mr_guard.ts`, wired into Claude Code, pi and Cursor) blocks any push to `main`/`master`, any `merge_request.target=main|master`, and `glab mr create --target-branch`/`-b` or `gh pr create --base`/`-B` naming `main`/`master`, unless the repo lands by direct merge.
 3. Work in a git worktree off the base branch, holding only this feature.
 4. Rebase into small, ordered, landable commits: a failing test before its fix, a subtraction before a reshape.
    Commit messages follow `type(scope): subject`, naming a real symbol when one carries the change, with no agent co-author line.
@@ -34,6 +34,8 @@ When the forge has no CLI (`gh`, `glab`), use its REST API.
      Top: what was built in two sentences, the local URLs, the seeded test accounts (seed data only, never a real secret), and each repo's branch and commit.
      Body: one section per requirement of the spec or request, each with the steps to try it (clicks, or a copyable command), the expected result, and your screenshot of that state.
      Bottom: decisions you made alone that the user may want to reverse, open questions, what you did not verify, and the command that stops the stack.
+     With a grind run, "what you did not verify" starts with every final gate `grind.sh gate <feature-dir>` (`~/.claude/skills/grind/grind.sh`) prints as `skip: <reason>`, each with its reason, and names the gates not recorded yet.
+     Update that list whenever a later gate is recorded, so the page the user approves shows every step that was skipped.
    - Walk every step on the page yourself against the running stack before you send it; a step you could not prove says so.
    - Ask for the go with the REVIEW.html path, the branch, base, commit list and the MR.md path (for multi-repo, all repos in one ask).
      The stack keeps running until the user's go or their stop; then remove it per the Docker rules.

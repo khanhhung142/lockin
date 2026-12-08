@@ -57,10 +57,10 @@ interface QuestionnaireResult {
 // After this long with no keypress the tool returns, so the agent keeps working and asks again at the end of its turn.
 const DEFAULT_TIMEOUT_MINUTES = 10;
 
-// A timed-out question lived only in a scratch file, so Hung came back to nothing and had to ask
-// "what did you ask?" (retro 2026-12-06). It now stays pinned above the editor until he types, and goes to Telegram.
+// A timed-out question lived only in a scratch file, so the user came back to nothing and had to ask
+// "what did you ask?" (retro 2026-12-06). It now stays pinned above the editor until the user types, and goes to Telegram.
 const PENDING_WIDGET = "questionnaire-pending";
-const NOTIFY = join(homedir(), ".agents", "hooks", "notify.py");
+const NOTIFY = join(homedir(), ".agents", "hooks", "notify.ts");
 
 export function pendingLines(questions: Question[], answers: Answer[], at: Date): string[] {
 	const answered = new Set(answers.map((a) => a.id));
@@ -75,7 +75,7 @@ export function pendingLines(questions: Question[], answers: Answer[], at: Date)
 function sendTelegram(text: string): void {
 	if (!existsSync(NOTIFY)) return;
 	try {
-		const child = spawn("python3", [NOTIFY, "say", "questionnaire"], { stdio: ["pipe", "ignore", "ignore"] });
+		const child = spawn(process.execPath, [NOTIFY, "say", "questionnaire"], { stdio: ["pipe", "ignore", "ignore"] });
 		child.on("error", () => {});
 		child.stdin.end(text);
 	} catch {

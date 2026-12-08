@@ -11,12 +11,12 @@
 # The merge runs detached in <project>/.worktrees/<repo>/merge-<dst>-<pid>, removed afterwards. Then the local <dst>
 # moves to the result (fast-forward, in the worktree that has it checked out when that one is clean), and with --push
 # origin/<dst> too. A conflict aborts that repo's merge and lists the files; the other repos still run.
-# Hung asked "merge X vào Y cả 2 repo rồi push" about ten times in two weeks; agents rebuilt the loop each time and once
-# left the branch in a worktree he could not check out (retro 2026-12-06).
+# The user asked to "merge X into Y in both repos, then push" about ten times in two weeks; agents rebuilt the loop each time and once
+# left the branch in a worktree they could not check out (retro 2026-12-06).
 # status, per repo: <branch> ahead/behind the base (--base, else origin/HEAD, else main or master), the open MRs that
 # target it (glab; skipped with a note and the web link when glab is missing or origin is not GitLab), and feature/*
 # branches updated in the last 30 days with commits <branch> lacks. An agent that diffed version branches alone told
-# Hung "v1.4 is the same as v1.3" while the v1.4 work sat in an open MR (retro 2026-12-07).
+# the user "v1.4 is the same as v1.3" while the v1.4 work sat in an open MR (retro 2026-12-07).
 set -euo pipefail
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 

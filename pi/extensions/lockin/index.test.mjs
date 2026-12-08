@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { registerHooks } from "node:module";
+import childProcess, { spawnSync } from "node:child_process";
+import { registerHooks, syncBuiltinESMExports } from "node:module";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 
@@ -39,11 +40,12 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), "lockin-home-"));
 process.env.HOME = home;
 const fakeDir = fs.mkdtempSync(path.join(os.tmpdir(), "lockin-fakepi-"));
 process.env.FAKE_PI_DIR = fakeDir;
+process.env.LOCKIN_BOARD_QUIET_MS = "1500"; // the Board's quiet period, 10 min in a real session
 
 const ext = await import(path.join(here, "index.ts"));
 
 function harness() {
-	const h = { handlers: {}, tools: {}, commands: {}, entries: [], sent: [], status: {}, notes: [] };
+	const h = { handlers: {}, tools: {}, commands: {}, entries: [], sent: [], status: {}, notes: [], widgets: {} };
 	ext.default({
 		on: (name, fn) => (h.handlers[name] = fn),
 		registerTool: (tool) => (h.tools[tool.name] = tool),
@@ -58,7 +60,7 @@ function harness() {
 		modelRegistry: { getAvailable: () => [{ provider: "anthropic", id: "claude-opus-5-5" }, { provider: "anthropic", id: "claude-sonnet-5" }] },
 		sessionManager: { getBranch: () => extra.branch ?? h.entries, getSessionId: () => extra.sessionId ?? "parent-1234" },
 		isIdle: () => true,
-		ui: { setStatus: (k, v) => (h.status[k] = v), notify: (m) => h.notes.push(m), confirm: async () => extra.confirm ?? true },
+		ui: { setStatus: (k, v) => (h.status[k] = v), notify: (m) => h.notes.push(m), confirm: async () => extra.confirm ?? true, setWidget: (k, v) => (h.widgets[k] = v) },
 		...extra,
 	});
 	return h;
@@ -68,7 +70,7 @@ test("registers subagent tool, lockin command and the needed events", () => {
 	const h = harness();
 	assert.ok(h.tools.subagent);
 	assert.ok(h.commands["lockin"]);
-	for (const e of ["session_start", "input", "before_agent_start", "turn_end", "agent_start", "agent_settled", "session_shutdown"]) assert.equal(typeof h.handlers[e], "function");
+	for (const e of ["session_start", "input", "before_agent_start", "turn_end", "agent_start", "agent_settled", "session_shutdown", "tool_execution_start"]) assert.equal(typeof h.handlers[e], "function");
 	assert.equal(h.handlers.tool_call, undefined, "no guard duplication: guards.ts owns tool_call guards");
 });
 
@@ -152,7 +154,7 @@ test("keep awake: an agent run holds one caffeinate -w <pi pid>, a child process
 	h.handlers.agent_start({}, h.ctx());
 	h.handlers.agent_start({}, h.ctx());
 	await settle();
-	// This Mac may be on battery under 30%, where Hung's rule releases it; core.holdAwake covers that case.
+	// This Mac may be on battery under 30%, where the user's rule releases it; core.holdAwake covers that case.
 	const { parsePower, holdAwake } = await import("./core.mjs");
 	const power = parsePower(execFileSync("pmset", ["-g", "batt"], { encoding: "utf8" }));
 	const want = holdAwake({ running: true, now: Date.now(), power }) ? 1 : 0;
@@ -296,11 +298,26 @@ test("subagent live view: running updates carry stats, renderers draw Claude Cod
 	assert.match(done, /⎿  Done \(1 tool use · 12 tokens · \d+s\)/);
 	assert.match(done, /ctrl\+o to expand/);
 	assert.match(draw(h.tools.subagent.renderResult(res, { expanded: true }, theme, { args: {} })), /"task":"look around"/);
+
+	// each row stays one terminal line at any width (pi-tui's own cell count), the expanded output still wraps
+	const { visibleWidth } = await import("@earendil-works/pi-tui");
+	const wide = "漢字".repeat(40); // allow-lang: test data, wide characters
+	const tasks = [{ task: `review ${wide}` }, { agent: "implementer" }];
+	const running = { running: true, results: [{ ...live.results[0], activity: `bash: sleep 45 && echo ${wide}` }, { ...res.details.results[0], endedAt: undefined, startedAt: 0 }] };
+	for (const width of [40, 56, 80, 200]) {
+		const rows = h.tools.subagent.renderResult({ details: running }, { expanded: false }, theme, { args: { tasks } }).render(width);
+		assert.equal(rows.length, 4, `width ${width}: two lines per running child`);
+		const call = h.tools.subagent.renderCall({ agent: "implementer", task: `${wide} more` }, theme).render(width);
+		assert.equal(call.length, 1, `width ${width}: one call line`);
+		for (const row of [...rows, ...call]) assert.ok(visibleWidth(row) <= width, `width ${width}: ${JSON.stringify(row)} is ${visibleWidth(row)} cells`);
+	}
+	const expanded = h.tools.subagent.renderResult({ ...res, content: [{ type: "text", text: `${"word ".repeat(30)}end` }] }, { expanded: true }, theme, { args: {} }).render(40);
+	assert.ok(expanded.length > 3 && expanded.every((l) => visibleWidth(l) <= 40) && expanded.at(-1).includes("end"), "the expanded output wraps, nothing cut");
 });
 
-test("turn_end: a final reply claiming an unloaded playbook gets one nudge per name (real 2026-12-07 session)", () => {
+test("turn_end: a final reply claiming an unloaded playbook gets one nudge per name (a synthetic session shaped like the real one, replay 2026-12-07)", () => {
 	const h = harness();
-	const branch = fs.readFileSync(path.join(here, "fixtures", "unloaded-playbook-2026-12-07.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+	const branch = fs.readFileSync(path.join(here, "fixtures", "unloaded-playbook.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 	const ctx = h.ctx({ branch });
 	const done = { outcome: "completed", toolResults: [], entries: [] };
 	assert.equal(h.handlers.turn_end({ ...done, toolResults: [{}] }, ctx), undefined, "mid-run turns are skipped");
@@ -309,4 +326,227 @@ test("turn_end: a final reply claiming an unloaded playbook gets one nudge per n
 	assert.equal(out.entries[0].customType, "lockin-unloaded-playbook");
 	assert.match(out.entries[0].content, /genre\.sh show prod-triage/);
 	assert.equal(h.handlers.turn_end(done, ctx), undefined, "one nudge per name");
+});
+
+// ---------------------------------------------------------------------------
+// Board
+// ---------------------------------------------------------------------------
+
+const until = async (what, check, ms = 8000) => {
+	const end = Date.now() + ms;
+	for (;;) {
+		const value = check();
+		if (value) return value;
+		if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+		await new Promise((r) => setTimeout(r, 25));
+	}
+};
+
+function grindProject() {
+	const project = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lockin-board-")));
+	const issues = path.join(project, ".scratch", "feat", "issues");
+	fs.mkdirSync(issues, { recursive: true });
+	fs.writeFileSync(path.join(issues, "01-a.md"), "**Status:** done\n**Blocked by:** None\n");
+	fs.writeFileSync(path.join(issues, "02-b.md"), "**Status:** ready-for-agent\n**Blocked by:** 01\n");
+	fs.writeFileSync(path.join(issues, "03-c.md"), "**Status:** needs-human\n**Blocked by:** None\n");
+	fs.mkdirSync(path.join(project, ".worktrees", "app", "feat-02-b"), { recursive: true });
+	return { project, issues };
+}
+
+function boardView(h) {
+	const factory = h.widgets["lockin-board"];
+	if (!factory) return undefined;
+	const renders = { n: 0 };
+	const component = factory({ requestRender: () => renders.n++ }, { fg: (_c, t) => t });
+	return { render: (width = 120) => component.render(width), renders };
+}
+
+test("board: a grind.sh command shows the Board, a ticket file change refreshes it, a subagent's ticket gets a line", async () => {
+	const h = harness();
+	const { project, issues } = grindProject();
+	const ctx = h.ctx({ cwd: project });
+	h.handlers.tool_execution_start({ toolName: "bash", args: { command: "ls .scratch/feat" } }, ctx);
+	assert.equal(h.widgets["lockin-board"], undefined, "no grind, no Board");
+	h.handlers.tool_execution_start({ toolName: "bash", args: { command: "~/.claude/skills/grind/grind.sh status .scratch/feat" } }, ctx);
+	const view = boardView(h);
+	assert.ok(view, "the Board is shown");
+	assert.deepEqual(await until("status", () => (view.render()[0].includes("done") ? view.render() : undefined)), [
+		"grind feat · 1/3 done · 1 ready · 1 needs you · ETA unknown", // the needs-human ticket is not ready
+	]);
+
+	fs.writeFileSync(path.join(issues, "02-b.md"), "**Status:** done\n**Blocked by:** 01\n");
+	await until("refresh on a ticket file change", () => view.render()[0].includes("2/3 done"));
+	assert.equal(view.render()[0], "grind feat · 2/3 done · 0 ready · 1 needs you · no buildable ticket left");
+
+	const seen = [];
+	const original = process.argv[1];
+	process.argv[1] = path.join(here, "fixtures", "fake-pi.mjs");
+	try {
+		await h.tools.subagent.execute("call-1", { tasks: [{ task: "build 02", cwd: path.join(project, ".worktrees", "app", "feat-02-b") }, { task: "review the wave" }] }, undefined, () => seen.push(view.render(60)), ctx);
+	} finally {
+		process.argv[1] = original;
+	}
+	const line = seen.flat().find((l) => / 02 · /.test(l));
+	assert.match(line ?? "", /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] 02 · \d+s · (starting…|read src\/app\.ts|\{.*)$/, "the child's ticket, its time and activity");
+	assert.ok(seen.every((lines) => lines.length <= 2 && lines.every((l) => l.length <= 60)), "the reviewer matches no ticket; every line fits");
+	assert.ok(view.renders.n > 0, "updates rerender the widget in place");
+	assert.equal(view.render().length, 1, "a finished subagent leaves the Board");
+	h.handlers.session_shutdown({}, ctx);
+	assert.equal(h.widgets["lockin-board"], undefined, "shutdown clears it");
+});
+
+test("board: /lockin board toggles it; it goes once nothing runs, no ticket is in progress and the dir stops changing", async () => {
+	const h = harness();
+	const { project, issues } = grindProject();
+	fs.writeFileSync(path.join(issues, "02-b.md"), "**Status:** in-progress\n**Blocked by:** 01\n");
+	const ctx = h.ctx({ cwd: project });
+	h.handlers.tool_execution_start({ toolName: "bash", args: { command: `bash ~/.claude/skills/grind/grind.sh set ${issues}/02-b.md in-progress` } }, ctx);
+	assert.ok(h.widgets["lockin-board"]);
+	await h.commands.lockin.handler("board", ctx);
+	assert.equal(h.widgets["lockin-board"], undefined);
+	assert.match(h.notes.at(-1), /^Board off/);
+	await h.commands.lockin.handler("board", ctx);
+	assert.ok(h.widgets["lockin-board"]);
+	assert.equal(h.notes.at(-1), "Board on.");
+	assert.equal(h.entries.length, 0, "toggling the Board leaves lockin mode alone");
+
+	const view = boardView(h);
+	await until("status", () => view.render()[0].includes("done"), 15_000);
+	// a slow host only delays the quiet stop, so waiting past the 1.5 s quiet period cannot fail a correct Board
+	await new Promise((r) => setTimeout(r, 2500));
+	assert.ok(h.widgets["lockin-board"], "a ticket in progress keeps it past the quiet period");
+	fs.writeFileSync(path.join(issues, "02-b.md"), "**Status:** done\n**Blocked by:** 01\n");
+	await until("the Board to go once no ticket is in progress and the dir is quiet", () => h.widgets["lockin-board"] === undefined, 15_000);
+
+	await h.commands.lockin.handler("board", ctx);
+	await h.commands.lockin.handler("board", ctx);
+	assert.equal(h.notes.at(-1), "Board on; it shows while this session runs a grind.");
+
+	// after the quiet stop, a grind command through variables an earlier command assigned brings it back
+	h.handlers.tool_execution_start({ toolName: "bash", args: { command: "G=~/.claude/skills/grind/grind.sh; F=.scratch/feat; I=.worktrees/app" } }, ctx);
+	assert.equal(h.widgets["lockin-board"], undefined, "assignments alone run no grind");
+	h.handlers.tool_execution_start({ toolName: "bash", args: { command: "for n in 02; do t=$(ls $F/issues/$n-*.md); bash \"$G\" recheck $t $I 2>&1 | tail -3; done" } }, ctx);
+	assert.ok(h.widgets["lockin-board"], "back on the next grind command");
+	h.handlers.session_shutdown({}, ctx);
+});
+
+/** Every `grind.sh status --json` the Board starts: the count, and a promise for the next one started from now to call back. */
+function statusReads(reply) {
+	const original = childProcess.execFile;
+	const reads = { n: 0, waiters: [] };
+	reads.next = () => new Promise((r) => reads.waiters.push({ after: reads.n, r }));
+	childProcess.execFile = (file, args, opts, done) => {
+		if (!args?.includes("--json")) return original(file, args, opts, done);
+		const n = ++reads.n;
+		const back = (...a) => {
+			done(...a);
+			const due = reads.waiters.filter((w) => w.after < n);
+			reads.waiters = reads.waiters.filter((w) => w.after >= n);
+			for (const w of due) w.r();
+		};
+		if (!reply) return original(file, args, opts, back);
+		process.nextTick(() => back(...reply(n)));
+		return {};
+	};
+	syncBuiltinESMExports();
+	reads.restore = () => {
+		childProcess.execFile = original;
+		syncBuiltinESMExports();
+	};
+	return reads;
+}
+
+test("board: the ETA stays what grind.sh live prints", async () => {
+	const h = harness();
+	const { project, issues } = grindProject();
+	const fd = path.dirname(issues);
+	// 2 done in the last 24 h, the first 12 h ago, 1 buildable left: ~360 min, one minute more every 2 min
+	const stamp = (ago) => new Date(Date.now() - ago * 1000 - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 19); // local time
+	fs.writeFileSync(path.join(issues, "04-d.md"), "**Status:** done\n**Blocked by:** None\n");
+	for (const [n, ago] of [["01", 43_200], ["04", 3600]]) {
+		fs.mkdirSync(path.join(fd, "evidence", n), { recursive: true });
+		fs.writeFileSync(path.join(fd, "evidence", n, "recheck.log"), `# recheck ${stamp(ago)} main@abc in /w\nexit=0\n`);
+	}
+	// live prints this line (`node status.ts eta`); its own process scan is slow and adds nothing to the ETA
+	const live = () => spawnSync("node", [path.join(here, "../../../skills/grind/status.ts"), "eta", fd], { encoding: "utf8" }).stdout.match(/^ETA: (~\d+ min)/)?.[1];
+	const reads = statusReads();
+	try {
+		const ctx = h.ctx({ cwd: project });
+		let view;
+		// the ETA moves with the clock, so the Board's read is compared with live only when live printed the same before and after it
+		for (let tries = 0; ; tries++) {
+			const before = live();
+			const read = reads.next();
+			h.handlers.tool_execution_start({ toolName: "bash", args: { command: "G=~/.claude/skills/grind/grind.sh; $G status .scratch/feat" } }, ctx);
+			await read;
+			view ??= boardView(h);
+			if (before === live() || tries === 3) {
+				assert.equal(view.render(200)[0].match(/ETA (~\d+ min)/)?.[1], before);
+				break;
+			}
+		}
+	} finally {
+		reads.restore();
+		h.handlers.session_shutdown({}, h.ctx({ cwd: project }));
+	}
+});
+
+test("board: status is reread when its ETA next changes, never while hidden, and backs off while it fails", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000_000_000 });
+	const sec = () => Math.trunc(Date.now() / 1000);
+	const h = harness();
+	// no ticket file: macOS reports files created just before a watch starts, which would add a read the test did not ask for
+	const project = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lockin-board-")));
+	const issues = path.join(project, ".scratch", "feat", "issues");
+	fs.mkdirSync(issues, { recursive: true });
+	let failing = false;
+	const json = (minutes) => JSON.stringify({ feature: "feat", tickets: [{ number: "02", status: "in-progress", blockers: [] }], counts: { done: 1, total: 3, ready: 1, blocked: 0, needsHuman: 0 }, frontier: ["02"], eta: { left: 1, recent: 2, minutes, next: sec() + 60 } });
+	let minutes = 95;
+	const reads = statusReads(() => (failing ? [new Error("exit 1"), "", "status.ts: cannot read issues\nat ..."] : [null, json(minutes++), ""]));
+	const settle = () => new Promise((r) => setImmediate(r));
+	try {
+		const ctx = h.ctx({ cwd: project });
+		h.handlers.tool_execution_start({ toolName: "bash", args: { command: `~/.claude/skills/grind/grind.sh status ${path.dirname(issues)}` } }, ctx);
+		await settle();
+		const view = boardView(h);
+		const head = () => view.render(200)[0];
+		assert.equal(reads.n, 1);
+		assert.match(head(), /ETA ~95 min$/);
+		t.mock.timers.tick(59_000);
+		await settle();
+		assert.equal(reads.n, 1, "no reread before the ETA changes");
+		t.mock.timers.tick(1_100);
+		await settle();
+		assert.equal(reads.n, 2, "reread when status said the ETA next changes");
+		assert.match(head(), /ETA ~96 min$/);
+
+		await h.commands.lockin.handler("board", ctx);
+		t.mock.timers.tick(600_000);
+		await settle();
+		assert.equal(reads.n, 2, "no reread while hidden");
+		await h.commands.lockin.handler("board", ctx);
+		await settle();
+		assert.equal(reads.n, 3, "a fresh read when shown again");
+		assert.match(boardView(h).render(200)[0], /ETA ~97 min$/);
+
+		failing = true;
+		t.mock.timers.tick(60_100);
+		await settle();
+		assert.equal(reads.n, 4);
+		assert.equal(boardView(h).render(200)[0], "grind feat · status failed: status.ts: cannot read issues", "the failure, not a stale ETA");
+		const gaps = [];
+		for (let last = Date.now(), n = reads.n; gaps.length < 9; ) {
+			t.mock.timers.tick(1000);
+			await settle();
+			if (reads.n > n) (gaps.push((Date.now() - last) / 1000), (last = Date.now()), (n = reads.n));
+		}
+		assert.deepEqual(gaps, [2, 4, 8, 16, 32, 64, 128, 256, 300], "each failure doubles the wait, up to 5 min");
+		failing = false;
+		t.mock.timers.tick(300_000);
+		await settle();
+		assert.match(boardView(h).render(200)[0], /ETA ~98 min$/, "back to the ETA once status answers");
+	} finally {
+		reads.restore();
+		h.handlers.session_shutdown({}, h.ctx({ cwd: project }));
+	}
 });

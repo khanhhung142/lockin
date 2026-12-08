@@ -24,8 +24,8 @@ selftest(){
   echo "still running" > "$t/slow"
   out=$("$me" --log "$t/slow" --until DONE --timeout 1); rc=$?
   [ $rc = 124 ] && [[ $out == *"timeout after"* && $out == *"still running"* ]] || { echo "FAIL timeout: rc=$rc $out"; return 1; }
-  port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-  python3 -c "import socket,time; time.sleep(0.5); s=socket.socket(); s.bind(('127.0.0.1', $port)); s.listen(); time.sleep(3)" &
+  port=$(node -e 'const s = require("net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); })')
+  node -e "setTimeout(() => { const s = require('net').createServer().listen($port, '127.0.0.1'); setTimeout(() => s.close(), 3000); }, 500)" &
   out=$("$me" --port "$port" --timeout 10); rc=$?
   [ $rc = 0 ] && [[ $out == *"port $port answers"* ]] || { echo "FAIL port: rc=$rc $out"; return 1; }
   sleep 30 & local long=$!

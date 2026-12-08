@@ -1,5 +1,6 @@
 /**
  * lockin - pi extension for the lockin skill pack.
+ * To see it in a real pi (screenshots, narrow widths): node pi/tui.ts, see its header.
  *
  * - `subagent` tool: runs each child as a separate `pi --mode json --print` process, its session saved
  *   under ~/.pi/agent/sessions/subagents/<parent session id>/, and returns only the child's final text. Single, parallel (max 8, 4 at once)
@@ -13,13 +14,19 @@
  * - Unloaded playbook (turn_end): a final reply whose status line says `lockin · genre/<name>` while no
  *   `genre.sh show <name>` ran in the session gets one nudge per name to load it and redo the reply.
  *
+ * - Board: while this session runs a grind (a `grind.sh` command on a feature dir, also through a shell variable), a
+ *   widget of at most 6 lines above the editor: done of total, ready, needs-you and live's ETA from
+ *   `grind.sh status --json` (rerun when a ticket file changes, and while shown when its ETA next changes; a failure
+ *   shows instead of the counts and is retried after 2 s, doubling up to 5 min), then each ticket a subagent works on,
+ *   matched by the child's worktree, with a spinner on the live view's 1 s ticker. Gone once no subagent runs, no ticket
+ *   is in progress and the feature dir has not changed for 10 min; `/lockin board` toggles it.
  * - Keep awake (macOS): one `caffeinate -i -w <pi pid>` while an agent run of this process is active or
  *   ended under 2 min ago; on battery only above 30% (core.holdAwake).
  *
- * Guards (test_guard, mr_guard) live in ../guards.ts, not here.
+ * Guards (test_guard, mr_guard) live in ../guards/index.ts, not here.
  */
 
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, execFile, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
@@ -27,7 +34,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+import { Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 // @ts-ignore -- plain .mjs core, no types needed
 import * as core from "./core.mjs";
@@ -37,12 +44,22 @@ const LOCKIN_AGENTS_DIR = path.join(REPO_ROOT, "agents");
 const SKILL_PATH = path.join(REPO_ROOT, "skills", "lockin", "SKILL.md");
 const GENRE_SKILL_PATH = path.join(REPO_ROOT, "skills", "genre", "SKILL.md");
 const DOCS_CHECK = path.join(REPO_ROOT, "skills", "warmup", "scripts", "check-project-docs.mjs");
+const GRIND = path.join(REPO_ROOT, "skills", "grind", "grind.sh");
+const BOARD_WIDGET = "lockin-board";
+// How long a feature dir may stay unchanged, with no subagent running, before the Board goes; the env is for tests.
+const BOARD_QUIET_MS = Number(process.env.LOCKIN_BOARD_QUIET_MS) || 10 * 60_000;
+// A failing `grind.sh status --json` is retried after 2 s, then 4 s, doubling up to 5 min.
+const BOARD_RETRY_MS = 2000;
+const BOARD_RETRY_MAX_MS = 5 * 60_000;
 const USER_AGENTS_DIR = path.join(os.homedir(), ".pi", "agent", "agents");
 const MODELS_CONFIG = path.join(os.homedir(), ".agents", "lockin", "models.json");
 const DEPTH_ENV = "LOCKIN_SUBAGENT_DEPTH";
 const MAX_DEPTH = 3;
 // How long a child may linger after agent_settled before it is stopped.
 const SETTLE_GRACE_MS = 2_000;
+
+/** A component whose lines core already fit to the width; truncateToWidth only catches a cell pi-tui counts differently. */
+const fitted = (lines: (width: number) => string[]) => ({ render: (width: number) => lines(width).map((line) => truncateToWidth(line, width)), invalidate() {} });
 
 const TaskSchema = Type.Object({
 	agent: Type.Optional(Type.String()),
@@ -242,6 +259,140 @@ function agentCatalog(): string {
 }
 
 export default function (pi: ExtensionAPI) {
+	// ------------------------------------------------------------------- board
+	// No polling: the status reruns on a ticket file change and, while shown, when its ETA next changes; the spinner moves
+	// on the subagent live view's 1 s ticker.
+	const board: {
+		enabled: boolean;
+		dir?: string;
+		status?: any;
+		error?: string;
+		children: Map<string, (ChildResult | undefined)[]>; // per subagent tool call
+		ctx?: ExtensionContext;
+		tui?: { requestRender(): void };
+		watcher?: fs.FSWatcher;
+		lastChange: number;
+		debounce?: ReturnType<typeof setTimeout>;
+		quiet?: ReturnType<typeof setTimeout>;
+		eta?: ReturnType<typeof setTimeout>;
+		reading?: boolean;
+		again?: boolean;
+		failures: number; // status reads failed in a row
+		vars: Record<string, string>; // shell variables the session's bash commands assigned, for grindDir
+	} = { enabled: true, children: new Map(), lastChange: 0, vars: {}, failures: 0 };
+
+	const boardState = () => ({
+		status: board.status,
+		feature: path.basename(board.dir ?? ""),
+		error: board.error,
+		tickets: board.status ? core.activeTickets([...board.children.values()].flat(), board.status) : [],
+		now: Date.now(),
+	});
+	const boardShow = () => {
+		const ui = board.ctx?.hasUI ? board.ctx.ui : undefined;
+		if (!ui) return;
+		if (!board.enabled || !board.dir) {
+			ui.setWidget(BOARD_WIDGET, undefined);
+			board.tui = undefined;
+		} else if (board.tui) board.tui.requestRender();
+		else
+			ui.setWidget(BOARD_WIDGET, (tui: any, theme: any) => {
+				board.tui = tui;
+				return fitted((width) => core.boardLines(boardState(), width, (color: string, text: string) => theme.fg(color, text)));
+			});
+	};
+	const boardStop = () => {
+		board.watcher?.close();
+		clearTimeout(board.debounce);
+		clearTimeout(board.quiet);
+		clearTimeout(board.eta);
+		Object.assign(board, { dir: undefined, status: undefined, error: undefined, watcher: undefined, failures: 0 });
+		boardShow();
+	};
+	const boardRead = () => {
+		const dir = board.dir;
+		if (!dir) return;
+		if (board.reading) return void (board.again = true);
+		board.reading = true;
+		execFile("bash", [GRIND, "status", "--json", dir], { timeout: 15_000, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
+			board.reading = false;
+			if (board.dir === dir) {
+				try {
+					board.status = JSON.parse(stdout);
+					board.error = undefined;
+					board.failures = 0;
+				} catch {
+					// the last status still matches subagents to tickets; the head line shows the failure instead of its counts
+					board.error = String(stderr).trim() || error?.message || "no JSON from grind.sh status --json";
+					board.failures++;
+				}
+				boardShow();
+				boardArmEta();
+				boardArmQuiet(); // a ticket that left in-progress lets the quiet period start
+			}
+			if (board.again) {
+				board.again = false;
+				boardRead();
+			}
+		});
+	};
+	// The ETA moves with time alone: reread when status says it next changes, so it stays what `grind.sh live` prints;
+	// after a failure, retry with a doubling wait.
+	const boardArmEta = () => {
+		clearTimeout(board.eta);
+		const next = board.status?.eta?.next;
+		if (!board.enabled || !board.dir) return; // hidden: no rereads
+		if (board.failures) board.eta = setTimeout(boardRead, Math.min(BOARD_RETRY_MAX_MS, BOARD_RETRY_MS * 2 ** (board.failures - 1)));
+		else if (typeof next === "number") board.eta = setTimeout(boardRead, Math.max(1000, next * 1000 + 50 - Date.now()));
+		else return;
+		board.eta.unref?.();
+	};
+	const boardArmQuiet = () => {
+		clearTimeout(board.quiet);
+		// re-armed when the last subagent call ends, or a status read shows no ticket in progress
+		if (!board.dir || board.children.size || core.inProgress(board.status)) return;
+		board.quiet = setTimeout(() => (Date.now() - board.lastChange >= BOARD_QUIET_MS ? boardStop() : boardArmQuiet()), Math.max(0, board.lastChange + BOARD_QUIET_MS - Date.now()));
+		board.quiet.unref?.();
+	};
+	const boardStart = (dir: string, ctx: ExtensionContext) => {
+		board.ctx = ctx;
+		if (board.dir !== dir) {
+			boardStop();
+			board.dir = dir;
+			const ticket = new RegExp(`^${fs.existsSync(path.join(dir, "issues")) ? "issues/" : ""}[0-9][^/]*\\.md$`);
+			try {
+				board.watcher = fs.watch(dir, { recursive: true }, (_event, name) => {
+					board.lastChange = Date.now();
+					boardArmQuiet();
+					if (!name || !ticket.test(String(name).split(path.sep).join("/"))) return;
+					clearTimeout(board.debounce); // an editor or git writes a file in bursts
+					board.debounce = setTimeout(boardRead, 200);
+				});
+				board.watcher.on("error", () => {});
+				board.watcher.unref?.();
+			} catch {
+				// no watch, no refresh: the next grind.sh command reads the status again
+			}
+		}
+		board.lastChange = Date.now();
+		boardArmQuiet();
+		boardRead();
+		boardShow();
+	};
+	const boardChildren = (id: string, results?: (ChildResult | undefined)[]) => {
+		if (results) board.children.set(id, results);
+		else board.children.delete(id);
+		if (!board.dir) return;
+		boardShow();
+		if (!results) boardArmQuiet();
+	};
+
+	pi.on("tool_execution_start", (event, ctx) => {
+		if (event.toolName !== "bash" || !ctx.hasUI) return;
+		const dir = core.grindDir((event.args as any)?.command, ctx.cwd, os.homedir(), board.vars);
+		if (dir && fs.existsSync(dir)) boardStart(dir, ctx);
+	});
+
 	// ---------------------------------------------------------------- subagent
 	pi.registerTool({
 		name: "subagent",
@@ -252,7 +403,7 @@ export default function (pi: ExtensionAPI) {
 			agentCatalog(),
 		].join("\n"),
 		parameters: SubagentParams,
-		async execute(_id, params, signal, onUpdate, ctx) {
+		async execute(id, params, signal, onUpdate, ctx) {
 			const depth = Number(process.env[DEPTH_ENV] ?? 0);
 			if (depth >= MAX_DEPTH) throw new Error(`Subagent nesting limit (${MAX_DEPTH}) reached; do the work directly.`);
 			const { mode, tasks } = core.normalizeRequest(params);
@@ -289,6 +440,7 @@ export default function (pi: ExtensionAPI) {
 			let latest: (ChildResult | undefined)[] = [];
 			const progress = (results: (ChildResult | undefined)[]) => {
 				latest = results;
+				boardChildren(id, results);
 				onUpdate?.({
 					content: [{ type: "text", text: results.map((r, i) => (r ? `${r.agent}: ${r.activity ?? "starting"} (${core.statsLine(r)})` : `task ${i + 1}: queued`)).join("\n") }],
 					details: { mode, running: true, total: tasks.length, results: Array.from({ length: tasks.length }, (_, i) => (results[i] ? summary(results[i]!) : undefined)) },
@@ -338,15 +490,14 @@ export default function (pi: ExtensionAPI) {
 			return { content: [{ type: "text", text: core.truncate(core.finalText(result)) }], details, usage: result.usage };
 			} finally {
 				if (ticker) clearInterval(ticker);
+				boardChildren(id);
 			}
 		},
 
+		// Every row is one terminal line at any width, cut like the Board (core.liveLines); only the expanded output wraps.
 		renderCall(args: any, theme: any) {
-			const list: any[] = args.chain ?? args.tasks ?? [];
-			const head = list.length ? `${args.chain ? "chain" : "parallel"} · ${list.length}` : args.agent || "pi";
-			const first = (list.length ? "" : args.task ?? "").split("\n")[0];
-			const preview = first.length > 70 ? `${first.slice(0, 69)}…` : first;
-			return new Text(`${theme.fg("toolTitle", theme.bold("Subagent"))}${theme.fg("accent", `(${head})`)}${preview ? theme.fg("dim", ` ${preview}`) : ""}`, 0, 0);
+			const paint = (color: string, text: string) => theme.fg(color, color === "toolTitle" ? theme.bold(text) : text);
+			return fitted((width) => [core.liveCallLine(args, width, paint)]);
 		},
 
 		renderResult(result: any, { expanded }: { expanded: boolean }, theme: any, context: any) {
@@ -356,23 +507,13 @@ export default function (pi: ExtensionAPI) {
 				return new Text(theme.fg("dim", t?.type === "text" ? t.text : "(no output)"), 0, 0);
 			}
 			const list: any[] = context?.args?.chain ?? context?.args?.tasks ?? [];
-			const lines = details.results.map((r: any, i: number) => {
-				const t = list[i];
-				const what = t?.agent ?? String(t?.task ?? "").replace(/\s+/g, " ").trim();
-				const label = list.length ? `${i + 1}. ${what.length > 40 ? `${what.slice(0, 39)}…` : what} · ` : "";
-				if (!r) return `  ⎿  ${theme.fg("muted", `${label}queued`)}`;
-				const stats = core.statsLine(r);
-				if (details.running && !r.endedAt) return `  ⎿  ${theme.fg("accent", label)}${r.activity ?? "starting…"}\n     ${theme.fg("dim", stats)}`;
-				const mark = r.failed ? theme.fg("error", `Failed${r.errorMessage ? `: ${r.errorMessage.slice(0, 80)}` : ""}`) : theme.fg("success", "Done");
-				return `  ⎿  ${theme.fg("accent", label)}${mark} ${theme.fg("dim", `(${stats})`)}`;
+			const body = !details.running && result.content?.[0]?.type === "text" ? result.content[0].text : "";
+			const output = expanded && body ? new Text(body, 0, 0) : undefined;
+			return fitted((width) => {
+				const lines = core.liveLines(details, list, width, (color: string, text: string) => theme.fg(color, text));
+				if (output) return [...lines, "", ...output.render(width)];
+				return body ? [...lines, `     ${theme.fg("muted", "(ctrl+o to expand)")}`] : lines;
 			});
-			let text = lines.join("\n");
-			if (!details.running) {
-				const body = result.content?.[0]?.type === "text" ? result.content[0].text : "";
-				if (expanded && body) text += `\n\n${body}`;
-				else if (body) text += `\n     ${theme.fg("muted", "(ctrl+o to expand)")}`;
-			}
-			return new Text(text, 0, 0);
 		},
 	});
 
@@ -418,6 +559,7 @@ export default function (pi: ExtensionAPI) {
 		awake.lastBusyAt = Date.now();
 	});
 	pi.on("session_shutdown", () => {
+		boardStop();
 		awake.running = false;
 		awake.lastBusyAt = undefined;
 		awakeTick();
@@ -483,9 +625,19 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("lockin", {
-		description: "Sticky lockin mode for this session. Usage: /lockin [task] | /lockin off",
+		description: "Sticky lockin mode for this session. Usage: /lockin [task] | /lockin off | /lockin board (toggle the grind Board)",
 		handler: async (args, ctx) => {
 			const parsed = core.parseLockinArgs(args);
+			if (parsed.action === "board") {
+				board.enabled = !board.enabled;
+				board.ctx ??= ctx;
+				boardShow();
+				if (board.enabled) boardRead(); // fresh after being hidden; it arms the ETA reread
+				else boardArmEta();
+				const why = board.enabled && !board.dir ? "; it shows while this session runs a grind" : "";
+				if (ctx.hasUI) ctx.ui.notify(`Board ${board.enabled ? "on" : "off"}${why}.`, "info");
+				return;
+			}
 			if (parsed.action === "off") {
 				setEnabled(false, ctx);
 				if (ctx.hasUI) ctx.ui.notify("Lockin mode off.", "info");

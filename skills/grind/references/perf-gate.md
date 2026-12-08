@@ -27,7 +27,7 @@ The implementer fills all four in the ticket file under a `## Perf` heading befo
    Measure it first, in your worktree, before writing code.
    A number with no baseline is not evidence.
    Baseline and treatment run one after the other on a quiet host, never beside another benchmark (yours or another implementer's): record `uptime` next to each run, and rerun a pair whose load averages differ widely.
-   A run beside others is noise, and slowness can break the probe itself (the ai-ops volume bench went from 10 to 58 minutes beside two others, then failed on a 92-day window).
+   A run beside others is noise, and slowness can break the probe itself (one project's volume bench went from 10 to 58 minutes beside two others, then failed on a 92-day window).
    Benches that share a host take one lock per probe run, through the repo's `make bench-*` targets when it has them, otherwise `lockf -k <file>`: without `-k` lockf deletes the file on release and the waiters race instead of queueing.
    A bug that shows only when things are slow (a time window, a timeout, a lock order) gets its own deterministic test (fake clock, injected delay, two writers at once), not a loaded benchmark.
 4. **Fail line**: the number that fails the gate, written down before the treatment run.

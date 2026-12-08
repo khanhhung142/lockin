@@ -9,14 +9,33 @@ CHECK=0
 for a in "$@"; do case $a in --check) CHECK=1 ;; *) echo "unknown arg $a"; exit 2 ;; esac; done
 
 say(){ printf '%s\n' "$*"; }
+LOCALS="" # files --check reported as LOCAL or STALE (a real run moves or removes them), one per line
 
 # link <target> <link path>: create or repoint a symlink; never touch a real file or dir.
 link(){
   local t=$1 l=$2
   if [ -L "$l" ] && [ "$(readlink "$l")" = "$t" ]; then return 0; fi
-  if [ -e "$l" ] && [ ! -L "$l" ]; then say "  SKIP $l exists and is not a symlink"; return 0; fi
+  if [ -e "$l" ] && [ ! -L "$l" ]; then
+    case $'\n'$LOCALS in *$'\n'"$l"$'\n'*) return 0 ;; esac # already reported as LOCAL: a real install moves it, then links
+    say "  SKIP $l exists and is not a symlink"; return 0
+  fi
   if [ $CHECK = 1 ]; then say "  MISSING $l -> $t"; return 0; fi
   mkdir -p "$(dirname "$l")"; ln -sfn "$t" "$l"; say "  linked $l"
+}
+
+# Is ~/.agents/hooks/<name> still run by a hook entry of a config? (A mention elsewhere, such as a permission rule, is not a call.)
+named(){ node "$ROOT/wire-hooks.ts" --calls "$1"; }
+
+# retire <file> [hook]: a hand-kept local copy of something lockin now ships (the notify hook, its pi extension, the rtk
+# wrapper) moves to a backup, so the pack's link takes its place and nothing runs twice; a hook file moves only once no
+# hook config calls it.
+BACKUP=~/.agents/lockin/backup/$(date +%Y%m%d-%H%M%S)
+retire(){
+  local f=$1
+  [ -f "$f" ] && [ ! -L "$f" ] || return 0
+  if [ $CHECK = 1 ]; then say "  LOCAL $f: ./install.sh moves it to ~/.agents/lockin/backup/"; LOCALS+="$f"$'\n'; return 0; fi
+  if [ "${2:-}" = hook ] && named "$f"; then say "  KEPT $f: a hook config still calls it"; return 0; fi
+  mkdir -p "$BACKUP"; mv "$f" "$BACKUP/"; say "  moved $f to $BACKUP/"
 }
 
 say "skills"
@@ -33,72 +52,59 @@ for f in "$ROOT"/agents/*.md; do
 done
 
 say "hooks"
-for f in "$ROOT"/hooks/*.py; do link "$f" ~/.agents/hooks/"$(basename "$f")"; done
+for f in "$ROOT"/hooks/*.ts; do [ -e "$f" ] || continue; link "$f" ~/.agents/hooks/"$(basename "$f")"; done
 
 say "bin"
 for f in "$ROOT"/bin/*; do [ -e "$f" ] || continue; link "$f" ~/.agents/bin/"$(basename "$f")"; done
 
 say "pi extensions"
+retire ~/.pi/agent/extensions/notify.ts
 for e in "$ROOT"/pi/extensions/*; do link "$e" ~/.pi/agent/extensions/"$(basename "$e")"; done
 
+say "hook wiring"
+# Wiring runs before the stale-link step, so a hook link is removed only once no config calls it: a failed or
+# interrupted rewire keeps every old link and entry, and a rerun finishes the job.
+# A hook file missing after a pull blocks nothing: node exits 1 on a missing file, and both tools block only on exit 2
+# (Cursor also on a malformed reply, and node prints none); install.test.ts proves it.
+# wire-hooks.ts exits 3 after naming each config it could not rewrite; any other failure is node's own, printed above.
+rc=0; node "$ROOT/wire-hooks.ts" $([ $CHECK = 1 ] && echo --check) || rc=$?
+if [ $rc != 0 ]; then
+  [ $rc = 3 ] || say "hook wiring failed: node exited $rc (reason above); every hook link stays. Fix it and rerun ./install.sh." >&2
+  exit 1
+fi
+
+say "local copies"
+for f in notify.py rtk_claude.py; do retire ~/.agents/hooks/$f hook; done
+
 say "stale links"
-# A renamed or deleted skill/agent/hook leaves a dangling symlink into this repo; remove only those.
+# A renamed or deleted skill/agent/hook leaves a dangling symlink into this repo; remove only those, and only once no
+# hook config names it.
 for dir in ~/.claude/skills ~/.pi/agent/skills ~/.cursor/skills ~/.claude/agents ~/.cursor/agents ~/.agents/hooks ~/.agents/bin ~/.pi/agent/extensions; do
   for l in "$dir"/*; do
     [ -L "$l" ] && [ ! -e "$l" ] || continue
     case $(readlink "$l") in "$ROOT"/*) ;; *) continue ;; esac
-    if [ $CHECK = 1 ]; then say "  STALE $l"; else rm "$l"; say "  removed $l"; fi
+    if [ $CHECK = 1 ]; then say "  STALE $l"; LOCALS+="$l"$'\n'
+    elif named "$l"; then say "  KEPT $l: a hook config still calls it"
+    else rm "$l"; say "  removed $l"; fi
   done
 done
+# The hooks were Python before the port, and Python's bytecode cache outlives the last .py hook: it goes once no .py is
+# left in ~/.agents/hooks (--check: none but those reported LOCAL or STALE above, which a real run moves or removes).
+pyc=~/.agents/hooks/__pycache__
+if [ -d "$pyc" ] && [ ! -L "$pyc" ]; then
+  left=0
+  for f in ~/.agents/hooks/*.py; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    case $'\n'$LOCALS in *$'\n'"$f"$'\n'*) ;; *) left=1 ;; esac
+  done
+  if [ $left = 1 ]; then :
+  elif [ $CHECK = 1 ]; then say "  STALE $pyc"
+  else rm -rf "$pyc"; say "  removed $pyc"; fi
+fi
 
-say "hook wiring"
-python3 - "$CHECK" <<'EOF'
-import json, os, shutil, sys
-check = sys.argv[1] == "1"
-H = os.path.expanduser("~")
-
-def load(p):
-    return json.load(open(p)) if os.path.exists(p) else {}
-
-def save(p, d):
-    if os.path.exists(p) and not os.path.exists(p + ".bak-lockin"):
-        shutil.copy(p, p + ".bak-lockin")
-    os.makedirs(os.path.dirname(p), exist_ok=True)
-    with open(p, "w") as f:
-        json.dump(d, f, indent=2); f.write("\n")
-
-# Claude Code: guards on Bash, sticky lockin on every prompt.
-p = f"{H}/.claude/settings.json"; d = load(p); changed = False
-hooks = d.setdefault("hooks", {})
-want = [("PreToolUse", "Bash", "python3 $HOME/.agents/hooks/test_guard.py --claude"),
-        ("PreToolUse", "Bash", "python3 $HOME/.agents/hooks/mr_guard.py --claude"),
-        ("PreToolUse", "Bash", "python3 $HOME/.agents/hooks/worktree_guard.py --claude"),
-        ("PreToolUse", "Bash", "python3 $HOME/.agents/hooks/checkout_guard.py --claude"),
-        ("PreToolUse", "Bash", "python3 $HOME/.agents/hooks/disk_guard.py --claude"),
-        ("PreToolUse", "Bash", "python3 $HOME/.agents/hooks/phone_guard.py --claude"),
-        ("PreToolUse", "Bash", "python3 $HOME/.agents/hooks/wait_guard.py --claude"),
-        ("UserPromptSubmit", None, "python3 $HOME/.agents/hooks/lockin_mode.py --claude")]
-for event, matcher, cmd in want:
-    entries = hooks.setdefault(event, [])
-    if any(h.get("command") == cmd for e in entries for h in e.get("hooks", [])):
-        continue
-    print(f"  {'MISSING' if check else 'added'} Claude Code {event}: {cmd}"); changed = True
-    entry = next((e for e in entries if e.get("matcher") == matcher), None)
-    if entry is None:
-        entry = {"matcher": matcher, "hooks": []} if matcher else {"hooks": []}
-        entries.append(entry)
-    entry["hooks"].append({"type": "command", "command": cmd})
-if changed and not check: save(p, d)
-
-# Cursor: guards before shell commands.
-p = f"{H}/.cursor/hooks.json"; d = load(p) or {"version": 1, "hooks": {}}; changed = False
-b = d.setdefault("hooks", {}).setdefault("beforeShellExecution", [])
-for g in ("test_guard", "mr_guard", "worktree_guard", "checkout_guard", "disk_guard", "phone_guard", "wait_guard"):
-    cmd = f"python3 {H}/.agents/hooks/{g}.py --cursor"
-    if not any(h.get("command") == cmd for h in b):
-        print(f"  {'MISSING' if check else 'added'} Cursor beforeShellExecution: {cmd}"); changed = True
-        b.append({"command": cmd})
-if changed and not check: save(p, d)
-EOF
+if [ $CHECK = 1 ]; then
+  # The pack's writing rules (AGENTS.md): TypeScript only, English only, nothing private.
+  node "$ROOT/pack-check.ts" "$ROOT" || { say "pack rules failed: fix each FAIL line above" >&2; exit 1; }
+fi
 
 say "done. New skills, agents and hooks load in the next session."

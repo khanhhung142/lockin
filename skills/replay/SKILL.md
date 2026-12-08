@@ -15,7 +15,7 @@ Change the environment so a change that looks right from one file is right for t
 - `/replay <session id or path>`: one past session.
 - `/replay grind <feature>`: every session of a grind run, plus `.scratch/<feature>/` (DECISIONS.md, FLAKY.md, WAVES.md, spar findings, ticket files).
 - `/replay --since <2w>`: every session in the window for the current workspace. This is the mode that finds repeat mistakes.
-  It starts with `~/.claude/skills/replay/scripts/recur.py`, which scores every logged class that carries a `Signature:` as STOPPED, BLOCKED-N or RECURRED (with session:line) and lists `replay/*` and `retro/*` branches nobody merged.
+  It starts with `~/.claude/skills/replay/scripts/recur.ts`, which scores every logged class that carries a `Signature:` as STOPPED, BLOCKED-N (a guard's or a grind gate's refusals) or RECURRED (with session:line), lists the classes with neither `Signature:` nor `no-regex:`, and lists `replay/*` and `retro/*` branches nobody merged.
   A class that RECURRED moves one level up the ladder below, and an unmerged fix branch is merged or reported before anything new is built.
 - `/replay correction`: the correction the user just gave in this session, plus earlier sessions with the same mistake (`session_search` or grep the session logs).
 - `/replay ram`: the host keeps running out of memory or swapping.
@@ -23,7 +23,7 @@ Change the environment so a change that looks right from one file is right for t
   The samples come from `node scripts/ram.ts schedule` (every 5 minutes, report to Telegram every Monday); with no samples yet, schedule it and report what one `ram.ts sample` shows now.
   Treat each heavy owner an agent started as a candidate class: an orphan whose tool should stop it, a VM sized past what the host can spare (a vz VM never gives back memory its guest once touched), a server one session spawns per copy.
 - `/replay trends`: the monthly check that the harness shrinks as models improve.
-  Run `scripts/session-trends.py --telegram` and `node scripts/ram.ts report --since 30d` (prompts and agent hours per day, P50/P90 turn length, steady projects, lockin pack size), then a prune pass over the lockin pack: text one file repeats from another, history and "a past run did X" stories, and rules whose mistake no session of the last two months repeated.
+  Run `scripts/session-trends.ts --telegram` and `node scripts/ram.ts report --since 30d` (prompts and agent hours per day, P50/P90 turn length, steady projects, lockin pack size), then a prune pass over the lockin pack: text one file repeats from another, history and "a past run did X" stories, and rules whose mistake no session of the last two months repeated.
   Apply the first two; list the rules, and the `genre` playbooks `genre.sh report` shows unused for two months, for the user to delete.
 - `report` after any of the above: present findings only, apply nothing.
   Only the user asks for `report`; every automatic run applies.
@@ -75,7 +75,7 @@ Close the turn with one line per applied change (class, file, level) and the log
    Read the repo's own check command and CI first; a check that exists but is unwired or broken is the finding, not a reinvention.
    A repo with no guardrail at all (no pre-commit and no CI job running lint, typecheck and tests) is itself a finding.
    Recipes for import, forbidden-call, generated-drift, tenant-scope, migration and token checks: `~/.claude/skills/ref/references/recipes.md`.
-   Global agent behaviour (any repo) gets a hook in `~/.agents/hooks/`, wired into Claude Code, pi (`GUARDS` in the lockin pack's `pi/extensions/guards.ts`) and Cursor, like `test_guard.py`.
+   Global agent behaviour (any repo) gets a hook in `~/.agents/hooks/`, wired into Claude Code, pi and Cursor by one more name in `GUARDS` of the lockin pack's `hooks/overrides.ts`, like `test_guard.ts`.
 3. **Tests**: fix or delete any test that still passes when its behaviour breaks, or fails when only internals change.
 4. **Skill edit**: the knowledge is about how to do a kind of task (a grind reference, a playbook, a project verify skill).
    A skill that should have fired gets its description tuned.
@@ -93,14 +93,17 @@ Other angles still apply when choosing the change: navigation pointers for slow 
 
 ## Apply
 
-- Who may commit depends on whose repo it is (Hung, 2026-12-07); nothing is pushed without the user's go.
-  - Hung's own projects (`~/Desktop/myprj/**`, the lockin pack included): commit freely.
+- Who may commit depends on whose repo it is (the user, 2026-12-07); nothing is pushed without the user's go.
+  The user's own instructions (`~/AGENTS.md`) say which folders hold their own projects and which hold an employer's or a client's; when they do not say, treat the project as an employer's.
+  - The user's own projects (the lockin pack included): commit freely.
     The lockin pack is live by symlink from its main checkout, so its fix lands on `main` in the same run (a big one built on a `replay/<date>-<class>` branch in a worktree outside the repo, then merged), since an unmerged fix never reaches an agent.
-  - Company projects (`~/Desktop/work/**`): never commit to `main`.
-    One commit per class on a `replay/<date>-<class>` branch in its own worktree (never the checked-out tree another agent may be using); Hung merges it.
+  - An employer's or a client's projects: never commit to `main`.
+    One commit per class on a `replay/<date>-<class>` branch in its own worktree (never the checked-out tree another agent may be using); the user merges it.
 - Files outside git (project-level `AGENTS.md`, `~/.claude/CLAUDE.md`, `~/AGENTS.md`, `~/.pi/agent/extensions/memory`): copy the file to `~/.agents/lockin/retro/backups/<YYYYMMDD-HHMMSS>/` with its full path before editing.
 - Append every applied change to `~/.agents/lockin/retro/log.md`: date, scope, class, evidence, level, file or branch, and the revert (backup path or `git branch -D`).
-  Give each new `- Class:` bullet an indented `Signature: <regex>` line on the next line whenever a regex over a bash command or a user message can see the mistake, and check it against the evidence command with `recur.py`; a class no regex can see gets none.
+  Give each new `- Class:` bullet an indented `Signature: <regex>` line on the next line whenever a regex over a bash command, a user message or a grind refusal can see the mistake (a JavaScript regex; a leading `(?i)` or `(?m)` sets that flag), and check it against the evidence command with `recur.ts`; a class no regex can see gets `no-regex: <reason>` instead.
+  A grind refusal reads `grind.sh <command> <ticket> [<status>]: <first stderr line>` (`grind.sh set 07 done: 07-x.md: 2 acceptance boxes still open`), so a class a grind gate catches gets a Signature on that gate's message.
+  Only a refusal blocks: a `recheck` whose commands ran and failed is the mistake running, and its call scores as RECURRED.
   The user reverts from there; nothing applied is unrecoverable.
 - Prove each new check fails on a real past mistake: run it against the commit or snippet from the evidence and paste the failure.
 - Run the same command locally and in CI.
@@ -115,7 +118,7 @@ Every AGENTS.md (the repo's, and `~/AGENTS.md` for global rules) keeps a table p
 
 | Rule | Enforced by |
 | --- | --- |
-| No whole-suite test runs outside the final gate | `~/.agents/hooks/test_guard.py` |
+| No whole-suite test runs outside the final gate | `~/.agents/hooks/test_guard.ts` |
 | Example prose-only rule | nothing (prose) |
 
 When a class matches a rule that was already in the table with "nothing (prose)", that is a repeat: move it to a higher level in the same change.

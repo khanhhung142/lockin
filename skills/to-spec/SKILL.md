@@ -25,6 +25,7 @@ If not, tell the user to run `/warmup`.
    Check with the user that these seams match their expectations.
 
 3. Write the spec using the template below, then publish it to the project issue tracker.
+   With local files, create a missing feature dir with `~/.claude/skills/grind/grind.sh init .scratch/<feature>` first, so it is opted into Link IDs from its first line.
    Apply the `ready-for-agent` triage label - no need for additional triage.
 
 <spec-template>
