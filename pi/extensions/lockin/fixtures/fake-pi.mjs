@@ -23,6 +23,7 @@ const echo = {
 	prompt: prompt ? fs.readFileSync(prompt, "utf8") : null,
 	cwd: process.cwd(),
 	depth: process.env.LOCKIN_SUBAGENT_DEPTH,
+	cacheRetention: process.env.PI_CACHE_RETENTION ?? null,
 	sessionDir: flag("--session-dir") ?? null,
 	sessionId: flag("--session-id") ?? null,
 	name: flag("--name") ?? null,

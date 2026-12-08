@@ -3,7 +3,8 @@
  * To see it in a real pi (screenshots, narrow widths): node pi/tui.ts, see its header.
  *
  * - `subagent` tool: runs each child as a separate `pi --mode json --print` process, its session saved
- *   under ~/.pi/agent/sessions/subagents/<parent session id>/, and returns only the child's final text. Single, parallel (max 8, 4 at once)
+ *   under ~/.pi/agent/sessions/subagents/<parent session id>/, and returns only the child's final text; a child starts
+ *   without PI_CACHE_RETENTION, so a parent's 1 h cache never doubles its children's cache writes. Single, parallel (max 8, 4 at once)
  *   and chain (`{previous}`) modes. Agents are markdown files from <repo>/agents,
  *   ~/.pi/agent/agents and the nearest project .pi/agents (later wins).
  *   Claude Code model aliases map through ~/.agents/lockin/models.json.
@@ -183,11 +184,14 @@ async function runChild(
 		await new Promise<void>((resolve) => {
 			const invocation = piInvocation(args);
 			const depth = Number(process.env[DEPTH_ENV] ?? 0) + 1;
+			// A 1 h cache pays off for a parent that waits long on its children, not for a child whose requests come
+			// seconds apart: 1 h writes cost 2x input (tokens.ts simulate: parent sessions -18%, children +19%).
+			const { PI_CACHE_RETENTION: _parentOnly, ...env } = process.env;
 			const child = spawn(invocation.command, invocation.args, {
 				cwd,
 				shell: false,
 				stdio: ["ignore", "pipe", "pipe"],
-				env: { ...process.env, [DEPTH_ENV]: String(depth) },
+				env: { ...env, [DEPTH_ENV]: String(depth) },
 			});
 			let buffer = "";
 			let aborted = false;

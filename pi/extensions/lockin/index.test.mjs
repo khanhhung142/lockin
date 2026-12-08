@@ -214,9 +214,11 @@ test("subagent single: agent prompt, read-only tools, alias model, config create
 	const h = harness();
 	const repo = setupProject();
 	const ctx = h.ctx({ cwd: repo, hasUI: false });
-	const res = await run(h, { agent: "scout", task: "look around", confirmProjectAgents: false }, ctx);
+	process.env.PI_CACHE_RETENTION = "long";
+	const res = await run(h, { agent: "scout", task: "look around", confirmProjectAgents: false }, ctx).finally(() => delete process.env.PI_CACHE_RETENTION);
 	const echo = JSON.parse(res.content[0].text);
 	assert.equal(echo.task, "look around");
+	assert.equal(echo.cacheRetention, null, "a child keeps the 5 min cache: its requests come seconds apart, and 1 h writes cost more");
 	assert.equal(echo.model, "anthropic/claude-sonnet-5");
 	assert.equal(echo.tools, "read,grep,find");
 	assert.match(echo.prompt, /^You scout\.\n\nYou are a read-only agent/);
