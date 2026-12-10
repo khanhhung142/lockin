@@ -29,7 +29,7 @@ Invoked with no argument, Grind is **idempotent**: it reads current state and do
 
 The mechanical state ops run as bash, not LLM work - call `grind.sh` (next to this file) instead of reasoning about progress:
 
-- `grind.sh status <feature-dir>` - progress table + `done N/M` + the current frontier.
+- `grind.sh status <feature-dir>` - progress table + `done N/M` + the current frontier, then the user's messages in the run's sessions since it began (from the Event log's session ids); a resumed run reads them and carries out each ask still open, since the session that took it is gone.
   `grind.sh status --json <feature-dir>` (or `<feature-dir> --json`) prints the same as JSON (feature, each ticket's number, status, repo and blockers, the done, total, ready, blocked and needsHuman counts, the frontier, and `eta`: buildable tickets left, tickets done in the last 24 h, the minutes `live` prints, null while unknown, and `next`, the epoch second those minutes next change with time alone) for scripts and the pi Board; read it instead of parsing ticket files.
 - `grind.sh frontier <feature-dir>` - ready ticket numbers (buildable, that is not done, `needs-human`, `needs-triage`, wontfix or cancelled, with blockers all `done`), one per line - this IS the next wave; the ready count of `status --json` and the ETA count the same buildable tickets.
 - `grind.sh tick <ticket-file> --from-evidence` - tick every box the implementer proved, from its `evidence/<NN>/acceptance.tsv`, each with its `Proof:` line; `tick <ticket-file> <n> <proof>` ticks one box by hand.

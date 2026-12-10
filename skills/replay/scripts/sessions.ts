@@ -4,12 +4,16 @@ sessions.ts - the one reader of pi and Claude Code session logs (recur.ts scores
 corpus for code that parses what agents typed.
 
     sessions.ts bash [--grep <regex>] [--since <N>d] [--output] [--home <dir>]
+    sessions.ts asks [--after <ISO time>] [--home <dir>] <session id>...
     sessions.ts --selftest
 
 `bash` prints one JSON line per bash call in every session under <home>/.pi/agent/sessions and
 <home>/.claude/projects (subagents included): {file, line, at, session, cwd, sub, command, error}, plus `output` (the
 result's first 2000 characters) with --output. --grep keeps the calls whose command matches a JavaScript regex,
 --since keeps the session files written in the last N days. stderr ends with `<calls> calls in <files> session files`.
+`asks` prints the user's own messages in the sessions with those ids (a pi file named `<time>_<id>.jsonl`, a Claude Code
+file `<id>.jsonl`), oldest first, sent at or after --after: one line each, `<time> <session id> <text>`, the text on one
+line and cut to 300 characters. grind.sh status shows a run's with it, so a resumed orchestrator reads what the user asked.
 Example: every grind.sh call of the last 30 days, with its result:
     node sessions.ts bash --grep 'grind\.sh' --since 30d --output > /tmp/grind-calls.jsonl
 */
@@ -187,8 +191,33 @@ function bash(a: string[]): number {
 	return 0;
 }
 
+function asks(a: string[]): number {
+	let from = 0, home = os.homedir();
+	const ids: string[] = [];
+	for (let i = 0; i < a.length; i++) {
+		if (a[i] === "--after" && i + 1 < a.length) from = Date.parse(a[++i]) || 0;
+		else if (a[i] === "--home" && i + 1 < a.length) home = path.resolve(a[++i]);
+		else if (a[i].startsWith("--")) return usage(`unknown argument ${a[i]}`);
+		else ids.push(a[i]);
+	}
+	if (!ids.length) return usage("asks needs a session id");
+	const rows: [string, string, string][] = [];
+	for (const root of sessionRoots(home)) {
+		for (const file of sessionFiles(root)) {
+			const id = ids.find((x) => path.basename(file) === `${x}.jsonl` || path.basename(file).endsWith(`_${x}.jsonl`));
+			if (!id) continue;
+			for (const q of readSession(file).asks) {
+				const t = q.text.replace(/\s+/g, " ").trim();
+				if (!q.sidechain && t && (Date.parse(q.at) || 0) >= from) rows.push([q.at, id, t.length > 300 ? t.slice(0, 297) + "..." : t]);
+			}
+		}
+	}
+	for (const r of rows.sort((x, y) => (x[0] < y[0] ? -1 : 1))) console.log(r.join(" "));
+	return 0;
+}
+
 function usage(why: string): number {
-	console.error(`sessions.ts: ${why}\nusage: sessions.ts bash [--grep <regex>] [--since <N>d] [--output] [--home <dir>] | --selftest`);
+	console.error(`sessions.ts: ${why}\nusage: sessions.ts bash [--grep <regex>] [--since <N>d] [--output] [--home <dir>] | asks [--after <ISO time>] [--home <dir>] <session id>... | --selftest`);
 	return 2;
 }
 
@@ -249,16 +278,23 @@ function selftest(): number {
 	check("--since drops old session files", rows(since).length === 3 && rows(recent).length === 2, [rows(since).length, rows(recent).length]);
 	const u = run("--since", "2w");
 	check("a bad --since is a usage error", u.status === 2 && /usage:/.test(u.stderr), u.stderr);
+	jl(path.join(t, ".pi/agent/sessions/--p--/2026-01-07T00-00-00-000Z_pi-9.jsonl"), [
+		{ type: "session", id: "pi-9", timestamp: "2026-01-07T00:00:00Z", cwd: "/w/p" },
+		{ type: "message", timestamp: "2026-01-07T00:00:01.500Z", message: { role: "user", content: [{ type: "text", text: "too early" }] } },
+		{ type: "message", timestamp: "2026-01-07T00:00:02.500Z", message: { role: "user", content: [{ type: "text", text: "skip the\n review page" }] } },
+	]);
+	const q = spawnSync(process.execPath, [import.meta.filename, "asks", "--home", t, "--after", "2026-01-07T00:00:02Z", "pi-9", "cc-1"], { encoding: "utf8" });
+	check("asks: the named sessions' user messages from --after on, one line each, oldest first", q.stdout === "2026-01-07T00:00:02.500Z pi-9 skip the review page\n", q.stdout + q.stderr);
 	fs.rmSync(t, { recursive: true, force: true });
 	if (bad.length) {
 		console.log("selftest FAIL: " + bad.join("; "));
 		return 1;
 	}
-	console.log("selftest ok: 11 checks");
+	console.log("selftest ok: 12 checks");
 	return 0;
 }
 
 if (import.meta.main) {
 	const a = process.argv.slice(2);
-	process.exitCode = a[0] === "--selftest" ? selftest() : a[0] === "bash" ? bash(a.slice(1)) : usage("pick a command");
+	process.exitCode = a[0] === "--selftest" ? selftest() : a[0] === "bash" ? bash(a.slice(1)) : a[0] === "asks" ? asks(a.slice(1)) : usage("pick a command");
 }

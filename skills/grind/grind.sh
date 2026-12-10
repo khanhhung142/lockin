@@ -6,7 +6,8 @@
 # A ticket is "done" when its Status line contains the word done.
 #
 # usage:
-#   grind.sh status   <feature-dir>          progress table + summary + frontier
+#   grind.sh status   <feature-dir>          progress table + summary + frontier, then the user's messages in the run's
+#                                            sessions (the Event log's) since it began
 #   grind.sh status   --json <feature-dir>   (or <feature-dir> --json) the same as JSON: feature, tickets (number, status, repo, blockers),
 #                                            counts (done, total, ready, blocked, needsHuman), frontier, eta (left, recent,
 #                                            minutes: live's ETA, null while unknown; next: epoch second it next
@@ -204,7 +205,17 @@ tickets(){ [ -d "${2:-}" ] || { echo "usage: grind.sh status [--json] <feature-d
   node "$(dirname "$0")/status.ts" "$1" "$2"; }
 # --json before or after the dir: written after it, the table once came back with exit 0
 cmd_status(){ local m=table; [ "${1:-}" != --json ] || { m=json; shift; }; [ "${2:-}" != --json ] || { m=json; set -- "$1"; }
-  [ $# = 1 ] || set -- ""; tickets "$m" "$1"; }
+  [ $# = 1 ] || set -- ""; tickets "$m" "$1" || return $?
+  [ "$m" = json ] || [ -z "$1" ] || user_asks "$1"; }
+# The user's messages in the run's sessions (the Event log's) since its first line: a resumed orchestrator never saw two
+# asks made in the session before (retro 2026-12-10). Best effort: no Event log or no Node prints nothing.
+user_asks(){ local ev ids out
+  ev=$(events_of "$1" 2>/dev/null) && [ -s "$ev" ] || return 0
+  ids=$(cut -f6 "$ev" | grep . | sort -u) || return 0
+  # shellcheck disable=SC2086 # one argument per session id
+  out=$(node "$(dirname "$0")/../replay/scripts/sessions.ts" asks --after "$(head -1 "$ev" | cut -f1)" $ids 2>/dev/null) || return 0
+  [ -z "$out" ] || printf '\n== the user'"'"'s messages in this run'"'"'s sessions since it began (read each; a resumed session never saw them)\n%s\n' "$out"
+}
 cmd_frontier(){ tickets frontier "${1:-}"; }
 
 cmd_set(){
@@ -831,6 +842,20 @@ cmd_selftest(){
     || { has "no test guard at $t/no-guard.ts" && [ "$(tail -1 "$fd/evidence/03/recheck.log")" != "recheck: pass" ] && ok "R recheck refuses when the guard file is missing" || bad "R no guard: $out"; }
   out=$(HOME=$t "$self" recheck "$tk" "$t/normal" 'make test' 2>&1) && bad "R a whole-suite command must be refused" \
     || { [ "$(tail -1 "$fd/evidence/03/recheck.log")" = "recheck: refused" ] && ok "R recheck runs the guard on each command" || bad "R guard: $out"; }
+
+  # U. status shows the user's messages from the run's sessions since it began: a resumed orchestrator lost two asks
+  fd=$t/asks/.scratch/feat; ticket "$fd" 01 >/dev/null; mkdir -p "$t/asks/.scratch/.wave-review/feat" "$t/h/.pi/agent/sessions/--w--"
+  printf '2026-03-02T10:00:00Z\tset in-progress\t01\t0\t\task-1\n2026-03-04T09:00:00Z\tset done\t01\t0\t\task-2\n' > "$t/asks/.scratch/.wave-review/feat/EVENTS.tsv"
+  sess(){ local id=$1; shift; { printf '{"type":"session","id":"%s","timestamp":"2026-03-01T00:00:00Z","cwd":"/w"}\n' "$id"
+    for m in "$@"; do printf '{"type":"message","timestamp":"%s","message":{"role":"user","content":[{"type":"text","text":"%s"}]}}\n' "${m%%|*}" "${m#*|}"; done; } \
+      > "$t/h/.pi/agent/sessions/--w--/2026-03-01T00-00-00-000Z_$id.jsonl"; }
+  sess ask-1 '2026-03-01T09:00:00Z|before the run' '2026-03-02T11:00:00Z|no review page needed'
+  sess ask-2 '2026-03-03T08:00:00Z|I will connect the phone for one round at the end'
+  sess other '2026-03-02T12:00:00Z|another session'
+  out=$(HOME=$t/h "$self" status "$fd" 2>&1)
+  has "no review page needed" && has "connect the phone for one round" && ! has "before the run" && ! has "another session" \
+    && ok "U status lists the user's messages of the run's sessions since its first Event log line" || bad "U asks: $out"
+  out=$(HOME=$t/h "$self" status --json "$fd" 2>&1); ! has "review page" && ok "U status --json stays JSON" || bad "U json: $out"
 
   # J. status --json carries what the human table shows, from the same parser; the table keeps its content
   fd=$t/json/.scratch/feat; mkdir -p "$fd/issues"
