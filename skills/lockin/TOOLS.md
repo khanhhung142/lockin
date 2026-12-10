@@ -9,7 +9,7 @@ A new tool gets its line here in the same commit; `pack-check.ts` fails on a too
 - `~/.claude/skills/replay/scripts/recur.ts` - whether each mistake class in the replay log came back after its fix; keywords: replay, retro, regression, recurred, signature.
 - `~/.claude/skills/replay/scripts/session-trends.ts` - monthly prompts per day, agent hours, turn length, steady projects and pack size; keywords: trends, monthly, usage, hours, productivity.
 - `~/.claude/skills/replay/scripts/ram.ts` - host RAM samples and GB-hours per owner, orphans, swap pressure; keywords: memory, ram, swap, slow machine, orphan processes.
-- `~/.claude/skills/grind/grind.sh` - ticket state for a grind run: status, frontier, live progress and ETA, set, check, metrics; keywords: grind, tickets, progress, eta, stuck, frontier.
+- `~/.claude/skills/grind/grind.sh` - ticket state for a grind run: status, frontier, live progress and ETA, set, check, metrics, rechecks of several tickets in the background (`recheck --bg`); keywords: grind, tickets, progress, eta, stuck, frontier, recheck, background.
 - `~/.claude/skills/grind/status.ts` - fast ticket table, frontier, JSON and ETA of a feature dir (grind.sh calls it); keywords: tickets, status, eta.
 - `~/.claude/skills/grind/metrics.ts` - gate metrics per feature: fix rounds, rechecks, flaky lines, waves; keywords: grind metrics, fix rounds, flaky.
 - `~/.claude/skills/grind/links.ts` - checks Q: and T: references between DECISIONS.md and QUESTIONS.md records; keywords: links, decisions, questions, references.

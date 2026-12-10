@@ -22,6 +22,8 @@
 #                                            worktree, after the merge); appends to evidence/<NN>/recheck.log, ends "recheck: pass|fail";
 #                                            with no <cmd>, the lines of evidence/<NN>/tests.sh (blank and # lines skipped);
 #                                            skips journeys.sh commands (journeys run once, at the final gates' last step)
+#   grind.sh recheck  --bg <log> <dir> <ticket-file>...  the same for several tickets in order (each its tests.sh), in the
+#                                            background; <log> ends "RECHECK DONE: <n> pass, <n> fail (<ids>)"
 #   grind.sh new      <feature-dir> <slug>   file a ticket at the next free number, atomically (another session may file
 #                                            in the same dir at once); prints the new file's path; the first ticket opts
 #                                            the dir into Link IDs when its records already pass the link check
@@ -361,7 +363,23 @@ cmd_tick(){
   echo "ticked $(num_of "$f") box $n"
 }
 
+# A wave's rechecks, in order, in the background: runs used to write a runner script and a polling loop by hand each
+# wave (32 runners and 26 polls in one run, retro 2026-12-10). Each ticket runs its own tests.sh through recheck.
+recheck_bg(){
+  local log=${1:-} dir=${2:-} t self; shift 2 2>/dev/null || shift $#
+  [ -n "$log" ] && [ -d "$dir" ] && [ $# -ge 1 ] || { echo "usage: grind.sh recheck --bg <log> <dir> <ticket-file>..." >&2; return 1; }
+  for t in "$@"; do [ -f "$t" ] || { echo "no ticket file $t" >&2; return 1; }; done
+  self="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; mkdir -p "$(dirname "$log")"
+  nohup bash -c 'self=$1 dir=$2; shift 2; pass=0 failed=""
+    for t in "$@"; do echo "== recheck $t"
+      if "$self" recheck "$t" "$dir"; then pass=$((pass + 1)); else failed="$failed ${t##*/}"; fi; done
+    n=$(echo "$failed" | wc -w | tr -d " "); ids=$(for f in $failed; do echo "${f%%-*}"; done | paste -sd, - | sed "s/,/, /g")
+    echo "RECHECK DONE: $pass pass, $n fail${ids:+ ($ids)}"' _ "$self" "$dir" "$@" > "$log" 2>&1 < /dev/null &
+  echo "started $# rechecks in the background (pid $!); wait with: waitfor.sh --log $log --until 'RECHECK DONE' --timeout <s>"
+}
+
 cmd_recheck(){
+  [ "${1:-}" != --bg ] || { shift; recheck_bg "$@"; return; }
   local fresh=0; [ "${1:-}" = --fresh ] && { fresh=1; shift; }
   local f=${1:-} dir=${2:-}; shift 2 2>/dev/null || true
   [ -f "$f" ] && [ -d "$dir" ] || { echo "usage: grind.sh recheck [--fresh] <ticket-file> <dir> [<cmd>...]" >&2; return 1; }
@@ -686,6 +704,7 @@ logged(){ # <command> <args...>: run cmd_<command>, stderr shown as it comes and
   [ -e /dev/fd/2 ] || exec 2>/dev/null  # bash's test checks the descriptor itself, silently
   a=${1:-}  # the first argument names the run: a ticket file or the feature dir
   if [ "$c" = recheck ] && [ "$a" = --fresh ]; then a=${2:-}; c="recheck --fresh"; fi
+  if [ "$c" = recheck ] && [ "$a" = --bg ]; then a=${4:-}; c="recheck --bg"; fi  # its first ticket names the run
   if [ -f "$a" ]; then fd=$(feature_of "$a"); t=$(num_of "$a" 2>/dev/null || true)
   elif [ -d "$a" ]; then fd=$a; t=${2:-}          # new: the slug, reviewed: the heading, evidence: the dest, finish: the branch
   elif [ -n "$a" ] && is_feature "$(feature_of "$a")"; then  # a mistyped ticket file, or a glob that matched nothing
@@ -795,6 +814,16 @@ cmd_selftest(){
   [ "$(grep -c 'Proof:' "$tk")" = 2 ] && grep -q '  Proof: saw it' "$tk" && has "box 1 already ticked" && ok "H tick --from-evidence ticks each row once" || bad "H tick: $out $(cat "$tk")"
   printf '1\tran it\n7\tno such box\n' > "$fd/evidence/03/acceptance.tsv"; out=$("$self" tick "$tk" --from-evidence 2>&1) \
     && bad "H a row naming a missing box must fail" || { has "2: 7" && ok "H tick --from-evidence refuses a row naming a missing box" || bad "H missing box: $out"; }
+  # recheck --bg: a wave's rechecks in order in the background, one log ending in RECHECK DONE (hand-written runners before)
+  local bfd=$t/bg/.scratch/feat bl=$t/bg/rechecks.log b1 b2; b1=$(ticket "$bfd" 41); b2=$(ticket "$bfd" 42)
+  mkdir -p "$bfd/evidence/41" "$bfd/evidence/42"; echo true > "$bfd/evidence/41/tests.sh"; echo false > "$bfd/evidence/42/tests.sh"
+  out=$("$self" recheck --bg "$bl" "$t/normal" "$b1" "$b2" 2>&1)
+  "$(dirname "$self")/../../bin/waitfor.sh" --log "$bl" --until '^RECHECK DONE' --timeout 60 >/dev/null
+  has "waitfor.sh --log $bl --until 'RECHECK DONE' --timeout" && [ "$(tail -1 "$bl" 2>/dev/null)" = "RECHECK DONE: 1 pass, 1 fail (42)" ] \
+    && [ "$(tail -1 "$bfd/evidence/41/recheck.log")" = "recheck: pass" ] && [ "$(tail -1 "$bfd/evidence/42/recheck.log")" = "recheck: fail" ] \
+    && ok "H recheck --bg runs each ticket's recheck in order and ends its log with RECHECK DONE" || bad "H recheck --bg: $out / $(cat "$bl" 2>&1)"
+  out=$("$self" recheck --bg "$bl" "$t/normal" "$bfd/issues/99-none.md" 2>&1) && bad "H recheck --bg with a missing ticket must fail" \
+    || { has "99-none.md" && ok "H recheck --bg refuses a missing ticket file before starting" || bad "H --bg missing: $out"; }
 
   # R. recheck runs the test guard, and refuses loudly when the guard file is missing (it once skipped it silently)
   # (HOME=$t below: the guard logs a block to ~/.agents/hooks/test-guard.log, which replay scores)
@@ -1170,7 +1199,7 @@ cmd_selftest(){
 # shortcut: --all <project> merges nothing, its feature dirs merge with their next state command.
 cmd_metrics(){ local a; for a in "$@"; do [ ! -d "$a" ] || ! is_feature "$a" || ledger_dir "$a" >/dev/null; done
   node "$(dirname "$0")/metrics.ts" "$@"; }
-usage(){ echo "usage: grind.sh {selftest|status <dir>|reread <dir>|metrics <dir>...|metrics --all <project>|live <dir>|finish <dir> [branch]|frontier <dir>|init <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|evidence <dir> <dest> <file>...|gate <dir> [<gate> <artifact|skip: why>]|repos <dir>|check <dir>}"; }
+usage(){ echo "usage: grind.sh {selftest|status <dir>|reread <dir>|metrics <dir>...|metrics --all <project>|live <dir>|finish <dir> [branch]|frontier <dir>|init <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|recheck --bg <log> <dir> <ticket-file>...|evidence <dir> <dest> <file>...|gate <dir> [<gate> <artifact|skip: why>]|repos <dir>|check <dir>}"; }
 
 # Read-only commands run as they are; any other cmd_<name> is a state command and goes through `logged`, so a command
 # added later is logged unless someone puts it here (the selftest checks the usage line against both).
