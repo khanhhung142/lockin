@@ -35,6 +35,7 @@ Run `./install.sh` right after every pull, then restart pi and open new Claude C
 Everything is a symlink back into this repo, so an edit is live in the next agent session, but a pull that adds, renames or removes a file (a skill, an agent, a hook, an extension) needs `./install.sh` to link the new names, rewire the hooks in Claude Code and Cursor, and remove dangling links.
 pi loads its extensions and guards once per process, so it runs the old code until it restarts.
 Until you rerun `./install.sh`, a hook the pull removed stops running but blocks nothing: Claude Code and Cursor block only when a hook exits 2 (Cursor also on a malformed reply), and `node` exits 1 on a missing file and prints no reply (`install.test.ts` proves it).
+A session started before the install keeps the hook commands it started with: while one lives, `./install.sh` turns each removed hook or `bin/` path into a forwarding shim to its renamed file (or a no-op), and a later install drops the shim once no session older than it lives.
 
 ## The flow
 

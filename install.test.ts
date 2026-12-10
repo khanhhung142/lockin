@@ -48,8 +48,15 @@ function oldHome(extraClaude: object[] = []) {
 const settings = (T: string) => join(T, ".claude/settings.json");
 const cursor = (T: string) => join(T, ".cursor/hooks.json");
 const read = (p: string) => readFileSync(p, "utf8");
-const install = (T: string, path = process.env.PATH) =>
-	spawnSync("bash", [join(ROOT, "install.sh")], { env: { ...process.env, HOME: T, PATH: path }, encoding: "utf8" });
+/** A dir holding a `ps` that lists these processes (`lstart comm` lines), for install.sh's check for older agent sessions. */
+function fakePs(lines: string[]) {
+	const d = mkdtempSync(join(tmpdir(), "lockin-ps-"));
+	writeFileSync(join(d, "ps"), `#!/bin/sh\nprintf '%s\\n' ${lines.map((l) => `'${l}'`).join(" ")}\n`, { mode: 0o755 });
+	return d;
+}
+const NO_AGENTS = fakePs(["Mon Dec  7 10:00:00 2026     /usr/sbin/cron"]); // the host's real pi sessions stay out of the tests
+const install = (T: string, path = process.env.PATH, ps = NO_AGENTS) =>
+	spawnSync("bash", [join(ROOT, "install.sh")], { env: { ...process.env, HOME: T, PATH: `${ps}:${path}` }, encoding: "utf8" });
 const linksLeft = (T: string) => OLD.filter((f) => { try { return lstatSync(join(T, ".agents/hooks", f)).isSymbolicLink(); } catch { return false; } });
 /** Every pack hook a config calls has a link under ~/.agents/hooks (dangling or not): nothing a config names was removed. */
 function everyCalledLinkKept(T: string) {
@@ -118,6 +125,28 @@ test("interrupted right after the rewire: links kept, a rerun completes", () => 
 	assert.deepEqual(linksLeft(T), OLD);
 	assert.equal(install(T).status, 0);
 	finishedClean(T);
+	rmSync(T, { recursive: true, force: true });
+});
+
+test("a session older than the install keeps calling a removed hook path: a shim forwards it until no such session lives", () => {
+	// The TypeScript port's install: pi sessions started before it still ran `python3 ~/.agents/hooks/test_guard.py`. allow-python: "the old call"
+	const T = oldHome();
+	const r = install(T, process.env.PATH, fakePs(["Mon Dec  7 10:00:00 2026     pi"]));
+	assert.equal(r.status, 0, r.stderr);
+	const shim = join(T, ".agents/hooks/test_guard.py");
+	assert.match(r.stdout, new RegExp(`shimmed ${shim}: `));
+	assert.ok(!lstatSync(shim).isSymbolicLink(), "the dangling link became a file");
+	const old = (cmd: string) => spawnSync("python3", [shim, "--check", cmd], { encoding: "utf8" }); // allow-python: "the old call"
+	const ok = old("ls");
+	assert.equal(ok.status, 0, ok.stderr);
+	assert.equal(old("go test ./...").status, 2, "it forwards to test_guard.ts, which still blocks");
+	assert.equal(spawnSync("python3", [join(T, ".agents/hooks/py_shared.py")]).status, 0, "a hook gone with no successor allows"); // allow-python: "the old call"
+	// A later install drops the shims once only sessions started after them live.
+	const r2 = install(T, process.env.PATH, fakePs(["Fri Dec 31 10:00:00 2100     pi"]));
+	assert.equal(r2.status, 0, r2.stderr);
+	assert.match(r2.stdout, new RegExp(`removed ${shim}\n`));
+	assert.ok(!existsSync(shim));
+	assert.deepEqual(readdirSync(join(T, ".agents/hooks")).filter((f) => f.endsWith(".py")), []);
 	rmSync(T, { recursive: true, force: true });
 });
 

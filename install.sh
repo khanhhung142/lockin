@@ -78,13 +78,20 @@ for f in notify.py rtk_claude.py; do retire ~/.agents/hooks/$f hook; done
 
 say "stale links"
 # A renamed or deleted skill/agent/hook leaves a dangling symlink into this repo; remove only those, and only once no
-# hook config names it.
+# hook config names it. A pi or Claude Code session started before this install still calls the hook and bin paths it
+# started with, so while one lives such a path becomes a forwarding shim (shim.ts), dropped by a later install once no
+# session older than the shim lives.
+while IFS= read -r f; do
+  if [ $CHECK = 1 ]; then say "  STALE $f"; LOCALS+="$f"$'\n'; else rm "$f"; say "  removed $f"; fi
+done < <(node "$ROOT/shim.ts" stale ~/.agents/hooks ~/.agents/bin)
 for dir in ~/.claude/skills ~/.pi/agent/skills ~/.cursor/skills ~/.claude/agents ~/.cursor/agents ~/.agents/hooks ~/.agents/bin ~/.pi/agent/extensions; do
   for l in "$dir"/*; do
     [ -L "$l" ] && [ ! -e "$l" ] || continue
     case $(readlink "$l") in "$ROOT"/*) ;; *) continue ;; esac
     if [ $CHECK = 1 ]; then say "  STALE $l"; LOCALS+="$l"$'\n'
     elif named "$l"; then say "  KEPT $l: a hook config still calls it"
+    elif case $dir in "$HOME/.agents/hooks" | "$HOME/.agents/bin") node "$ROOT/shim.ts" write "$l" ;; *) false ;; esac; then
+      say "  shimmed $l: a pi or Claude Code session older than this install may still call it"
     else rm "$l"; say "  removed $l"; fi
   done
 done
