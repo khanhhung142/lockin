@@ -35,7 +35,7 @@ Break the work into **tracer bullet** tickets.
 - Each slice cuts a narrow but COMPLETE path through every layer (schema, API, UI, tests): vertical, NOT a horizontal slice of one layer
 - A completed slice is demoable or verifiable on its own
 - A slice that adds or changes a user path has an acceptance box naming the journey it adds or updates and the end state it asserts (`~/.claude/skills/scout/references/journeys.md`); a journey in another repo is that repo's own ticket, blocked by this one; a project without journeys yet gets no such boxes
-- A slice whose code decides something from input written outside its tests (commands agents ran, session or hook logs, hand-written records, config the user edits) has the corpus acceptance box from `~/.claude/skills/grind/references/corpus-gate.md`, measured on the real input, not on examples made up for the tests
+- A slice whose code decides something from input written outside its tests (commands agents ran, session or hook logs, hand-written records, config the user edits, data the build or the app reads) has the corpus acceptance box from `~/.claude/skills/grind/references/corpus-gate.md`, measured on the real input, not on examples made up for the tests
 - Each slice is sized to fit in a single fresh context window
 - Any prefactoring should be done first
 

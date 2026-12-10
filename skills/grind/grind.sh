@@ -13,7 +13,8 @@
 #                                            changes with time alone, or null)
 #   grind.sh frontier <feature-dir>          ready ticket numbers (buildable: not done, needs-human, needs-triage,
 #                                            wontfix or cancelled; blockers all done), one per line
-#   grind.sh set      <ticket-file> <status> stamp the Status line (done refuses an open "- [ ]" box or a ticked one without Proof)
+#   grind.sh set      <ticket-file> <status> stamp the Status line (done refuses an open "- [ ]" box, a ticked one without Proof,
+#                                            or a ticked Corpus box without "residual <pattern>: <n>")
 #   grind.sh tick     <ticket-file> <n> <proof> tick acceptance box n (1-based, file order) and put "  Proof: <proof>" under it
 #   grind.sh tick     <ticket-file> --from-evidence  tick each row "<n>\t<proof>" of evidence/<NN>/acceptance.tsv (the
 #                                            implementer writes it); a box already ticked keeps its proof
@@ -257,6 +258,15 @@ cmd_set(){
     echo "$(basename "$f"): not done, ticked boxes without a Proof: line:" >&2
     echo "$bare" >&2
     echo "Add each box's proof from the implementer's acceptance field (grind.sh tick <file> <n> <proof>), or reopen the box." >&2
+    return 1
+  fi
+  # Rules proven on the wordings the implementer thought of left the defect in other wordings of the same data, five
+  # fix rounds in one run (retro 2026-12-10); only a count over the whole output shows a match the rule never made.
+  local nores; nores=$(echo "$st" | grep -qi done && grep -nE '^[[:space:]]*[-*] \[[xX]\] Corpus:' "$f" | grep -vE 'residual .+: [0-9]+' || true)
+  if [ -n "$nores" ]; then
+    echo "$(basename "$f"): not done, the corpus box names no residual count:" >&2
+    echo "$nores" >&2
+    echo 'Count the defect over the whole built output with a pattern broader than the rule, and write "residual <pattern>: <n>" in the box (references/corpus-gate.md, step 3).' >&2
     return 1
   fi
   grep -qiE '^\**Status:' "$f" \
@@ -723,6 +733,12 @@ cmd_selftest(){
   tk=$(ticket "$fd" 02); ticket_wt "$p" "$p/.worktrees/feat-02-x" main
   finish_ticket "$tk" "$p"; out=$("$self" set "$tk" done 2>&1)
   has "kept worktree $p/.worktrees/feat-02-x: its HEAD is on no other branch" && ok "B normal layout: an unmerged ticket worktree stays" || bad "B unmerged: $out"
+  # a corpus box proves the rule only with the defect counted over the whole output (retro: five data fix rounds)
+  tk=$(ticket "$fd" 31); sed -i '' 's/it works/Corpus: the built dictionary, 40 of 40 handled (evidence\/31\/corpus.md)/' "$tk"
+  finish_ticket "$tk" "$p"; out=$("$self" set "$tk" done 2>&1) && bad "B a corpus box without a residual must fail" \
+    || { has "names no residual" && ok "B set done refuses a ticked corpus box with no residual count" || bad "B residual: $out"; }
+  sed -i '' 's/handled/handled, residual `also written`: 0/' "$tk"; out=$("$self" set "$tk" done 2>&1)
+  [ $? = 0 ] && ok "B set done takes a corpus box with its residual count" || bad "B residual given: $out"
 
   # B. feature dir inside a worktree: ticket worktrees sit under the main checkout's .worktrees/
   p=$t/inwt; git init -q -b main "$p"; git -C "$p" commit -q --allow-empty -m init; printf '.worktrees/\n' > "$p/.git/info/exclude"
