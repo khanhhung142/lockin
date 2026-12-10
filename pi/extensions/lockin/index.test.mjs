@@ -605,3 +605,50 @@ test("board: status is reread when its ETA next changes, never while hidden, and
 		h.handlers.session_shutdown({}, h.ctx({ cwd: project }));
 	}
 });
+
+test("stopped grind runs: a banner at session start while the run's last session is gone, a ping when this session's turn ends on an error", () => {
+	const lockin = path.join(home, ".agents", "lockin");
+	const log = path.join(home, "proj", ".scratch", ".wave-review", "feat", "EVENTS.tsv");
+	fs.mkdirSync(path.dirname(log), { recursive: true });
+	fs.copyFileSync(path.join(here, "fixtures", "grind-stopped-EVENTS.tsv"), log);
+	fs.mkdirSync(lockin, { recursive: true });
+	fs.writeFileSync(path.join(lockin, "event-logs.txt"), log + "\n");
+	const last = "22222222-bbbb-7000-8000-000000000002";
+	const original = childProcess.spawn;
+	const pings = [];
+	childProcess.spawn = (cmd, args) => {
+		const p = { args, text: "" };
+		pings.push(p);
+		return { on() {}, unref() {}, stdin: { end: (t) => (p.text = t) } };
+	};
+	syncBuiltinESMExports();
+	try {
+		const h = harness();
+		h.handlers.session_start({}, h.ctx());
+		assert.deepEqual(h.notes, [`Grind run feat (${path.join(home, "proj")}) stopped with 3 tickets in progress (82, 86, 90); its last session is not running. Resume: pi --session ${last}`]);
+		// the orchestrator's own session: it marks itself live, so a second session shows no banner
+		const run = harness();
+		const ctx = run.ctx({ sessionId: last });
+		run.handlers.session_start({}, ctx);
+		const other = harness();
+		other.handlers.session_start({}, other.ctx());
+		assert.deepEqual(other.notes, []);
+		run.handlers.turn_end({ outcome: "error", message: { errorMessage: "403 forbidden" }, toolResults: [], entries: [] }, ctx);
+		run.handlers.agent_settled({ aborted: false }, ctx);
+		assert.equal(pings.length, 1);
+		assert.deepEqual(pings[0].args.slice(1), ["say", "grind"]);
+		assert.match(pings[0].text, new RegExp(`^Grind run feat \\(.*\\) stopped: 403 forbidden\\. 3 tickets in progress \\(82, 86, 90\\)\\. Resume: pi --session ${last}$`));
+		run.handlers.turn_end({ outcome: "completed", toolResults: [], entries: [] }, ctx);
+		run.handlers.agent_settled({ aborted: false }, ctx);
+		assert.equal(pings.length, 1, "a run that settles normally sends nothing");
+		h.handlers.turn_end({ outcome: "error", message: { errorMessage: "x" }, toolResults: [], entries: [] }, h.ctx());
+		h.handlers.agent_settled({ aborted: false }, h.ctx());
+		assert.equal(pings.length, 1, "a session that never drove the run sends nothing");
+		run.handlers.session_shutdown({}, ctx);
+		assert.ok(!fs.existsSync(path.join(lockin, "live", last)), "shutdown drops the live mark");
+	} finally {
+		childProcess.spawn = original;
+		syncBuiltinESMExports();
+		fs.rmSync(path.join(lockin, "event-logs.txt"));
+	}
+});

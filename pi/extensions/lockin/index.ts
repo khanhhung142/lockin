@@ -14,6 +14,9 @@
  *   into every user-started run (before_agent_start) and shows a footer status.
  * - Unloaded playbook (turn_end): a final reply whose status line says `lockin · genre/<name>` while no
  *   `genre.sh show <name>` ran in the session gets one nudge per name to load it and redo the reply.
+ * - Stopped grind runs: a turn that ends on an error or abort in a session whose grind run has tickets in progress sends
+ *   `notify.ts say grind` with the resume command; each session start shows a banner per such run whose last session
+ *   is gone (core.grindRuns over ~/.agents/lockin/event-logs.txt, live marks in ~/.agents/lockin/live/).
  *
  * - Board: while this session runs a grind (a `grind.sh` command on a feature dir, also through a shell variable), a
  *   widget of at most 6 lines above the editor: done of total, ready, needs-you and live's ETA from
@@ -598,13 +601,69 @@ export default function (pi: ExtensionAPI) {
 	// Before each warming refresh: the one before it is in the session by then, so idle warming shows too.
 	pi.on("cache_warming_decision", (_event, ctx) => void showCache(ctx));
 
-	pi.on("agent_settled", (_event, ctx) => {
+	// ------------------------------------------------------------ stopped grind runs
+	// A grind orchestrator that stops mid-run is announced: a ping when this session's turn ends on an error or abort while
+	// a run it drove has tickets in progress, and a banner at session start for each such run whose last session is gone.
+	// A top-level session marks itself live in ~/.agents/lockin/live/<session id> (its pid) so a banner can tell the two.
+	// shortcut: a Claude Code orchestrator writes no mark and reads as stopped; add a Claude Code hook if runs move there.
+	const liveDir = () => path.join(os.homedir(), ".agents", "lockin", "live");
+	const topLevel = () => !Number(process.env[DEPTH_ENV] ?? 0);
+	const live = { mark: "" };
+	const unmarkLive = () => {
+		if (live.mark) fs.rmSync(live.mark, { force: true });
+		live.mark = "";
+	};
+	const markLive = (id: string) => {
+		unmarkLive();
+		try {
+			fs.mkdirSync(liveDir(), { recursive: true });
+			fs.writeFileSync((live.mark = path.join(liveDir(), id)), String(process.pid));
+		} catch {} // without the mark this session reads as stopped to others: a wrong banner, never a block
+	};
+	const isLive = (id: string) => {
+		try {
+			process.kill(Number(fs.readFileSync(path.join(liveDir(), id), "utf8")), 0);
+			return true;
+		} catch (e: any) {
+			return e?.code === "EPERM";
+		}
+	};
+	const readGrindRuns = () => {
+		let files: string[] = [];
+		try {
+			files = fs.readFileSync(path.join(os.homedir(), ".agents", "lockin", "event-logs.txt"), "utf8").split("\n").filter(Boolean);
+		} catch {}
+		return core.grindRuns(files.flatMap((file) => {
+			try {
+				return [{ file, text: fs.readFileSync(file, "utf8") }];
+			} catch {
+				return [];
+			}
+		}));
+	};
+	let grindStop: string | undefined; // why this session's last turn ended early, until the run settles
+	const pingStoppedGrind = (ctx: ExtensionContext, why: string) => {
+		const id = ctx.sessionManager.getSessionId();
+		for (const r of readGrindRuns()) {
+			if (!r.inProgress.length || !r.sessions.has(id)) continue;
+			const child = spawn("node", [path.join(REPO_ROOT, "hooks", "notify.ts"), "say", "grind"], { cwd: ctx.cwd, stdio: ["pipe", "ignore", "ignore"] });
+			child.on("error", () => {});
+			child.stdin?.end(core.grindStopText(r, why, id));
+			child.unref();
+		}
+	};
+
+	pi.on("agent_settled", (event, ctx) => {
+		const why = grindStop ?? (event.aborted ? "aborted" : undefined);
+		grindStop = undefined;
+		if (why && topLevel()) pingStoppedGrind(ctx, why);
 		showCache(ctx);
 		if (!awake.running) return;
 		awake.running = false;
 		awake.lastBusyAt = Date.now();
 	});
 	pi.on("session_shutdown", () => {
+		unmarkLive();
 		boardStop();
 		awake.running = false;
 		awake.lastBusyAt = undefined;
@@ -631,6 +690,9 @@ export default function (pi: ExtensionAPI) {
 		// A resumed lockin session re-reads the skill once in this process.
 		state.pendingActivation = state.enabled;
 		showStatus(ctx);
+		if (!topLevel()) return;
+		markLive(ctx.sessionManager.getSessionId());
+		if (ctx.hasUI) for (const r of core.stoppedRuns(readGrindRuns(), isLive)) ctx.ui.notify(core.stoppedRunText(r), "warning");
 	});
 
 	/** A prompt after the prompt cache expired would re-write the whole context; a 100k+ one is compacted first. */
@@ -677,6 +739,7 @@ export default function (pi: ExtensionAPI) {
 	const nudged = new Set<string>();
 	pi.on("turn_end", (event, ctx) => {
 		showCache(ctx);
+		grindStop = event.outcome === "completed" ? undefined : event.outcome === "aborted" ? "aborted" : (event.message as any)?.errorMessage || "error";
 		if (event.outcome !== "completed" || event.toolResults.length > 0) return undefined;
 		const known = fs.readdirSync(path.join(REPO_ROOT, "skills", "genre", "playbooks")).filter((f) => f.endsWith(".md")).map((f) => f.slice(0, -3));
 		const name = core.unloadedPlaybook(ctx.sessionManager.getBranch(), known);

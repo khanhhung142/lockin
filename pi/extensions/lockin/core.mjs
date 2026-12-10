@@ -640,6 +640,47 @@ export function unloadedPlaybookText(name) {
 	return `Your status line names the genre playbook \`${name}\`, but this session never loaded it. Run \`~/.claude/skills/genre/genre.sh show ${name}\` now, then redo your reply following its steps and its Reply shape.`;
 }
 
+// ------------------------------------------------------------ stopped grind runs
+// A grind orchestrator that stopped mid-run (a provider error, an abort) waited until the user happened to look: 12 h
+// once (retro 2026-12-10). The Event logs (`<time>\t<command>\t<ticket>\t<exit>\t<error>\t<session>`) say which runs
+// still have tickets in progress and which session ran them.
+
+/** Per Event log: tickets an accepted `set` left in progress, every session that ran a command, and the last one. */
+export function grindRuns(logs) {
+	return logs.map(({ file, text }) => {
+		const status = new Map(), sessions = new Set();
+		let last = "";
+		for (const line of text.split("\n")) {
+			const [, command = "", ticket = "", exit, , session = ""] = line.split("\t");
+			if (session) sessions.add((last = session));
+			const set = command.match(/^set (\S+)$/);
+			if (set && exit === "0") status.set(ticket, set[1]);
+		}
+		return { file, inProgress: [...status].filter(([, s]) => s === "in-progress").map(([t]) => t), sessions, last };
+	});
+}
+
+/** Runs with tickets in progress whose last session no longer runs. */
+export function stoppedRuns(runs, isLive) {
+	return runs.filter((r) => r.inProgress.length && r.last && !isLive(r.last));
+}
+
+/** `feat (/project)` from `<project>/.scratch/.wave-review/<feature>/EVENTS.tsv`. */
+function runName(file) {
+	const feature = file.split("/").at(-2);
+	const project = file.split("/.scratch/")[0];
+	return `${feature} (${project})`;
+}
+const ticketsText = (r) => `${r.inProgress.length} ticket${r.inProgress.length === 1 ? "" : "s"} in progress (${r.inProgress.join(", ")})`;
+
+export function stoppedRunText(r) {
+	return `Grind run ${runName(r.file)} stopped with ${ticketsText(r)}; its last session is not running. Resume: pi --session ${r.last}`;
+}
+
+export function grindStopText(r, error, session) {
+	return `Grind run ${runName(r.file)} stopped: ${error}. ${ticketsText(r)}. Resume: pi --session ${session}`;
+}
+
 export function reminderText(skillPath) {
 	return `LOCKIN MODE ACTIVE. Route this message per the lockin skill (${skillPath}): classify, log, follow the playbook or /grind, todo first.`;
 }

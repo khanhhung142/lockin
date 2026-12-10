@@ -613,3 +613,19 @@ test("plan limits: Anthropic's unified rate limit headers -> footer text and a l
 	assert.equal(core.planLimits({ "content-type": "text/event-stream" }), undefined, "an API key or another provider has no plan limits");
 	assert.equal(core.limitsRow(l, Date.UTC(2026, 11, 8, 3, 0)), `2026-12-08T03:00:00.000Z\t0.85\t0.09\t0\tallowed\tfive_hour\t${new Date(reset5 * 1000).toISOString()}\t${new Date(reset7 * 1000).toISOString()}`);
 });
+
+test("grind runs: a run stopped with tickets in progress and its last session gone (a synthetic Event log shaped like a stopped run's)", () => {
+	const file = "/p/.scratch/.wave-review/feat/EVENTS.tsv";
+	const text = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "fixtures", "grind-stopped-EVENTS.tsv"), "utf8");
+	const [run] = core.grindRuns([{ file, text }]);
+	const first = "11111111-aaaa-7000-8000-000000000001", last = "22222222-bbbb-7000-8000-000000000002";
+	assert.deepEqual(run.inProgress, ["82", "86", "90"], "a refused set done leaves its ticket in progress");
+	assert.deepEqual([...run.sessions], [first, last]);
+	assert.equal(run.last, last);
+	assert.deepEqual(core.stoppedRuns([run], () => false), [run]);
+	assert.deepEqual(core.stoppedRuns([run], (id) => id === last), [], "its last session still runs");
+	const finished = core.grindRuns([{ file, text: text + ["82", "86", "90"].map((t) => `2026-03-03T04:00:00Z\tset done\t${t}\t0\t\t${last}\n`).join("") }]);
+	assert.deepEqual(core.stoppedRuns(finished, () => false), [], "nothing in progress, nothing to resume");
+	assert.equal(core.stoppedRunText(run), `Grind run feat (/p) stopped with 3 tickets in progress (82, 86, 90); its last session is not running. Resume: pi --session ${last}`);
+	assert.equal(core.grindStopText(run, "Request aborted", last), `Grind run feat (/p) stopped: Request aborted. 3 tickets in progress (82, 86, 90). Resume: pi --session ${last}`);
+});
