@@ -44,8 +44,9 @@
 #   grind.sh finish   <feature-dir> [branch] refuse while a final gate is missing; then remove the integration
 #                                            worktree(s) (branch feature/<feature> or <feature>, or the one named) and
 #                                            done tickets' worktrees, when clean and idle; branches stay
-#   grind.sh reread   <feature-dir>          record the lockin commit as loaded, after re-reading the pack files status,
-#                                            frontier and set name in a NOTICE (pi loads skills once per session)
+#   grind.sh reread   <feature-dir>          record the lockin commit as loaded, after re-reading the pack files that
+#                                            status and set name in a NOTICE, and frontier and set in-progress refuse
+#                                            over (pi loads skills once per session)
 #   grind.sh metrics  <feature-dir>... | --all <project-dir>  gate metrics per feature (tickets, done, fix rounds,
 #                                            rechecks, flaky, waves, review findings, spar, questions) and totals; read-only;
 #                                            from a feature's Event log also refusals per gate and wall time per done ticket
@@ -171,11 +172,13 @@ unproven(){ # ticked boxes whose block (box line to the next box, heading or bla
 }
 
 # pi loads skills once per session, so a 19 h orchestrator never saw the pack edits made mid-run (a 93-ticket run, retro
-# 2026-12-07). The feature dir keeps the lockin commit its run loaded; status, frontier and set name what changed since.
+# 2026-12-07). The feature dir keeps the lockin commit its run loaded; status and set name what changed since, and frontier
+# and set in-progress refuse until reread: the notice alone was printed 14 times to a session that never reread, and it
+# then launched a wave against a rule it had not loaded (retro 2026-12-10).
 LOCKIN_REPO=${GRIND_LOCKIN_REPO:-$(git -C "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" rev-parse --show-toplevel 2>/dev/null || true)}
 PACK_PATHS=(skills/grind agents skills/scout/references/journeys.md)
 lockin_head(){ [ -n "$LOCKIN_REPO" ] && git -C "$LOCKIN_REPO" rev-parse HEAD 2>/dev/null; }
-pack_notice(){
+pack_notice(){ # <feature-dir> [refuse]: with refuse, a change prints as a refusal and returns 1
   local fd=$1 f head old changed; f="$1/.lockin-rev"
   [ -d "$fd" ] && head=$(lockin_head) || return 0
   [ -s "$f" ] || { echo "$head" > "$f"; return 0; }
@@ -183,8 +186,9 @@ pack_notice(){
   changed=$(git -C "$LOCKIN_REPO" diff --name-only "$old" HEAD -- "${PACK_PATHS[@]}" 2>/dev/null | sed "s|^|  $LOCKIN_REPO/|") \
     || changed="  every file under ${PACK_PATHS[*]} in $LOCKIN_REPO (recorded commit $old is not in its history)"
   [ -n "$changed" ] || return 0
-  { echo "NOTICE: the lockin pack changed since this run loaded it ($old):"; echo "$changed"
+  { echo "$([ -n "${2:-}" ] && echo REFUSED || echo NOTICE): the lockin pack changed since this run loaded it ($old):"; echo "$changed"
     echo "re-read them, then grind.sh reread $fd"; } >&2
+  [ -z "${2:-}" ]
 }
 cmd_reread(){
   local head; [ -d "${1:-}" ] || { echo "usage: grind.sh reread <feature-dir>" >&2; return 1; }
@@ -204,6 +208,7 @@ cmd_frontier(){ tickets frontier "${1:-}"; }
 cmd_set(){
   [ -f "${1:-}" ] && [ -n "${2:-}" ] || { echo "usage: grind.sh set <ticket-file> <status>" >&2; return 1; }
   local f=$1 st=$2 open bare leak
+  if [ "$st" = in-progress ]; then pack_notice "$(feature_of "$f")" refuse || return 1; fi
   leak=$(leaks "$(feature_of "$f")")
   if [ -n "$leak" ]; then
     echo "feature dir mentions the hidden wave review; implementers read these files:" >&2
@@ -767,8 +772,14 @@ cmd_selftest(){
   echo b > "$lk/README.md"; git -C "$lk" commit -qam readme
   out=$(GRIND_LOCKIN_REPO=$lk "$self" status "$fd" 2>&1); ! has NOTICE && ok "D a change outside the run's pack files: no notice" || bad "D readme: $out"
   echo b > "$lk/skills/grind/SKILL.md"; git -C "$lk" commit -qam skill
-  out=$(GRIND_LOCKIN_REPO=$lk "$self" frontier "$fd" 2>&1); has NOTICE && has "$lk/skills/grind/SKILL.md" && has "grind.sh reread $fd" \
-    && ok "D frontier names the changed pack file" || bad "D frontier: $out"
+  out=$(GRIND_LOCKIN_REPO=$lk "$self" frontier "$fd" 2>&1) && bad "D frontier over a changed pack must fail" \
+    || { has "lockin pack changed" && has "$lk/skills/grind/SKILL.md" && has "grind.sh reread $fd" \
+      && ok "D frontier refuses, naming the changed pack file and reread" || bad "D frontier: $out"; }
+  tk=$(ticket "$fd" 32); sed -i '' 's/in-progress/ready/' "$tk"
+  out=$(GRIND_LOCKIN_REPO=$lk "$self" set "$tk" in-progress 2>&1) && bad "D set in-progress over a changed pack must fail" \
+    || { has "lockin pack changed" && has "grind.sh reread $fd" && grep -q 'Status:\*\* ready' "$tk" \
+      && ok "D set in-progress refuses and leaves the ticket as it was" || bad "D set in-progress: $out"; }
+  rm -f "$tk"
   out=$(GRIND_LOCKIN_REPO=$lk "$self" frontier "$fd" 2>/dev/null); [ -z "$out" ] && ok "D the notice stays off frontier's stdout" || bad "D stdout: $out"
   GRIND_LOCKIN_REPO=$lk "$self" reread "$fd" >/dev/null
   out=$(GRIND_LOCKIN_REPO=$lk "$self" status "$fd" 2>&1); ! has NOTICE && ok "D reread clears the notice" || bad "D reread: $out"
@@ -1166,9 +1177,9 @@ usage(){ echo "usage: grind.sh {selftest|status <dir>|reread <dir>|metrics <dir>
 READ_ONLY=(selftest status frontier metrics repos check live)
 c=${1:-}; [ $# = 0 ] || shift
 if [[ " ${READ_ONLY[*]} " == *" $c "* ]] || { [ "$c" = gate ] && [ $# -le 1 ]; }; then  # gate <dir> alone only prints
-  case $c in status) for a in "$@"; do [ "$a" = --json ] || pack_notice "$a"; done ;; frontier) pack_notice "${1:-}" ;; esac
+  case $c in status) for a in "$@"; do [ "$a" = --json ] || pack_notice "$a"; done ;; frontier) pack_notice "${1:-}" refuse || exit 1 ;; esac
   "cmd_$c" "$@"
 elif [ -n "$c" ] && declare -F "cmd_$c" >/dev/null; then
-  [ "$c" != set ] || [ ! -f "${1:-}" ] || pack_notice "$(feature_of "$1")"
+  [ "$c" != set ] || [ ! -f "${1:-}" ] || [ "${2:-}" = in-progress ] || pack_notice "$(feature_of "$1")"
   logged "$c" "$@"
 else usage; exit 1; fi
