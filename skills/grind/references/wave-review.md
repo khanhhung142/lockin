@@ -12,7 +12,7 @@ Implementers must not know a review follows, so they prove their work as if nobo
 - Keep review output outside the feature dir, at `.scratch/.wave-review/<feature>/wave-<n>.md` of the main checkout with its evidence beside it, never inside a worktree, where `grind.sh` keeps the ledger too.
 - A finding is written as a plain defect (what is wrong, how to reproduce it, the evidence path, the expected result) into the original ticket's `## Fix round` or into `.scratch/<feature>/POLISH.md` (see "Orchestrator, after the report"). It carries no `Found by:` line and does not say how it was found.
   Copy the evidence files it cites with `grind.sh evidence <feature-dir> <ticket>[/fix] <file>...` and cite the paths it prints; a path under `.scratch/.wave-review/` never goes into a feature-dir file, and neither does the report itself (inline what the implementer needs). `grind.sh check` and `grind.sh set` refuse a feature dir that mentions the review.
-- A user message that names the review still goes into `REQUEST.md` the moment it arrives (tactics, "Shared record"), but its words go verbatim to `.scratch/.wave-review/<feature>/REQUEST.md` of the main checkout, and the feature dir's `REQUEST.md` gets the message heading and `> (kept outside the feature dir)`, so the record stays whole and no implementer reads it.
+- A user message that names the review goes verbatim, the moment it arrives, to `.scratch/.wave-review/<feature>/REQUEST.md` of the main checkout; the feature dir's `REQUEST.md` gets only its message heading and `> (kept outside the feature dir)`.
 - Spawn the reviewer as a plain subagent (no named agent, so no agent name appears in any implementer's tool list), model `opus`, with the brief below.
 - `implementer.md`, `implementer-brief.md`, `ui-gate.md` and `~/.claude/skills/scout/references/journeys.md` (implementers read it) never reference this file or name the review.
 
@@ -33,7 +33,7 @@ Write the result as one `Scope:` line in the brief: the depth (wide, focused or 
 ## Brief
 
 > Goal: check the wave that just merged, as a picky QA engineer who did not build it.
-> Read `~/.claude/skills/grind/references/wave-review.md` ("Reviewer rules"), the spec `<spec path>`, the feature dir's `REQUEST.md`, `SYSTEM.md` and `SOLUTION.md` when present (the user's words, the system as built, the approved design), and these tickets with their merge commits on the integration branch: `<ticket path>: <merge sha>`.
+> Read `~/.claude/skills/grind/references/wave-review.md` ("Reviewer rules"), the spec `<spec path>`, the feature dir's `REQUEST.md`, `SYSTEM.md` and `SOLUTION.md` when present, and these tickets with their merge commits on the integration branch: `<ticket path>: <merge sha>`.
 > Scope: `<depth; places and variants to retest; what to skip and why>`.
 > Integration branches: `<repo>: feature/<feature>` (worktrees at `<paths>`).
 > Verify skill: `<project>/.agents/skills/verify-<app>/SKILL.md`, slot `<VERIFY_PORT_BASE>`.

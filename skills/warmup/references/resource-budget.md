@@ -1,20 +1,20 @@
 # Resource budget
 
-`docs/resource-budget.md`, beside the project `AGENTS.md`, records what each production pod is given and really uses; `/warmup` creates it, the Solution step keeps it fresh.
+`docs/resource-budget.md`, beside the project `AGENTS.md`, records what each production pod is given and uses; `/warmup` creates it, the Solution step keeps it fresh.
 Commit it when its folder is a git repo.
 
-It holds the numbers of the template below only, each with its query and the date it was measured; latency, DB pools and queues stay out.
+It holds only the template's numbers, each with its query and measuring date; latency, DB pools and queues stay out.
 
 ## Reading production
 
-Read production only through the Grafana MCP the project already has.
-Run read queries only, and never ask for a new token, role or datasource.
+Read production only through the project's existing Grafana MCP, with read queries only.
+Never ask for a new token, role or datasource.
 A number it cannot see is written `not visible`, never guessed.
 
-1. **Datasource**: the datasource list may be hidden, so search dashboards for `kubernetes` (or `k8s`), read the Prometheus datasource variable of one, and query that uid.
-2. **Prod cluster**: read the values of the cluster label; when none is plainly production, ask the user once which one is, and write the answer at the top of the file.
+1. **Datasource**: search dashboards for `kubernetes` (or `k8s`), read the Prometheus datasource variable of one, and query that uid.
+2. **Prod cluster**: read the cluster label's values; when none is plainly production, ask the user once and write the answer at the top of the file.
 3. **Services**: one section per deployed service, matched by its `namespace` and `container` labels; `kube_horizontalpodautoscaler_info{cluster="<prod>", namespace="<namespace>", scaletargetref_name="<workload>"}` names its HPA.
-4. **Queries**: run the starter queries below, adjusted to the names the datasource has.
+4. **Queries**: run the starter queries below (generic kube-state-metrics and cAdvisor names), adjusted to the datasource's.
 
 ## Template
 
@@ -46,7 +46,7 @@ Labels: `namespace="<namespace>", container="<container>"`, workload `<workload>
 
 ## Starter queries
 
-These use the generic kube-state-metrics and cAdvisor metric names; `<sel>` stands for `cluster="<prod>", namespace="<namespace>", container="<container>"`, and `<dep>` for `cluster="<prod>", namespace="<namespace>"` plus `deployment="<workload>"`, or `statefulset="<workload>"` for a statefulset.
+`<sel>` stands for `cluster="<prod>", namespace="<namespace>", container="<container>"`, and `<dep>` for `cluster="<prod>", namespace="<namespace>"` plus `deployment="<workload>"`, or `statefulset="<workload>"` for a statefulset.
 
 - `cpu-req`, `cpu-limit`: `max(kube_pod_container_resource_requests{<sel>, resource="cpu"})`, and `kube_pod_container_resource_limits` likewise.
 - `ram-req`, `ram-limit`: the same two metrics with `resource="memory"`.
@@ -57,4 +57,4 @@ These use the generic kube-state-metrics and cAdvisor metric names; `<sel>` stan
 - `oom`: `sum(max_over_time(kube_pod_container_status_last_terminated_reason{<sel>, reason="OOMKilled"}[30d]))`; it counts containers, so write a non-zero count as `at least <n>`, and no series as `0` when `oom-scraped` returned a value, `not visible` only when it returned nothing.
 - `traffic-peak`: `max_over_time(sum(rate(<traffic>[5m]))[30d:5m])`, where `<traffic>` is the service's own request counter, or the ingress controller's for its host, with `cluster="<prod>"` in its selector.
 - `traffic-per-pod`: `max_over_time((sum(rate(<traffic>[5m])) / clamp_min(max(kube_deployment_status_replicas_available{<dep>}), 1))[30d:5m])` (`kube_statefulset_status_replicas_available` for a statefulset).
-- A job has no replicas: `<dep>` ends in `job_name=~"<workload>(-[0-9]+)?"`, `<traffic>` counts the messages or rows it processes, the Replicas row is `max(kube_job_spec_parallelism{<dep>})` for both min and max, and `traffic-per-pod` divides by `max(kube_job_status_active{<dep>})` instead.
+- For a job, `<dep>` ends in `job_name=~"<workload>(-[0-9]+)?"`, `<traffic>` counts the messages or rows it processes, the Replicas row is `max(kube_job_spec_parallelism{<dep>})` for both min and max, and `traffic-per-pod` divides by `max(kube_job_status_active{<dep>})` instead.

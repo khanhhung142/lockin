@@ -15,6 +15,6 @@ No code change until the user asks; once the cause is known, hand off to `bug-fi
    Data you cannot reach (a production database) is asked of the user, never guessed.
    A gap in the evidence is stated as a gap, with the one lookup that would close it.
    Done when every claim has its proof beside it or sits under Hypotheses.
-5. Launch a local stack only when the user asks, or when the evidence points at a reproducible bug; then follow `bug-fix` (`~/.claude/skills/genre/genre.sh show bug-fix`) from its first line, which asks the hotfix question of a critical flow before reproducing.
+5. Launch a local stack only when the user asks, or when the evidence points at a reproducible bug; then follow `bug-fix` (`~/.claude/skills/genre/genre.sh show bug-fix`) from its first line.
 
 **Reply:** **Conclusions** (proven claims, each with its link, query or `file:line` beside it) kept apart from **Hypotheses** (unproven, each with the lookup that would prove it), the lookups for the user to run, and a paste-ready summary for whoever reported it, in their language (English for an English report).

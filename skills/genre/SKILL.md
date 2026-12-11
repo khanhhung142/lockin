@@ -56,7 +56,7 @@ Route the task to one playbook, log the use, then run its steps as a checklist.
 
 - **Prototype before asking.** A fork that running something can settle gets settled by running it (`playbooks/prototype.md`).
 - **Questions.** Business questions (what users see, do or pay, scope, UX, data meaning, permissions, accepting a perf budget miss) go to the user and are never defaulted.
-  Technical questions get decided, logged as one line `- T:<slug>#00 - question - decision - why` in `.scratch/<slug>/DECISIONS.md` (`grind.sh check` refuses another form), and work continues.
+  Technical questions get decided, logged as one line `- T:<slug>#00 - question - decision - why` in `.scratch/<slug>/DECISIONS.md` and work continues.
   While a business question waits, keep working on everything it does not block.
   Ask in the plain format of the `tactics` skill: a numbered question per line, the recommendation on the next line after `->`, and "ok" accepts them all.
   Before recommending, run `node ~/.claude/skills/lore/scripts/precedent.ts <two or three distinctive words>` and show the lines it prints (at most three) under the recommendation as `precedent: <line>`; a Precedent never answers for the user, so the question is still asked.

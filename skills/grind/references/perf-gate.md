@@ -10,11 +10,11 @@ The orchestrator marks the ticket `Perf: required` in the wave checkpoint (see S
 - The spec or the ticket names a budget (latency, p95, throughput, memory, bundle size, query count).
 - The ticket touches a hot path: a request handler on the gateway/proxy path, a per-message or per-row loop, a DB query on a list endpoint, a render loop for a long list.
 - The ticket swaps an algorithm, a data structure, an index, or a caching layer.
-- The ticket's scope touches the code of a critical flow (`## Critical flows` in the project `AGENTS.md`), judged from the ticket, `required` when unsure, and only the tickets that touch it.
+- The ticket touches the code of a critical flow (`## Critical flows` in the project `AGENTS.md`); `required` when unsure.
 
 Otherwise the ticket is `Perf: n/a - <reason>`, and the implementer skips this file.
 
-A `Perf: required` ticket whose code is on a request path or a prod-traffic job, of a service with an envelope (its row in the project's `docs/resource-budget.md`, or the values the user approved in `SOLUTION.md`'s Load section), also gets the Budget run below.
+A `Perf: required` ticket whose code is on a request path or a prod-traffic job, of a service with an envelope, also gets the Budget run below.
 A hotfix on the quick path runs none (`~/.claude/skills/genre/playbooks/bug-fix.md`).
 
 ## The four boxes
@@ -45,11 +45,11 @@ The implementer fills all four in the ticket file under a `## Perf` heading befo
 - Treatment crosses the fail line and you can fix it without changing behaviour: fix it, re-measure, record both runs.
 - Treatment crosses the fail line and fixing it would change behaviour or scope: return `blocked`.
   Accepting a budget miss is a business question for the user, never a default.
-- A Budget run miss that no behaviour-keeping fix closes: return `blocked` with its table; grind sets the ticket `needs-human`.
+- A Budget run miss that no behaviour-keeping fix closes: return `blocked` with its table.
 
 ## Budget run
 
-A load test of one production pod's envelope (CPU and RAM limits, RAM peak, traffic per pod), from `docs/resource-budget.md` or `SOLUTION.md`'s Load section.
+A load test of one production pod's envelope (CPU and RAM limits, RAM peak, traffic per pod): the service's rows in the project's `docs/resource-budget.md`, or the values the user approved in `SOLUTION.md`'s Load section.
 A miss in a huddle seat's run goes to the Solution gate; at build it is the `blocked` outcome above, unless the user accepted it at the Solution gate: then only a reading worse than the accepted one, each against its own run's baselines, is a miss.
 
 - **Load**: 2 x the `Peak traffic per pod, 30 days` row, at a constant arrival rate (k6 `constant-arrival-rate`, `vegeta`, `wrk2`), never fixed concurrency.
@@ -69,7 +69,7 @@ One Budget run at a time on a quiet host, under the bench lock above, `uptime` r
 | # | Condition (all five must hold) | How it is read |
 | --- | --- | --- |
 | 1 | No OOM and no restart | `docker inspect -f '{{.State.Status}} {{.State.OOMKilled}} {{.RestartCount}}' <container>` prints `running false 0`. |
-| 2 | Peak RAM at most 80% of the limit, and not still rising at 60 minutes | The highest `docker stats --no-stream --format '{{.MemPerc}}'` sample; still rising at 60 minutes is a miss, reported with its slope. |
+| 2 | Peak RAM at most 80% of the limit, and not still rising at 60 minutes | The highest `docker stats --no-stream --format '{{.MemPerc}}'` sample; report a rise at 60 minutes with its slope. |
 | 3 | CPU throttled in under 10% of periods | The change in `nr_throttled` over the change in `nr_periods` of `/sys/fs/cgroup/cpu.stat` inside the container is under 0.10. |
 | 4 | Error rate not above baseline | Failed requests (non-2xx, timeouts, transport errors) over all requests, at most the higher baseline run's. |
 | 5 | p99 not more than 10% worse than baseline | At most 1.1 x the mean of two baseline runs; baselines more than 10% apart mean a noisy host: rerun the pair once, and still noisy is a setup miss for the user. |

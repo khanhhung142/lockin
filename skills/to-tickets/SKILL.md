@@ -18,7 +18,7 @@ If not, tell the user to run `/warmup`.
 Work from whatever is already in the conversation context.
 If the user passes a reference (a spec path, an issue number or URL) as an argument, fetch it and read its full body and comments.
 Read the feature dir's `REQUEST.md`, `SYSTEM.md` and `SOLUTION.md`, each when present.
-Each ticket takes its how from `SOLUTION.md` when it binds (`~/.claude/skills/grind/references/solution-step.md`, "After the gate"), and never designs it anew.
+Each ticket takes its how from `SOLUTION.md` when it binds (`~/.claude/skills/grind/references/solution-step.md`, "After the gate").
 
 ### 2. Explore the codebase (optional)
 

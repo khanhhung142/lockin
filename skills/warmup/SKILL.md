@@ -21,7 +21,7 @@ Read the repos first so each question comes with the candidates you found.
 3. Which layouts the UI must support: desktop, mobile, dark mode.
 4. The design source: Figma link, wireframe, or "the host app itself".
 5. Where tickets live: local markdown under `.scratch/` (recommended, what `grind` reads), GitHub issues or GitLab issues.
-6. The critical flows: the few business flows whose failure costs most (for example billing).
+6. The critical flows: the few business flows whose failure costs most.
    Propose the ones the code suggests; the user decides the list.
 
 Keep working on everything the answers do not block.

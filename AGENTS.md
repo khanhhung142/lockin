@@ -39,10 +39,10 @@ Hooks stop the most expensive mistakes mechanically instead of trusting prose: w
 
 ## Critical flows
 
-A broken one silently stops protecting every session, so a change to it runs the Solution step as critical.
+A change to one runs the Solution step as critical.
 
 - The guard hooks (`hooks/*.ts`) and their shared module `hooks/overrides.ts`.
-- `install.sh` with `wire-hooks.ts`, which link and wire those hooks.
+- `install.sh` and `wire-hooks.ts`.
 
 ## Skill names
 

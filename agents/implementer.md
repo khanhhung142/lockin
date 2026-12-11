@@ -23,7 +23,7 @@ Anything else you leave to others gets the same line form, so grind routes it: a
 ## Build
 
 Use the `tdd` skill and implement exactly the acceptance criteria: a narrow vertical slice through every layer they name.
-Make the smallest change that fully solves the unit: reuse what the repo has before writing new code, and add no abstraction, option or config nobody asked for.
+Make the smallest change that fully solves the unit: reuse what the repo has first, and add no abstraction, option or config nobody asked for.
 Build it the way the feature dir's `SOLUTION.md` says when it binds (`~/.claude/skills/grind/references/solution-step.md`, "After the gate"); to depart from it, build nothing of the other way and return `blocked` with `deviation`.
 Pick the organizing data shape before writing logic (a state machine over scattered booleans, a table over branching, a typed model over repeated shape assumptions).
 Regenerate generated code with the project's generators instead of hand-editing it.

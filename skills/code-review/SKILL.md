@@ -128,7 +128,7 @@ Each specialist is a sub-agent on `opus`, read-only, briefed with pointers only:
 Present the two reports under `## Standards` and `## Spec` headings, then one `## <Lens>` heading per specialist (`## Simplicity` first), verbatim or lightly cleaned.
 Do **not** merge or rerank findings, because the axes and lenses are deliberately separate (see _Why two axes_).
 
-A specialist `bug` blocks until it is fixed or the user accepts it (in grind, it goes to the fix wave); a `polish` is reported (in grind, to `POLISH.md`).
+A specialist `bug` blocks until it is fixed or the user accepts it (in grind, it goes to the fix wave); a `polish` is reported.
 
 End with a one-line summary: total findings per axis and lens, every blocking `bug`, and the worst issue _within each axis or lens_ (if any).
 Don't pick a single winner across axes: that's the reranking the separation exists to prevent.

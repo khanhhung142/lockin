@@ -129,9 +129,9 @@ When a business question comes up, it blocks **only its own ticket**: set that t
 
 Ask without waiting: launch the next wave first, then ask, or ask in the message that reports the wave. A blocking question tool (pi `questionnaire`, which returns "no answer" after `timeoutMinutes`, default 10) is only for a question that blocks every ready ticket; on a timeout, keep going and ask again when the turn ends.
 
-### Deviation (departing from an approved SOLUTION.md)
+### Deviation
 
-A `deviation` is the one `blocked` result that does not flip its ticket to `needs-human` at once: check its reason against `SOLUTION.md` and the code it cites first.
+A `deviation` does not flip its ticket to `needs-human` at once: first check its reason against `SOLUTION.md` and the code it cites.
 
 - **The reason does not hold**: log `- T:<feature>#<NN> - deviation refused - <its reason> - <why it fails>` to DECISIONS.md, and relaunch the implementer on its worktree with `Follow SOLUTION.md: <why>. A deviation may come back only with new evidence.`
 - **It holds, or it is any `deviation` after a refusal (yours or the user's)**: set the ticket `needs-human` and ask the user as for a business question, with a `## Deviation` section in its file holding six parts: the approved solution, what the implementer hit with its evidence, the change it proposes, your assessment (quoting any earlier refusal), the tickets it affects (`done` and running ones included), and your recommendation.

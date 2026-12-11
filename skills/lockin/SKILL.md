@@ -36,7 +36,7 @@ Pick the first row that matches.
 | Chat, a quick question, or a one-line answer | Answer directly; no route. Status line says `lockin · direct`. |
 | The project folder has no `AGENTS.md` or no `.agents/skills/verify-*` yet | `/warmup` first, then the route below. |
 | Resuming earlier work, or `.scratch/<feature>/` already has tickets | `~/.claude/skills/genre/genre.sh show session-pickup`, then the route it finds (usually `/grind`). |
-| `/huddle`, or a design question to settle by comparing designs from several models with measured numbers | `/huddle <question>`. |
+| `/huddle`, or a design question to settle by measured designs from several models | `/huddle <question>`. |
 | A new idea or feature whose behaviour is not pinned down | **Tactics** phase below. |
 | Spec exists but no tickets | `/to-tickets`, then gate 3. |
 | Tickets exist under `.scratch/<feature>/issues/` | `/grind <feature>`. |

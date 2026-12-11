@@ -6,7 +6,7 @@ The step writes `.scratch/<feature>/SOLUTION.md` (`.scratch/<slug>/` on a genre 
 
 - lockin: after Gate 1, before sizing and the spec.
 - genre `feature`, `perf-issue` and `refactoring`: in their design step.
-- genre `bug-fix`: a bug on a critical flow, after the cause is confirmed; a hotfix's quick path is in `~/.claude/skills/genre/playbooks/bug-fix.md`.
+- genre `bug-fix`: a bug on a critical flow, after the cause is confirmed (hotfix quick path: `~/.claude/skills/genre/playbooks/bug-fix.md`).
 
 A route that finds an approved `SOLUTION.md` in its dir skips this step.
 
@@ -24,7 +24,7 @@ Without that section, classify from the task, add `(no list: judged from the tas
 
 ## 2. Load
 
-A change with no code serving requests or job taking production traffic gets `Load: n/a - <reason>`.
+A change to no request-serving code or prod-traffic job gets `Load: n/a - <reason>`.
 
 Otherwise read each touched service's rows in `docs/resource-budget.md`; a missing service, or a row measured more than 30 days ago, is measured first (`~/.claude/skills/warmup/references/resource-budget.md`).
 Without numbers, the Load section starts `no budget` and states the four values you assume (CPU limit, RAM limit, RAM peak, traffic per pod), each marked `assumption:`.
@@ -39,7 +39,7 @@ Without numbers, the Load section starts `no budget` and states the four values 
 
 An ordinary task gets the template below; its Options table is prose, no numbers.
 A critical task runs `/huddle` (`~/.claude/skills/huddle/SKILL.md`) on "how do we build this" and adds the critical sections.
-Among the options that pass the budget, recommend the simple one: easiest to maintain, easiest for a person to read, fewest new parts; the faster or richer ones stay in the table, so the user sees the tradeoff.
+Among the options that pass the budget, recommend the simplest (easiest to maintain and read, fewest new parts); the faster or richer ones stay in the table.
 
 ```markdown
 # Solution: <feature>
@@ -82,7 +82,7 @@ The critical additions, each its own section after Options:
 
 ## 4. Solution gate
 
-1. Get a readback of the dir, as "Readback" in `~/.claude/skills/lockin/SKILL.md` says (genre routes too).
+1. Get a readback of the dir, as "Readback" in `~/.claude/skills/lockin/SKILL.md` says.
 2. Show the readback, the `Critical:` line, the Options, the pick and the Load section, with one numbered question in tactics format per `assumption:`, budget miss and proposed critical flow.
 3. Wait for the user to take the pick or another, approve or reject each assumption and miss, and maybe raise or lower the class.
    Raised to critical: run the huddle, rewrite `SOLUTION.md`, then open this gate again; lowered: rewrite the `Critical:` line with their reason.
@@ -90,7 +90,7 @@ The critical additions, each its own section after Options:
 
 ## After the gate
 
-Only a `SOLUTION.md` with `Approved: yes` binds (`grep -q '^Approved: yes' SOLUTION.md`); a draft (`Approved: no`) is context only, and its gate comes before any spec or ticket (`grind.sh check` refuses them beside a draft).
+Only a `SOLUTION.md` with `Approved: yes` binds (`grep -q '^Approved: yes' SOLUTION.md`); a draft (`Approved: no`) is context only, and its gate comes before any spec or ticket.
 The spec's Implementation Decisions summarise it and point to it, and the tickets take their how from it; a detail it leaves open stays with the implementer.
-An implementer that would build it another way returns a `deviation` ("Deviation" in `~/.claude/skills/grind/SKILL.md`); on a genre route you are that orchestrator, check your own reason the same way, and log to `.scratch/<slug>/DECISIONS.md`.
+An implementer that would build it another way returns a `deviation` ("Deviation" in `~/.claude/skills/grind/SKILL.md`); on a genre route, check your own reason the same way and log to `.scratch/<slug>/DECISIONS.md`.
 An accepted deviation rewrites the lines it concerns in place; the `Approved:` line stays.

@@ -20,7 +20,7 @@ Tie every fix to a measurement; never read source instead of measuring.
 
    When an earlier mantra meets the target, stop.
 
-   Before changing code, run the Solution step and its gate (`~/.claude/skills/grind/references/solution-step.md`) in `.scratch/<slug>/` on the ordered list of hypotheses you will try, written in its Pick in that order, each with its fix and the probe number that ends it; a fix outside that list is a deviation.
+   Before changing code, run the Solution step and its gate (`~/.claude/skills/grind/references/solution-step.md`) in `.scratch/<slug>/` on the ordered list of hypotheses you will try, in its Pick, in order, each with its fix and the probe number that ends it; a fix outside that list is a deviation.
 4. Fix one hypothesis at a time, in the approved order, and rerun the probe after each.
    Revert any change that does not move the number past noise.
    Delegate implementation to an `implementer` subagent (`opus`, `Perf: required`) with the probe command and the fail line, then review the diff.
