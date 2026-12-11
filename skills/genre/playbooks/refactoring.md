@@ -13,7 +13,7 @@ Large or cross-cutting structural work belongs to `figure-it-out`.
    The reshape must delete branches or invalid states, not add indirection.
 3. Name the target shape: the module layout, types, and call graph you would build today.
    Run `splash` on every symbol you will move or rename.
-   Then run the Solution step and its gate (`~/.claude/skills/grind/references/solution-step.md`) in `.scratch/<slug>/` on that shape, before anything moves; skip it when that dir's `SOLUTION.md` already holds `Approved: yes`.
+   Then run the Solution step and its gate (`~/.claude/skills/grind/references/solution-step.md`) in `.scratch/<slug>/` on that shape, before anything moves.
 4. Subtract before you add: delete dead code, collapse one-caller wrappers, drop redundant validation, remove orphan references.
    The smallest change that reaches the target shape ships.
 5. Move in small behaviour-preserving steps, each keeping the pin green.
