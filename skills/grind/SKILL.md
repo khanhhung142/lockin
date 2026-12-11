@@ -189,7 +189,7 @@ Each step ends with its `grind.sh gate <feature-dir> <gate> <artifact>`, the art
 The script refuses a gate out of order and `finish` refuses while one is missing, so run `grind.sh gate <feature-dir>` first when resuming.
 A run started before `grind.sh gate` existed records each final step it already ran, in order, with that step's existing artifact, or `"skip: <reason>"` when the step left none.
 
-1. Call the `code-review` skill on the integration branch (standards + spec, judgement only). In parallel, run **spar** per `references/spar.md`: adversaries on different models try to break the branch, and only findings a rerun command proves survive; their repro commands are tests, curl or scripts, never `journeys.sh`.
+1. Call the `code-review` skill on the integration branch (standards + spec, judgement only, plus the specialist seats you pick as its step 4b says). In parallel, run **spar** per `references/spar.md`: adversaries on different models try to break the branch, and only findings a rerun command proves survive; their repro commands are tests, curl or scripts, never `journeys.sh`.
    Then `grind.sh gate <feature-dir> review <the review and spar report>`.
 2. Run the **spec-coverage reconciliation** in `references/spec-coverage.md`: an independent `spec-auditor` subagent re-reads the whole spec (and the source PRD/mocks if referenced) and maps every requirement to a done ticket or shipped code, listing anything with no home.
    Then `grind.sh gate <feature-dir> coverage <the auditor's report>`.

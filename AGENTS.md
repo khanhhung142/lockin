@@ -56,7 +56,7 @@ Older sessions, logs and project notes still use the names from before the renam
 | `to-tickets` | - | Spec to tickets with blockers. |
 | `tdd` | - | Red-green loop and test quality. |
 | `diagnosing-bugs` | - | Tight red loop, then bisect to the cause. |
-| `code-review` | - | Standards and spec review of a diff. |
+| `code-review` | - | Standards, spec and specialist review of a diff. |
 | `research` | - | Primary-source research written to a file. |
 | `domain-modeling` | - | Glossary and ADRs. |
 | `resolving-merge-conflicts` | - | In-progress merge or rebase conflicts. |

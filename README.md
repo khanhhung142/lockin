@@ -82,7 +82,7 @@ Building blocks the skills above call:
 | `to-tickets` | Splits a spec into tickets with blocking edges. |
 | `tdd` | Red-green loop and what makes a test worth keeping. |
 | `diagnosing-bugs` | Builds a tight loop that goes red on the bug, then bisects to the cause. |
-| `code-review` | Reviews a diff on two axes: the repo's standards and the spec. |
+| `code-review` | Reviews a diff on two axes, the repo's standards and the spec, plus up to four specialist seats picked from the diff. |
 | `research` | Investigates a question against primary sources and writes the findings down. |
 | `domain-modeling` | Keeps the glossary and ADRs sharp while designing. |
 | `resolving-merge-conflicts` | Resolves an in-progress merge or rebase conflict. |

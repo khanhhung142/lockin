@@ -1,16 +1,17 @@
 ---
 name: code-review
-description: "Review the changes since a fixed point (commit, branch, tag, or merge-base) along two axes: Standards (does the code follow this repo's documented coding standards?) and Spec (does the code match what the originating issue/spec asked for?). Runs both reviews in parallel sub-agents and reports them side by side. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to \"review since X\"."
+description: "Review the changes since a fixed point (commit, branch, tag, or merge-base) along two axes: Standards (does the code follow this repo's documented coding standards?) and Spec (does the code match what the originating issue/spec asked for?). Seats up to four specialist reviewers beside them (simplicity always, the rest picked from the diff). Runs every reviewer in parallel sub-agents and reports them side by side. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to \"review since X\"."
 ---
 
 # Code review
 
-Two-axis review of the diff between `HEAD` and a fixed point the user supplies:
+Two-axis review, plus specialist seats, of the diff between `HEAD` and a fixed point the user supplies:
 
 - **Standards**: does the code conform to this repo's documented coding standards?
 - **Spec**: does the code faithfully implement the originating issue / spec?
 
-Both axes run as **parallel sub-agents** so they don't pollute each other's context, then this skill aggregates their findings.
+Beside them sit up to four **specialist seats** (step 4b), simplicity always among them.
+Every reviewer runs as a **parallel sub-agent** so they don't pollute each other's context, then this skill aggregates their findings.
 
 The issue tracker should have been provided to you.
 If not, tell the user to run `/warmup`.
@@ -79,11 +80,11 @@ Each smell reads _what it is_ → _how to fix_; match it against the diff:
 - **Refused Bequest**: a subclass or implementer that ignores or overrides most of what it inherits.
   → drop the inheritance, use composition.
 
-### 4. Spawn both sub-agents in parallel
+### 4. Spawn every reviewer in parallel
 
-Issue both sub-agent calls together, in the foreground, and aggregate the reports they return.
+Issue the Standards, Spec and specialist calls (4b) together, in the foreground, and aggregate the reports they return.
 
-Both prompts carry paths, not contents, to the feature dir's `REQUEST.md` (the user's words), `SYSTEM.md` (the touched system) and `SOLUTION.md` (the approved how), each when present, so both axes judge against what the user asked and the approach agreed.
+Every prompt carries paths, not contents, to the feature dir's `REQUEST.md` (the user's words), `SYSTEM.md` (the touched system) and `SOLUTION.md` (the approved how), each when present, so every reviewer judges against what the user asked and the approach agreed.
 
 **Standards sub-agent prompt** should include:
 
@@ -106,12 +107,37 @@ Both prompts carry paths, not contents, to the feature dir's `REQUEST.md` (the u
 
 If the spec is missing, skip the Spec sub-agent and note this in the final report.
 
+### 4b. Seat the specialists
+
+The agent running this skill picks the seats: grind's orchestrator at its final review, the main agent otherwise.
+Seat **simplicity** always, plus up to three more the diff calls for, one seat per lens:
+
+- **simplicity**: code, abstraction, options or files the change does not need, and a smaller change that would do the same job;
+- **security**: the diff touches auth, permissions, secrets, input from outside, queries or file paths;
+- **edge cases**: branching on states, limits, time, concurrency or retries;
+- **UX**: what a user sees or does (screens, copy, errors, flows);
+- **perf**: a request path, a loop over data, a query, a cache or a prod-traffic job;
+- **money**: prices, billing, quotas, payments or anything charged.
+
+Each specialist is a sub-agent on `opus`, read-only (it edits, commits and runs nothing that writes), briefed with pointers only, never pasted contents or your own reading of them:
+
+- the diff command and commit list;
+- the three paths above, read before the diff, so drift from what the user asked and the approach agreed is a finding;
+- its lens, one line from the list above;
+- the brief:
+  "Review the diff through your lens only.
+  For each finding give the file and hunk, what goes wrong and the evidence (a quoted line, or a command and its output), and its class: `bug` when the change does not do what `REQUEST.md` or `SOLUTION.md` says, loses or exposes data, crashes, opens a hole or misses a budget; `polish` for everything else.
+  Report nothing outside your lens.
+  Under 300 words."
+
 ### 5. Aggregate
 
-Present the two reports under `## Standards` and `## Spec` headings, verbatim or lightly cleaned.
-Do **not** merge or rerank findings, because the two axes are deliberately separate (see _Why two axes_).
+Present the two reports under `## Standards` and `## Spec` headings, then one `## <Lens>` heading per specialist (`## Simplicity` first), verbatim or lightly cleaned.
+Do **not** merge or rerank findings, because the axes and lenses are deliberately separate (see _Why two axes_).
 
-End with a one-line summary: total findings per axis, and the worst issue _within each axis_ (if any).
+A specialist `bug` blocks: the change is not ready until it is fixed or the user accepts it, and in grind it goes to the final gates' fix wave like any review finding; a specialist `polish` is reported and, in grind, goes to `POLISH.md`.
+
+End with a one-line summary: total findings per axis and lens, every blocking `bug`, and the worst issue _within each axis or lens_ (if any).
 Don't pick a single winner across axes: that's the reranking the separation exists to prevent.
 
 ## Why two axes
@@ -122,3 +148,4 @@ A change can pass one axis and fail the other:
 - Code that does exactly what the issue asked but breaks the project's conventions → **Spec pass, Standards fail.**
 
 Reporting them separately stops one axis from masking the other.
+The specialist lenses stay apart for the same reason: a generic reviewer reads past a hole or an overcharge that a reviewer looking only for that finds.
