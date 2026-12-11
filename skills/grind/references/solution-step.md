@@ -8,7 +8,7 @@ Once approved, the spec, the tickets and every implementer take the how from it.
 - lockin: after Gate 1, before sizing and the spec (`~/.claude/skills/lockin/SKILL.md`, "Tactics phase").
 - genre `feature`, `perf-issue` and `refactoring`: in their design step.
 - genre `bug-fix`: only for a bug on a critical flow, after the cause is confirmed; an ordinary bug states its cause and fix and goes on without stopping.
-  A hotfix (production broken) on a critical flow asks the user first, as the first line of `~/.claude/skills/genre/playbooks/bug-fix.md` says; its quick path is this step with the ordinary template and no huddle, so its Load section is the ordinary arithmetic, and the Budget run waits for the build (a fix on a critical flow is `Perf: required` in `~/.claude/skills/grind/references/perf-gate.md`); its full path is this step as written.
+  A hotfix (production broken) on a critical flow asks the user first, as the first line of `~/.claude/skills/genre/playbooks/bug-fix.md` says; its quick path is this step with the ordinary template and no huddle, so its Load section is the ordinary arithmetic and it ships on targeted tests with no Budget run; its full path is this step as written, the Budget run included.
 - Any route skips it when the dir already holds a `SOLUTION.md` with `Approved: yes`, so no route runs it twice.
 
 Log each technical decision of this step as `- T:<feature>#00 - <question> - <decision> - <why>` in the dir's `DECISIONS.md`; `#00` is the Link ID for "before any ticket", accepted without a ticket file.
@@ -36,7 +36,7 @@ Without Grafana, or when Grafana has no numbers for the service, the Load sectio
 The Load section is never left out silently.
 
 - **Ordinary task**: arithmetic from the budget, one line per check, each showing its sum:
-  - RAM: the `ram-peak` row (its 30-day RAM peak) + memory per request x requests in flight per pod (2 x the `traffic-per-pod` row x the request's duration) = total, at most 80% of the pod's RAM limit (condition 2 of the Budget run);
+  - RAM: the `ram-peak` row (its 30-day RAM peak) + the memory the change adds per request x requests in flight per pod (2 x the `traffic-per-pod` row x the request's duration) = total, at most 80% of the pod's RAM limit (condition 2 of the Budget run);
   - every unbounded read (a list without a limit, a whole-table scan), each N+1 loop, and the pool sizes the change draws on.
 - **Critical task**: each huddle seat runs the "Budget run" of `~/.claude/skills/grind/references/perf-gate.md` on its prototype; the Load section gives the pick's five conditions and points to the evidence table, and any miss goes to the gate with its numbers.
   With `no budget`, the seats run the Budget run on the `assumption:` limits and peak, marked as assumed in the Evidence table, and the user approves them at the gate.

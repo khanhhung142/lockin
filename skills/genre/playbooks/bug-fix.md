@@ -1,6 +1,6 @@
 # Bug fix
 
-A hotfix (production broken) on a critical flow (`## Critical flows` in the project `AGENTS.md`): before step 1, ask the user one question in tactics format, quick path (a short `SOLUTION.md`, no huddle) or full path (the huddle), both through the Solution step and its gate (`~/.claude/skills/grind/references/solution-step.md`), with your recommendation and its reason on the `->` line, and wait for the answer; never choose alone.
+A hotfix (production broken) on a critical flow (`## Critical flows` in the project `AGENTS.md`): before step 1, ask the user one question in tactics format, quick path (a short `SOLUTION.md`, no huddle, no Budget run: it ships on targeted tests and the RAM arithmetic) or full path (the huddle, the Budget run included), both through the Solution step and its gate (`~/.claude/skills/grind/references/solution-step.md`), with your recommendation and its reason on the `->` line, and wait for the answer; never choose alone.
 
 **You own this task. Plan, review, verify.**
 Delegate a large hunt or fix to subagents and stay in the lead.
