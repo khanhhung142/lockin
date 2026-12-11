@@ -83,6 +83,8 @@ Each smell reads _what it is_ → _how to fix_; match it against the diff:
 
 Issue both sub-agent calls together, in the foreground, and aggregate the reports they return.
 
+Both prompts carry paths, not contents, to the feature dir's `REQUEST.md` (the user's words), `SYSTEM.md` (the touched system) and `SOLUTION.md` (the approved how), each when present, so both axes judge against what the user asked and the approach agreed.
+
 **Standards sub-agent prompt** should include:
 
 - The full diff command and commit list.

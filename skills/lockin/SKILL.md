@@ -21,6 +21,7 @@ Mention `warn` lines in the first reply and offer the fix they name.
 Open with one status line: `lockin · <route> · <step n/m or phase>`.
 Keep the todo list (Claude Code TaskCreate/TodoWrite, pi a markdown checklist) in sync with the route's steps.
 End with what happens next and whether it waits on the user.
+While a feature or task has a `.scratch/` dir, append each user message to its `REQUEST.md` unedited the moment it arrives, at every step from tactics to ship, Solution gate, Gate 2 and grind included (the rule and its form: `~/.claude/skills/tactics/SKILL.md`, "Shared record").
 Before writing an ad-hoc script, `grep -i <word> ~/.claude/skills/lockin/TOOLS.md` for a pack tool that already answers it; a script worth running again goes into the pack with its line there.
 
 ## Route
@@ -49,19 +50,33 @@ Pick the first row that matches.
 ## Tactics phase (gated)
 
 1. **Shape the core behaviour** with the `tactics` skill: "when X happens, what exactly does the system do, and who calls whom?"
-   **Gate 1**: read the core behaviour back to the user in plain terms and wait for their confirmation of the behaviour, not just the name.
-2. **Size it.**
+   Write `REQUEST.md` and `SYSTEM.md` as tactics' "Shared record" says.
+   **Gate 1**: show the behaviour readback ("Readback" below) and wait for the user's confirmation of the behaviour, not just the name.
+2. **Solution** step and its gate, per `~/.claude/skills/grind/references/solution-step.md`.
+3. **Size it.**
    One owner can build it: hand off to `/genre` with the `feature` playbook.
    More than one ticket: continue.
-3. **Spec** with `/to-spec`, applying `~/.claude/skills/grind/references/spec-phase.md` (one authoritative spec, business questions settled now, UI principles and screen list captured).
-   **Gate 2**: The user reviews the spec path; open business questions are listed, not defaulted.
-4. **Tickets** with `/to-tickets` into `.scratch/<feature>/issues/`.
+4. **Spec** with `/to-spec`, applying `~/.claude/skills/grind/references/spec-phase.md` (one authoritative spec, business questions settled now, UI principles and screen list captured).
+   **Gate 2**: the user reviews the spec path with its readback; open business questions are listed, not defaulted.
+5. **Tickets** with `/to-tickets` into `.scratch/<feature>/issues/`.
    In a multi-repo project every ticket gets one `**Repo:**` line and `grind.sh check .scratch/<feature>` must pass (`~/.claude/skills/grind/references/multi-repo.md`).
    **Gate 3**: show the ticket graph (`~/.claude/skills/grind/grind.sh status .scratch/<feature>`) and wait for the user's go to start the run.
-5. **Build** with `/grind <feature>`.
+6. **Build** with `/grind <feature>`.
    It runs unattended; business questions block only their own ticket.
-6. **Ship** through `~/.claude/skills/genre/genre.sh show opening-an-mr` once the whole feature is done.
+7. **Ship** through `~/.claude/skills/genre/genre.sh show opening-an-mr` once the whole feature is done.
    **Gate 4**: the user tests the running stack with `.scratch/<feature>/REVIEW.html`, then gives the go to push and open the MR (never into `main`/`master`, unless the repo lands by direct merge).
+
+## Readback
+
+Every gate that shows the user a plan (Gate 1, the Solution gate, Gate 2, and the Solution gate of a genre playbook) comes with a readback written by a fresh subagent from the files alone, never your own summary, so a gap in the docs shows before anyone builds on them.
+
+1. Stale check, when `SYSTEM.md` is present: `git fetch`, then `git diff --stat <commit SYSTEM.md names> origin/<branch> -- <every file it cites>`; when a cited file changed, rewrite its lines from the new code and move the commit line to the new tip.
+2. Spawn a fresh `source-reader` on model `opus` in readback mode, with pointers only: the feature dir, the repo roots, and the gate.
+   It reads the feature dir and the code only (its list is in `~/.claude/agents/source-reader.md`), nothing from this conversation.
+3. Compare its readback with `QUESTIONS.md`.
+   Each mismatch and each `guess:` line is a doc gap: fix the doc (a technical gap decided and logged, a business gap asked in a tactics round), then spawn another fresh reader.
+   Repeat until the readback has no mismatch and no guess left.
+4. Save it as `READBACK-<gate>.md` in the feature dir and show it to the user; their confirmation is the gate.
 
 ## Turning it off
 
