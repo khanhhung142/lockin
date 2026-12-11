@@ -407,6 +407,9 @@ cmd_recheck(){
   for c in "$@"; do
     # The orchestrator decides which checkouts a rerun reads; a command naming its own would prove the implementer's tree.
     if echo "$c" | grep -qE 'VERIFY_[A-Z0-9_]+_DIR='; then echo "recheck: refused, a command sets VERIFY_<REPO>_DIR: $c" >&2; return 1; fi
+    # A ticket worktree's path is gone or stale by recheck time (exit 127 twice in one run).
+    if echo "$c" | grep -qE '\.worktrees/[^/[:space:]]+/[^/[:space:]]*-[0-9]{2,}-'; then
+      echo "recheck: refused, a command names a ticket worktree; write it relative to the repo root, recheck runs it in $dir: $c" >&2; return 1; fi
   done
   # Reruns append, so a later run that drops a command is caught by set done; --fresh starts over after a fix round.
   [ "$fresh" = 1 ] && : > "$log"
@@ -712,12 +715,13 @@ register(){ local f=$1 lock=$EVENT_LOGS.lock i
   grep -qxF "$f" "$EVENT_LOGS" 2>/dev/null || echo "$f" >> "$EVENT_LOGS"
   rmdir "$lock" 2>/dev/null || true; }
 logged(){ # <command> <args...>: run cmd_<command>, stderr shown as it comes and its first line kept, then log one line
-  local c=$1 fd="" t="" a e code f; shift
+  local c=$1 fd="" t="" a e code f x; shift
   # a closed stderr (2>&-) made tee fail, so the command died of SIGPIPE (141) and its reason went unlogged
   [ -e /dev/fd/2 ] || exec 2>/dev/null  # bash's test checks the descriptor itself, silently
   a=${1:-}  # the first argument names the run: a ticket file or the feature dir
   if [ "$c" = recheck ] && [ "$a" = --fresh ]; then a=${2:-}; c="recheck --fresh"; fi
-  if [ "$c" = recheck ] && [ "$a" = --bg ]; then a=${4:-}; c="recheck --bg"; fi  # its first ticket names the run
+  if [ "$c" = recheck ] && [ "$a" = --bg ]; then  # its first ticket file names the run, wherever a mistyped call put it
+    a=""; for x in "${@:3}"; do [ -f "$x" ] && { a=$x; break; }; done; c="recheck --bg"; fi
   if [ -f "$a" ]; then fd=$(feature_of "$a"); t=$(num_of "$a" 2>/dev/null || true)
   elif [ -d "$a" ]; then fd=$a; t=${2:-}          # new: the slug, reviewed: the heading, evidence: the dest, finish: the branch
   elif [ -n "$a" ] && is_feature "$(feature_of "$a")"; then  # a mistyped ticket file, or a glob that matched nothing
@@ -824,6 +828,11 @@ cmd_selftest(){
   printf '# targeted\n\nFOO_HOME=/x sh -c '"'"'test "$FOO_HOME" = /x'"'"'\ntrue\n' > "$fd/evidence/03/tests.sh"
   out=$("$self" recheck "$tk" "$t/normal" 2>&1); [ "$(grep -c '^\$ ' "$fd/evidence/03/recheck.log")" = 2 ] && has "recheck: pass" \
     && ok "H recheck reads tests.sh, env prefix kept" || bad "H recheck tests.sh: $out $(cat "$fd/evidence/03/recheck.log")"
+  local t77; t77=$(ticket "$fd" 77)
+  out=$("$self" recheck "$tk" "$t/normal" "bash .worktrees/app/feat-03-x/run.sh" 2>&1) && bad "H a ticket worktree path must be refused" \
+    || { has "names a ticket worktree" && "$self" recheck "$t77" "$t/normal" "true .worktrees/app" >/dev/null 2>&1 \
+      && ok "H recheck refuses a command naming a ticket worktree, not other .worktrees paths" || bad "H worktree path: $out"; }
+  rm -rf "$t77" "$fd/evidence/77"
   printf '1\tran it\n' > "$fd/evidence/03/acceptance.tsv"; "$self" tick "$tk" --from-evidence >/dev/null
   printf '1\tran it\n2\tsaw it\n' > "$fd/evidence/03/acceptance.tsv"; out=$("$self" tick "$tk" --from-evidence 2>&1)
   [ "$(grep -c 'Proof:' "$tk")" = 2 ] && grep -q '  Proof: saw it' "$tk" && has "box 1 already ticked" && ok "H tick --from-evidence ticks each row once" || bad "H tick: $out $(cat "$tk")"
@@ -839,6 +848,9 @@ cmd_selftest(){
     && ok "H recheck --bg runs each ticket's recheck in order and ends its log with RECHECK DONE" || bad "H recheck --bg: $out / $(cat "$bl" 2>&1)"
   out=$("$self" recheck --bg "$bl" "$t/normal" "$bfd/issues/99-none.md" 2>&1) && bad "H recheck --bg with a missing ticket must fail" \
     || { has "99-none.md" && ok "H recheck --bg refuses a missing ticket file before starting" || bad "H --bg missing: $out"; }
+  # a stray --fresh made the worktree the 4th argument, so the refusal was logged in a new .wave-review beside the repo
+  "$self" recheck --bg "$bl" --fresh "$t/normal" "$b1" >/dev/null 2>&1
+  tail -1 "$(events_of "$bfd")" 2>/dev/null | grep -q "recheck --bg.*usage" && ok "H a recheck --bg usage error is logged under its ticket's run" || bad "H --bg usage error logged elsewhere"
 
   # R. recheck runs the test guard, and refuses loudly when the guard file is missing (it once skipped it silently)
   # (HOME=$t below: the guard logs a block to ~/.agents/hooks/test-guard.log, which replay scores)
