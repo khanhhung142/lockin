@@ -83,7 +83,7 @@ The critical additions, each its own section after Options:
 
 - **Designs**: one row per seat, its approach in a line.
 - **Evidence**: one row per seat: the command, the raw output path under `.scratch/<feature>/huddle/<seat>/`, and its numbers against the budget.
-  The Options table then has one row per seat with numbers the shared evidence script counted from that seat's prototype diff, never estimated: lines added and removed, files touched, new concepts (types, modules, config keys, dependencies), and the measured performance against the budget.
+  The Options table then has one row per seat with numbers the huddle's shared `measure.sh` counted from that seat's prototype diff, never estimated: lines added and removed, files touched, Markdown words, new files and any other new concept the question turns on (types, config keys, dependencies), and the measured performance against the budget.
 - **Judges**: each judge's score per seat.
 - **Synthesis**: the winning design with each part taken from another seat, the seat and the reason; it is the Pick.
 

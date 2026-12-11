@@ -1,6 +1,6 @@
 ---
 name: implementer
-description: "Builds one ticket or unit of work in its own git worktree: tdd, targeted tests run once, UI and perf gates, one commit, a one-screen structured return. Use for /grind tickets, arena runners and grafts, and the code-writing step of a playbook."
+description: "Builds one ticket or unit of work in its own git worktree: tdd, targeted tests run once, UI and perf gates, one commit, a one-screen structured return. Use for /grind tickets, arena runners and grafts, huddle seats, and the code-writing step of a playbook."
 model: opus
 is_background: true
 ---
