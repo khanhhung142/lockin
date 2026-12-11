@@ -32,7 +32,7 @@ The answer describes the code the asker actually runs, every claim carries its e
 4. **Raise the evidence where the answer hinges on it.**
    Levels, weakest to strongest: **inferred** (reasoning, external behaviour you did not test) < **code** (cited line) < **test** (an existing test that pins the scenario, run with a targeted command) < **live** (driven on the real stack with the project's `verify-<app>` skill at the pinned ref).
    Grep the test files for the scenario first; a passing targeted test is the cheapest upgrade from code.
-   Go live only when the asker's decision depends on runtime data, timing or config, or when the question is a bug report; a bug report follows the `bug-fix` playbook's reproduce step after the behaviour answers are written.
+   Go live only when the asker's decision depends on runtime data, timing or config, or when the question is a bug report; a bug report follows the `bug-fix` playbook from its first line (it asks the hotfix question of a critical flow before reproducing) after the behaviour answers are written.
    Behaviour of an outside system (a provider's API) stays **inferred** unless you checked its docs or called it; say which.
 5. **Cross-check before replying.**
    Spawn one fresh subagent (model `opus`) with only the pinned refs, the repo roots and your claim list (each claim with its citation), not your reasoning.

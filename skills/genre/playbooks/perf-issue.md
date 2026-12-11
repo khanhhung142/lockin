@@ -20,8 +20,9 @@ Tie every fix to a measurement; never read source instead of measuring.
 
    When an earlier mantra meets the target, stop.
 
-   Before changing code, run the Solution step and its gate (`~/.claude/skills/grind/references/solution-step.md`) in `.scratch/<slug>/` on the fix you will try; skip it when that dir's `SOLUTION.md` already holds `Approved: yes`.
-4. Fix one hypothesis at a time and rerun the probe after each.
+   Before changing code, run the Solution step and its gate (`~/.claude/skills/grind/references/solution-step.md`) in `.scratch/<slug>/` on the ordered list of hypotheses you will try, each with its fix; skip it when that dir's `SOLUTION.md` already holds `Approved: yes`.
+   Only a fix outside that list is a deviation for the user.
+4. Fix one hypothesis at a time, in the approved order, and rerun the probe after each.
    Revert any change that does not move the number past noise.
    Delegate implementation to an `implementer` subagent (`opus`, `Perf: required`) with the probe command and the fail line, then review the diff.
 5. Compare baseline and treatment side by side (`benchstat` for Go benchmarks).

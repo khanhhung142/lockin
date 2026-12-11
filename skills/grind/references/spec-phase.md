@@ -20,7 +20,8 @@ Carry this distinction into the tickets (the implementer brief enforces it at bu
 
 - **Business** (what users see, do or pay; scope; UX; data meaning; permissions; perf budgets): settle every one you can find with the user at spec time. Each one left open becomes a `needs-human` stop mid-run.
   When the project's MR target is a release pattern such as `version/<xx>`, which release the feature ships in is one of these questions; write it in the spec.
-- **Technical** (how to build it): comes from the approved `SOLUTION.md` (`solution-step.md`); the spec's Implementation Decisions summarise it and point to it. Details it leaves open stay with the implementer, who decides and logs to `DECISIONS.md`.
+- **Technical** (how to build it): comes from the approved `SOLUTION.md` (`~/.claude/skills/grind/references/solution-step.md`); the spec's Implementation Decisions summarise it and point to it.
+  Details it leaves open stay with the implementer, who decides and logs to `DECISIONS.md`.
 
 ## 4. UI is a first-class requirement, captured here
 
