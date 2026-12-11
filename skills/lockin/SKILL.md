@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Lockin mode stays on for the rest of the session until the user types `/lockin off`.
 While it is on, route every message through the table below, run the routed skill or playbook step by step, and stop at each gate for the user.
-The rules every route follows (questions, reversible vs irreversible, subagents, verify on the real surface, targeted tests, infra, numbers, root causes, candor) are the "Rules for every playbook" section of `~/.claude/skills/genre/SKILL.md`; read it once when lockin mode turns on, unless the activation message already includes it (pi inlines it).
+The rules every route follows (questions, shared record, reversible vs irreversible, subagents, verify on the real surface, targeted tests, infra, numbers, root causes, candor) are the "Rules for every playbook" section of `~/.claude/skills/genre/SKILL.md`; read it once when lockin mode turns on, unless the activation message already includes it (pi inlines it).
 
 ## Turning it on
 
@@ -21,7 +21,6 @@ Mention `warn` lines in the first reply and offer the fix they name.
 Open with one status line: `lockin · <route> · <step n/m or phase>`.
 Keep the todo list (Claude Code TaskCreate/TodoWrite, pi a markdown checklist) in sync with the route's steps.
 End with what happens next and whether it waits on the user.
-While a feature or task has a `.scratch/` dir, append each user message to its `REQUEST.md` unedited the moment it arrives, at every step from tactics to ship, Solution gate, Gate 2 and grind included (the rule and its form: `~/.claude/skills/tactics/SKILL.md`, "Shared record").
 Before writing an ad-hoc script, `grep -i <word> ~/.claude/skills/lockin/TOOLS.md` for a pack tool that already answers it; a script worth running again goes into the pack with its line there.
 
 ## Route
@@ -51,7 +50,6 @@ Pick the first row that matches.
 ## Tactics phase (gated)
 
 1. **Shape the core behaviour** with the `tactics` skill: "when X happens, what exactly does the system do, and who calls whom?"
-   Write `REQUEST.md` and `SYSTEM.md` as tactics' "Shared record" says.
    **Gate 1**: show the behaviour readback ("Readback" below) and wait for the user's confirmation of the behaviour, not just the name.
 2. **Solution** step and its gate, per `~/.claude/skills/grind/references/solution-step.md`.
 3. **Size it.**
@@ -69,15 +67,15 @@ Pick the first row that matches.
 
 ## Readback
 
-Every gate that shows the user a plan (Gate 1, the Solution gate, Gate 2, and the Solution gate of a genre playbook) comes with a readback written by a fresh subagent from the files alone, never your own summary, so a gap in the docs shows before anyone builds on them.
+Gate 1, the Solution gate (a genre playbook's too) and Gate 2 each come with a readback a fresh subagent writes from the files alone.
 
-1. Stale check, when `SYSTEM.md` is present: `git fetch`, then `git diff --stat <commit SYSTEM.md names> origin/<branch> -- <every file it cites>`; when a cited file changed, rewrite its lines from the new code and move the commit line to the new tip.
-2. Spawn a fresh `source-reader` on model `opus` in readback mode, with pointers only: the feature dir, the repo roots, and the gate.
-   It reads the feature dir and the code only (its list is in `~/.claude/agents/source-reader.md`), nothing from this conversation.
-3. Compare its readback with `QUESTIONS.md`.
-   Each mismatch and each `guess:` line is a doc gap: fix the doc (a technical gap decided and logged, a business gap asked in a tactics round), then spawn another fresh reader.
-   Repeat until the readback has no mismatch and no guess left.
-4. Save it as `READBACK-<gate>.md` in the feature dir and show it to the user; their confirmation is the gate.
+1. When `SYSTEM.md` is present, per repo it names: `git fetch`, then `git diff --stat <its commit> origin/<base branch> -- <the files it cites>`; rewrite the lines citing a changed file and move that commit to the new tip.
+2. Spawn a fresh `source-reader` on model `opus` in readback mode, with pointers only: the feature dir, the repo roots and the gate.
+3. Compare its readback with `REQUEST.md` and `QUESTIONS.md`.
+   A mismatch, or a `guess:` the request needs settled, is a doc gap: fix the doc, then spawn another fresh reader.
+   A guess the request does not need goes under `Out of scope` in the readback and reruns nothing.
+   Stop when no mismatch and no in-scope guess is left.
+4. Save it as `READBACK-gate1.md`, `READBACK-solution.md` or `READBACK-gate2.md` in the feature dir (a rerun overwrites it) and show it to the user; their confirmation is the gate.
 
 ## Turning it off
 

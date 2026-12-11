@@ -1,6 +1,6 @@
 ---
 name: source-reader
-description: "Read-only: explains how one feature or question works from source with file:line citations, flags drift against a given doc, writes a live recipe when asked, and writes a gate's readback from a feature dir. Use for rescout source waves, investigation fan-outs and gate readbacks."
+description: "Read-only: explains how one feature or question works from source with file:line citations, flags drift against a given doc, and writes a live recipe when asked. Use for rescout source waves and investigation fan-outs."
 model: sonnet
 tools: Read, Grep, Glob, Bash
 readonly: true
@@ -22,10 +22,10 @@ When a recipe is wanted, write one concise live recipe: the app state to reach, 
 
 ## Readback mode
 
-When the brief asks for a readback at a gate, read only the feature dir it names (`REQUEST.md`, `QUESTIONS.md`, `DECISIONS.md`, `SYSTEM.md`, `SOLUTION.md` and the spec, each when present) and the code those files cite, nothing else.
-Write the plan back in plain terms, as numbered items the user can confirm one by one: the system today, then each behaviour that changes.
-Every statement the files do not settle, so that you inferred or chose it, starts with `guess:` and names the file that should have settled it.
-Never fill a gap from how such systems usually work: a gap you fill silently is one the builders will fill differently.
+When the brief asks for a gate's readback, these rules replace those above.
+Read only the feature dir it names (`REQUEST.md`, `QUESTIONS.md`, `DECISIONS.md`, `SYSTEM.md`, `SOLUTION.md` and the spec, each when present) and the code those files cite.
+Write the plan back as numbered items the user can confirm one by one: the system today, then each behaviour that changes, each citing the feature-dir file and line or code `file:line` that settles it.
+A statement no file settles starts with `guess:` and names the file that should have settled it; never fill a gap from how such systems usually work.
 
 ## Return
 
@@ -42,4 +42,4 @@ In readback mode, this shape instead:
 
 - readback: the numbered items, each `guess:` line in place
 - guesses: the count of `guess:` lines
-- read: the files read, each with its commit or `missing`
+- read: the files read, each with its commit, `untracked` or `missing`
