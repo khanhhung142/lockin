@@ -1,16 +1,42 @@
 #!/usr/bin/env node
 // Doc health for a lockin project folder (see ../SKILL.md, "Keeping it true").
 // Usage: node check-project-docs.mjs [project-dir]      (default: cwd)
+//        node check-project-docs.mjs --selftest
 // Fails (exit 1) on facts that are provably wrong: a referenced path that does not exist,
 // a base branch or MR target that does not exist, a feature map off the feature-map shape.
 // Warns (exit 0) on signs of staleness: code moved on since the doc was last touched.
 // No deps; reads git, never writes.
 
-import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs'
+import { readFileSync, readdirSync, existsSync, statSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
-import { execFileSync } from 'node:child_process'
-import { homedir } from 'node:os'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { homedir, tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { isDir } from '../../../hooks/overrides.ts'
+
+const NO_CRITICAL = 'AGENTS.md: no `## Critical flows` section'
+if (process.argv[2] === '--selftest') {
+  // Drives this script on temp projects, as /lockin does, and checks only the critical flows warning.
+  const tmp = mkdtempSync(join(tmpdir(), 'check-project-docs-'))
+  const cases = [
+    ['present', '# P\n\n## Critical flows\n\n- checkout\n', false],
+    ['missing', '# P\n\n## Repos\n\nNothing on flows.\n', true],
+    ['no AGENTS.md', null, false], // the FAIL that says to run /warmup covers it
+  ]
+  let bad = 0
+  for (const [name, text, warns] of cases) {
+    const dir = join(tmp, name.replace(/\W/g, '-'))
+    mkdirSync(dir)
+    if (text !== null) writeFileSync(join(dir, 'AGENTS.md'), text)
+    const out = spawnSync('node', [fileURLToPath(import.meta.url), dir], { encoding: 'utf8' }).stdout
+    const ok = out.includes(`warn ${NO_CRITICAL}`) === warns
+    if (!ok) bad++
+    console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${warns ? 'warns' : 'no warning'}${ok ? '' : `\n${out}`}`)
+  }
+  rmSync(tmp, { recursive: true, force: true })
+  console.log(bad ? `${bad} selftest case(s) failed` : 'selftest ok')
+  process.exit(bad ? 1 : 0)
+}
 
 const project = resolve(process.argv[2] || '.')
 const fails = []
@@ -24,6 +50,8 @@ const repos = readdirSync(project).map((d) => join(project, d)).filter((d) => ex
 if (!existsSync(join(project, 'AGENTS.md'))) fails.push('AGENTS.md: missing at project level (run /warmup)')
 
 const agents = existsSync(join(project, 'AGENTS.md')) ? readFileSync(join(project, 'AGENTS.md'), 'utf8') : ''
+// The user's list of critical flows (/warmup asks for it); the Solution step classifies tasks against it.
+if (existsSync(join(project, 'AGENTS.md')) && !/^##\s+Critical flows\s*$/im.test(agents)) warns.push(`${NO_CRITICAL}; ask the user for the project's critical flows and add them (/warmup)`)
 const table = agents.split('\n').filter((l) => l.startsWith('|'))
 const header = (table[0] || '').split('|').map((c) => c.trim())
 const branchCols = header.map((h, i) => (/base branch|mr target/i.test(h) ? i : -1)).filter((i) => i >= 0)
