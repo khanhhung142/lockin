@@ -41,7 +41,7 @@ A project folder that is itself a git repo is the single-repo case: everything b
 In the order of SKILL.md step 5: review, spec coverage and verification first, their fix wave, then the full suites last.
 Each gate is recorded once for the feature (`grind.sh gate`), after its step has run in every touched repo; its artifact is a file or folder that covers them all.
 
-- `code-review` and spar: one scope per touched repo (that repo's integration branch against its base branch), launched in parallel.
+- `code-review` and spar: one scope per touched repo (that repo's integration branch against its base branch); spar launches them in parallel, code-review one at a time, its specialist seats (step 4b) picked once for the feature.
   Adversaries may also break the stack across repos; their command then runs from the project folder.
 - Spec coverage: one `spec-auditor` that gets every touched repo and its integration branch.
 - Verification: the project's `verify-<project>` skill at `<project>/.agents/skills/`, with every touched repo checked out at its integration branch.
