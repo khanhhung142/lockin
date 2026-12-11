@@ -141,7 +141,7 @@ The implementer built nothing of the other way and gave its reason; check that r
 
 When the user accepts the deviation, rewrite the `SOLUTION.md` lines concerned before relaunching that ticket or any affected one, with the answer's `Q:<feature>#<n>` and the date beside them, so later implementers and code-review build and check against the new way.
 Affected tickets already `done` get a fix round when the new way changes them.
-When the user keeps the approved way, relaunch the ticket on its worktree with the answer's `Q:<feature>#<n>` and `A deviation may come back only with new evidence.`, and drop the `waits on` line from each affected ticket, restoring its earlier status.
+When the user keeps the approved way, relaunch the ticket on its worktree with the answer's `Q:<feature>#<n>` and `A deviation may come back only with new evidence.`, and drop the `waits on` line from each affected ticket: back to `ready-for-agent`, or the `needs-human` reason it kept.
 
 ### Link IDs
 
