@@ -84,8 +84,9 @@ home_of(){ local p c; p=$(project_of "$1"); c=$(git -C "$p" rev-parse --git-comm
 feature_of(){ local d; d=$(dirname "$1"); [ "$(basename "$d")" = issues ] && dirname "$d" || echo "$d"; }
 BOX='^[[:space:]]*[-*] \[[ xX]\]'
 # Implementers read every file in the feature dir; the wave review stays hidden from them (wave-review.md "Secrecy").
-# Only huddle/<seat>/prototype.patch is skipped: a seat's raw diff of a pack change names grind's own files, which that repo's worktrees hold anyway.
-leaks(){ local d=${1%/}; { grep -rIniE 'wave[- ]?review' "$d" 2>/dev/null || true; } | awk -v p="$d/huddle/" '!(index($0, p) == 1 && substr($0, length(p) + 1) ~ /^[^\/]+\/prototype\.patch:/)'; }
+# Skipped: a huddle seat's raw output (huddle/<seat>/prototype.patch, measure.txt, evidence.txt); on a pack change it
+# names grind's own files, which that repo's worktrees hold anyway.
+leaks(){ local d=${1%/}; { grep -rIniE 'wave[- ]?review' "$d" 2>/dev/null || true; } | awk -v p="$d/huddle/" 'index($0, p) != 1 || substr($0, length(p) + 1) !~ /^[^\/]+\/(prototype\.patch|measure\.txt|evidence\.txt):/'; }
 # The pack files implementers are pointed at, next to this script (installed or in the lockin repo).
 pack_leaks(){ local d; d=$(dirname "$0")
   grep -HniE 'wave[- ]?review' "$d/../../agents/implementer.md" "$d/references/implementer-brief.md" "$d/references/ui-gate.md" \
@@ -744,7 +745,7 @@ logged(){ # <command> <args...>: run cmd_<command>, stderr shown as it comes and
 # Temp repos only; each layout a real run uses: the feature dir in the main checkout, and inside a worktree
 # (.scratch tracked on the integration branch, a 93-ticket run).
 cmd_selftest(){
-  local self t fails=0 p fd tk out w u s ms
+  local self t fails=0 p fd tk out w total wall user sys cpu_ms
   set +e  # a failing command is a FAIL line below, not the end of the selftest
   self="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; t=$(cd "$(mktemp -d)" && pwd -P)
   export GRIND_TEST_GUARD; GRIND_TEST_GUARD=$(dirname "$self")/../../hooks/test_guard.ts  # the repo's guard, not the installed one
@@ -882,14 +883,16 @@ cmd_selftest(){
   [ "$("$self" frontier "$fd" | paste -sd' ' -)" = "02 04" ] && ok "J frontier lists the ready tickets, a blocker 1 waiting on 01" || bad "J frontier"
 
   # P. status --json answers well under a second on a 100-ticket run (it took ~6 s as grep pipelines, nearly all CPU in
-  # forks). It measures CPU time (user + sys of grind.sh and its children), not wall time: wall time measured the host,
-  # ~100 ms idle but over 1000 ms beside other selftests at load 35 on 8 cores, while CPU time stayed under 300 ms.
+  # forks). The bar is CPU time (user + sys of grind.sh and its children): wall time measured the host, ~100 ms idle but
+  # up to 3.9 s at load 60 on 8 cores, while CPU time stayed under 300 ms. A 40 s wall ceiling, 10x that, still catches
+  # a stall that burns no CPU (a wait on a lock or the network).
   fd=$t/big/.scratch/big; mkdir -p "$fd/issues"
   for i in $(seq 1 100); do printf '**Repo:** app\n**Blocked by:** %02d\n**Status:** %s\n' $((i - 1)) "$([ $((i % 3)) = 0 ] && echo done || echo ready-for-agent)" > "$fd/issues/$(printf %02d "$i")-t.md"; done
   out=$(LC_ALL=C TIMEFORMAT='%3R %3U %3S'; { time "$self" status --json "$fd" > "$t/big.json" 2>&1; } 2>&1)  # C: a dot decimal
-  p=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).counts.total)' "$t/big.json" 2>&1)
-  read -r w u s <<< "$out"; ms=$(awk -v u="$u" -v s="$s" 'BEGIN { printf "%d", (u + s) * 1000 }')
-  [ "$p" = 100 ] && [ "$ms" -lt 1000 ] && ok "P status --json on 100 tickets in $ms ms of CPU (under 1000; wall ${w} s)" || bad "P 100 tickets: total $p, cpu $ms ms, time $out"
+  total=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).counts.total)' "$t/big.json" 2>&1)
+  read -r wall user sys <<< "$out"; cpu_ms=$(awk -v u="$user" -v s="$sys" 'BEGIN { printf "%d", (u + s) * 1000 }')
+  [ "$total" = 100 ] && [ "$cpu_ms" -lt 1000 ] && awk -v w="$wall" 'BEGIN { exit !(w < 40) }' \
+    && ok "P status --json on 100 tickets in $cpu_ms ms of CPU (under 1000) and $wall s of wall time (under 40)" || bad "P 100 tickets: total $total, cpu $cpu_ms ms, time $out"
 
   # E. one ETA rule: status --json carries the estimate live prints (the pi Board shows the JSON one)
   fd=$t/eta/.scratch/eta; mkdir -p "$fd/issues" "$fd/evidence/01" "$fd/evidence/02" "$fd/evidence/03"
@@ -1088,12 +1091,12 @@ cmd_selftest(){
   "$self" gate "$fd" replay "skip: no session" >/dev/null 2>&1; out=$("$self" gate "$fd" 2>&1); has "all 8 gates recorded" || bad "F all: $out"
   out=$("$self" finish "$fd" 2>&1) && has "removed $iw" && ok "F finish runs its worktree checks once every gate is recorded" || bad "F finish all: $out"
 
-  # K. a huddle on a grind change keeps seat prototypes naming grind's own files in the feature dir's huddle/
+  # K. a huddle on a grind change keeps seat raw output naming grind's own files in the feature dir's huddle/
   git init -q -b main "$t/hd"; fd=$t/hd/.scratch/feat; ticket "$fd" 01 >/dev/null; mkdir -p "$fd/huddle/A"
-  echo 'diff --git a/skills/grind/references/wave-review.md b/skills/grind/references/wave-review.md' > "$fd/huddle/A/prototype.patch"
+  echo '  + skills/grind/references/wave-review.md' | tee "$fd/huddle/A/"{prototype.patch,measure.txt,evidence.txt} >/dev/null
   out=$("$self" check "$fd" 2>&1) && ok "K check skips a huddle's raw seat output" || bad "K huddle: $out"
   echo 'the wave review' > "$fd/notes.md"; out=$("$self" check "$fd" 2>&1) && bad "K a leak outside huddle/ must fail check" || ok "K check still finds a leak outside huddle/"
-  rm "$fd/notes.md"; echo 'the wave review' > "$fd/huddle/A/DESIGN.md"; out=$("$self" check "$fd" 2>&1) && bad "K a leak in a seat's DESIGN.md must fail check" || ok "K check skips only prototype.patch under huddle/"
+  rm "$fd/notes.md"; echo 'the wave review' > "$fd/huddle/A/DESIGN.md"; out=$("$self" check "$fd" 2>&1) && bad "K a leak in a seat's DESIGN.md must fail check" || ok "K check skips only a seat's raw output under huddle/"
   fd=$t/hd/.scratch/huddle; ticket "$fd" 01 >/dev/null; echo 'the wave review' > "$fd/notes.md"; out=$("$self" check "$fd" 2>&1) && bad "K a feature dir named huddle must be checked" || ok "K check finds a leak in a feature dir named huddle"
 
   # L. Link IDs: new opts a fresh feature dir in (no ticket, no record lines); check validates opted-in dirs only

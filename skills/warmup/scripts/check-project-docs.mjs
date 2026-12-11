@@ -20,20 +20,26 @@ if (process.argv[2] === '--selftest') {
   const tmp = mkdtempSync(join(tmpdir(), 'check-project-docs-'))
   const cases = [
     ['present', '# P\n\n## Critical flows\n\n- checkout\n', false],
+    ['with a suffix', '# P\n\n## Critical flows (money)\n\n- checkout\n', false],
     ['missing', '# P\n\n## Repos\n\nNothing on flows.\n', true],
+    ['only in a code fence', '# P\n\n```md\n## Critical flows\n```\n\n~~~\n## Critical flows\n~~~\n', true],
+    ['a longer word', '# P\n\n## Critical flowsheet\n', true],
     ['no AGENTS.md', null, false], // the FAIL that says to run /warmup covers it
   ]
   let bad = 0
-  for (const [name, text, warns] of cases) {
-    const dir = join(tmp, name.replace(/\W/g, '-'))
-    mkdirSync(dir)
-    if (text !== null) writeFileSync(join(dir, 'AGENTS.md'), text)
-    const out = spawnSync('node', [fileURLToPath(import.meta.url), dir], { encoding: 'utf8' }).stdout
-    const ok = out.includes(`warn ${NO_CRITICAL}`) === warns
-    if (!ok) bad++
-    console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${warns ? 'warns' : 'no warning'}${ok ? '' : `\n${out}`}`)
+  try {
+    for (const [name, text, warns] of cases) {
+      const dir = join(tmp, name.replace(/\W/g, '-'))
+      mkdirSync(dir)
+      if (text !== null) writeFileSync(join(dir, 'AGENTS.md'), text)
+      const out = spawnSync(process.execPath, [fileURLToPath(import.meta.url), dir], { encoding: 'utf8' }).stdout
+      const ok = out.includes(`warn ${NO_CRITICAL}`) === warns
+      if (!ok) bad++
+      console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${warns ? 'warns' : 'no warning'}${ok ? '' : `\n${out}`}`)
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
   }
-  rmSync(tmp, { recursive: true, force: true })
   console.log(bad ? `${bad} selftest case(s) failed` : 'selftest ok')
   process.exit(bad ? 1 : 0)
 }
@@ -51,7 +57,8 @@ if (!existsSync(join(project, 'AGENTS.md'))) fails.push('AGENTS.md: missing at p
 
 const agents = existsSync(join(project, 'AGENTS.md')) ? readFileSync(join(project, 'AGENTS.md'), 'utf8') : ''
 // The user's list of critical flows (/warmup asks for it); the Solution step classifies tasks against it.
-if (existsSync(join(project, 'AGENTS.md')) && !/^##\s+Critical flows\s*$/im.test(agents)) warns.push(`${NO_CRITICAL}; ask the user for the project's critical flows and add them (/warmup)`)
+const prose = agents.replace(/^ {0,3}(`{3,}|~{3,})[^]*?^ {0,3}\1/gm, '') // a heading inside a code fence is an example, not the list
+if (existsSync(join(project, 'AGENTS.md')) && !/^##\s+Critical flows\b/im.test(prose)) warns.push(`${NO_CRITICAL}; ask the user for the project's critical flows and add them (/warmup)`)
 const table = agents.split('\n').filter((l) => l.startsWith('|'))
 const header = (table[0] || '').split('|').map((c) => c.trim())
 const branchCols = header.map((h, i) => (/base branch|mr target/i.test(h) ? i : -1)).filter((i) => i >= 0)
