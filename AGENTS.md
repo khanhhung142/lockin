@@ -63,6 +63,7 @@ Older sessions, logs and project notes still use the names from before the renam
 | `writing-for-agents` | - | How to write documents agents read. |
 | `splash` | `blast-radius` | What a change breaks beyond its diff. |
 | `spar` | `interrogate` | Cross-model adversarial review (`grind/references/spar.md` was `interrogate.md`). |
+| `huddle` | - | Design council: seats on several models, measured by one script, judged blind. |
 | `scout` | `create-verification-skill` | Generate a project `verify-<app>` skill, feature map and journeys. |
 | `rescout` | `maintain-verification-skill` | Keep that verify skill honest, scoped and weekly. |
 | `ref` | `structural-tests` | Turn prose rules into tests and lint rules. |
