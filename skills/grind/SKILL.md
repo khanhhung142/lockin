@@ -95,7 +95,7 @@ Green on the second run only is a flake: one line in `FLAKY.md`, a flaky journey
 After a fix round, `recheck --fresh` starts the log over.
 Then tick the boxes it proved with `grind.sh tick <ticket> --from-evidence`, set its ticket `Status: done`, and record the SHA in the ticket file.
 Read the merge commit's SHA only after the merge has committed; a conflicted merge is resolved and committed first.
-A merge conflict or a `blocked` result flips the ticket to `Status: needs-human` with the reason, except a `deviation` ("Deviation" below) - do not silently default past it; whoever resolves a conflict follows the `resolving-merge-conflicts` skill.
+A merge conflict or a `blocked` result flips the ticket to `Status: needs-human` with the reason (its worktree stays), except a `deviation` ("Deviation" below) - do not silently default past it; whoever resolves a conflict follows the `resolving-merge-conflicts` skill.
 An implementer that died without its return (a network drop, a killed session: the subagent reports an error or abort, not `blocked`) is resumed, not escalated: commit whatever its worktree still holds as `wip <ticket>: snapshot after implementer died`, then launch a fresh implementer on that worktree with `Resume in worktree <path>: a previous implementer died; continue from its wip commits.`
 
 **Merges from outside the run** (the MR target synced in, a hotfix another session pushed) bring commits no ticket built, so no recheck or review has seen them.
@@ -133,11 +133,11 @@ Ask without waiting: launch the next wave first, then ask, or ask in the message
 
 A `deviation` is the one `blocked` result that does not flip its ticket to `needs-human` at once: check its reason against `SOLUTION.md` and the code it cites first.
 
-- **The reason does not hold**: log `- T:<feature>#<NN> - deviation refused - <its reason> - <why it fails>` to DECISIONS.md, and relaunch the implementer with `Follow SOLUTION.md: <why>. A deviation may come back only with new evidence.`
+- **The reason does not hold**: log `- T:<feature>#<NN> - deviation refused - <its reason> - <why it fails>` to DECISIONS.md, and relaunch the implementer on its worktree with `Follow SOLUTION.md: <why>. A deviation may come back only with new evidence.`
 - **It holds, or it is any `deviation` after a refusal (yours or the user's)**: set the ticket `needs-human` and ask the user as for a business question, with a `## Deviation` section in its file holding six parts: the approved solution, what the implementer hit with its evidence, the change it proposes, your assessment (quoting any earlier refusal), the tickets it affects (`done` and running ones included), and your recommendation.
   Set each affected ticket not `done` and not running `needs-human` with `waits on the deviation in T:<feature>#<NN> (was <status>)`; a running one is treated as `done` when it returns.
 - **The user accepts**: rewrite the `SOLUTION.md` lines concerned, with the answer's `Q:<feature>#<n>` and date, before relaunching that ticket or any affected one; an affected `done` ticket the new way changes gets a fix round.
-- **The user keeps the approved way**: relaunch the ticket with the answer's `Q:<feature>#<n>` and `A deviation may come back only with new evidence.`, and restore each affected ticket to the status its `waits on` line names.
+- **The user keeps the approved way**: relaunch the ticket on its worktree with the answer's `Q:<feature>#<n>` and `A deviation may come back only with new evidence.`, and restore each affected ticket to the status its `waits on` line names.
 
 ### Link IDs
 

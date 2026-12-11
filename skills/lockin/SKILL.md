@@ -72,7 +72,7 @@ Gate 1, the Solution gate (a genre playbook's too) and Gate 2 each come with a r
 1. When `SYSTEM.md` is present, per repo it names: `git fetch`, then `git diff --stat <its commit> origin/<base branch> -- <the files it cites>`; rewrite the lines citing a changed file and move that commit to the new tip.
 2. Spawn a fresh `source-reader` on model `opus` in readback mode, with pointers only: the feature dir, the repo roots and the gate.
 3. Compare its readback with `REQUEST.md` and `QUESTIONS.md`.
-   A mismatch, or a `guess:` the request needs settled, is a doc gap: fix the doc, then spawn another fresh reader.
+   A mismatch, or a `guess:` the request needs settled, is a doc gap: fix the doc (a business gap: ask), then spawn another fresh reader.
    A guess the request does not need goes under `Out of scope` in the readback and reruns nothing.
    Stop when no mismatch and no in-scope guess is left.
 4. Save it as `READBACK-gate1.md`, `READBACK-solution.md` or `READBACK-gate2.md` in the feature dir (a rerun overwrites it) and show it to the user; their confirmation is the gate.

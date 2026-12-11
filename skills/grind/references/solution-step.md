@@ -8,6 +8,8 @@ The step writes `.scratch/<feature>/SOLUTION.md` (`.scratch/<slug>/` on a genre 
 - genre `feature`, `perf-issue` and `refactoring`: in their design step.
 - genre `bug-fix`: a bug on a critical flow, after the cause is confirmed; a hotfix's quick path is in `~/.claude/skills/genre/playbooks/bug-fix.md`.
 
+A route that finds an approved `SOLUTION.md` in its dir skips this step.
+
 ## 1. Classify
 
 Read `## Critical flows` in the project `AGENTS.md` and decide whether the task touches one.
@@ -88,8 +90,7 @@ The critical additions, each its own section after Options:
 
 ## After the gate
 
-Only a `SOLUTION.md` with `Approved: yes` binds (`grep -q '^Approved: yes' SOLUTION.md`); a draft (`Approved: no`) is context only.
-A route that finds an approved one in its dir skips this step.
+Only a `SOLUTION.md` with `Approved: yes` binds (`grep -q '^Approved: yes' SOLUTION.md`); a draft (`Approved: no`) is context only, and its gate comes before any spec or ticket (`grind.sh check` refuses them beside a draft).
 The spec's Implementation Decisions summarise it and point to it, and the tickets take their how from it; a detail it leaves open stays with the implementer.
 An implementer that would build it another way returns a `deviation` ("Deviation" in `~/.claude/skills/grind/SKILL.md`); on a genre route you are that orchestrator, check your own reason the same way, and log to `.scratch/<slug>/DECISIONS.md`.
 An accepted deviation rewrites the lines it concerns in place; the `Approved:` line stays.

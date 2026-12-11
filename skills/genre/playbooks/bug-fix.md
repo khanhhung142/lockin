@@ -1,6 +1,6 @@
 # Bug fix
 
-A hotfix (production broken) on a critical flow (`## Critical flows` in the project `AGENTS.md`): before step 1, ask the user in tactics format, with your recommendation and why, and wait: the quick path (a short `SOLUTION.md`, no huddle, no Budget run: it ships on targeted tests and the RAM arithmetic) or the full path (huddle and Budget run), both through the Solution step and its gate.
+A hotfix (production broken) on a critical flow (`## Critical flows` in the project `AGENTS.md`): before step 1, ask the user in tactics format, with your recommendation and why, and wait: the quick path (the ordinary `SOLUTION.md` and Load checks, no huddle, no Budget run: it ships on targeted tests) or the full path (huddle and Budget run), both through the Solution step and its gate.
 
 **You own this task. Plan, review, verify.**
 Delegate a large hunt or fix to subagents and stay in the lead.

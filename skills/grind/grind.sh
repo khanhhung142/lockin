@@ -96,6 +96,11 @@ pack_leaks(){ local d; d=$(dirname "$0")
 # Older wordings ("found, not fixed", "note, not built") count too; "no contract follow-up" does not (retro 2026-11-29).
 followups(){ [ -f "$1/DECISIONS.md" ] && grep -nIiE 'follow-up for|found[^,]*, not fixed|note, not built' "$1/DECISIONS.md" \
   | grep -viE -- '-> *(ticket [0-9]+|POLISH [0-9]+|QUESTIONS [0-9]+|docs sync)' || true; }
+# A draft SOLUTION.md binds nothing (solution-step.md "After the gate"), so a spec or tickets beside one were built on an
+# unapproved how. Prints the draft path, or nothing.
+draft_solution(){ local s=$1/SOLUTION.md; [ -f "$s" ] && ! grep -q '^Approved: yes' "$s" \
+  && { [ -f "$1/spec.md" ] || ls "$1"/issues/[0-9]*.md >/dev/null 2>&1 || ls "$1"/[0-9]*.md >/dev/null 2>&1; } && echo "$s" || true; }
+DRAFT_FIX="Finish its Solution gate (solution-step.md, 4): the user approves it and the file says Approved: yes."
 # The run's records that implementers must not read (wave reviews, LEDGER, GATES.tsv, EVENTS.tsv) sit outside the
 # feature dir, in <home>/.scratch/.wave-review/<feature>/, home being the checkout that owns .worktrees/.
 # A feature dir tracked inside the integration worktree once kept them inside that worktree: finish refused it for
@@ -224,6 +229,11 @@ cmd_set(){
   [ -f "${1:-}" ] && [ -n "${2:-}" ] || { echo "usage: grind.sh set <ticket-file> <status>" >&2; return 1; }
   local f=$1 st=$2 open bare leak
   if [ "$st" = in-progress ]; then pack_notice "$(feature_of "$f")" refuse || return 1; fi
+  local dr; dr=$(draft_solution "$(feature_of "$f")")
+  if [ -n "$dr" ] && [ "$st" = in-progress ]; then echo "$(basename "$f"): not started, $dr is a draft (no Approved: yes line)." >&2; echo "$DRAFT_FIX" >&2; return 1; fi
+  # perf-gate.md: the four boxes and any Budget run rows live under ## Perf in the ticket
+  if echo "$st" | grep -qi done && grep -qiE '^(\*\*Perf:\*\*|Perf:)[[:space:]]*required' "$f" && ! grep -q '^## Perf' "$f"; then
+    echo "$(basename "$f"): not done, it is Perf: required and has no ## Perf section (perf-gate.md, \"The four boxes\")." >&2; return 1; fi
   leak=$(leaks "$(feature_of "$f")")
   if [ -n "$leak" ]; then
     echo "feature dir mentions the hidden wave review; implementers read these files:" >&2
@@ -642,6 +652,8 @@ cmd_check(){
     echo "feature dir mentions the hidden wave review (implementers read it); cite evidence copied into .scratch/<feature>/evidence/ instead:"
     echo "$leak"; bad=1
   fi
+  local dr; dr=$(draft_solution "$1")
+  if [ -n "$dr" ]; then echo "a spec or tickets sit beside a draft $dr (no Approved: yes line):"; echo "$DRAFT_FIX"; bad=1; fi
   local fu; fu=$(followups "$1")
   if [ -n "$fu" ]; then
     echo "DECISIONS.md has a follow-up with no route:"; echo "$fu"; echo "$FOLLOWUP_FIX"; bad=1
@@ -833,6 +845,17 @@ cmd_selftest(){
     || { has "names a ticket worktree" && "$self" recheck "$t77" "$t/normal" "true .worktrees/app" >/dev/null 2>&1 \
       && ok "H recheck refuses a command naming a ticket worktree, not other .worktrees paths" || bad "H worktree path: $out"; }
   rm -rf "$t77" "$fd/evidence/77"
+  # a draft SOLUTION.md: no ticket starts and check fails until the file says Approved: yes
+  local sf=$t/sol/.scratch/feat st; git init -q -b main "$t/sol"; st=$(ticket "$sf" 01); sed -i '' 's/in-progress/ready/' "$st"
+  printf '# S\n\nApproved: no\n' > "$sf/SOLUTION.md"
+  out=$("$self" set "$st" in-progress 2>&1) && bad "H a ticket beside a draft SOLUTION.md must not start" \
+    || { has "is a draft" && ! "$self" check "$sf" >/dev/null 2>&1 && ok "H set in-progress and check refuse tickets beside a draft SOLUTION.md" || bad "H draft: $out"; }
+  printf '# S\n\nApproved: yes (2026-01-01, user: "ok")\n' > "$sf/SOLUTION.md"
+  out=$("$self" set "$st" in-progress 2>&1) && "$self" check "$sf" >/dev/null 2>&1 && ok "H an approved SOLUTION.md lets tickets start" || bad "H approved: $out"
+  # Perf: required needs its ## Perf section before done
+  printf '**Perf:** required - hot path\n' >> "$st"; "$self" tick "$st" 1 selftest >/dev/null
+  out=$("$self" set "$st" done 2>&1); has "no ## Perf section" && ok "H set done refuses a Perf: required ticket with no ## Perf section" || bad "H perf section: $out"
+  printf '\n## Perf\n\n1. Metric: x\n' >> "$st"; out=$("$self" set "$st" done 2>&1); ! has "no ## Perf section" && ok "H a ## Perf section passes that check" || bad "H perf section kept: $out"
   printf '1\tran it\n' > "$fd/evidence/03/acceptance.tsv"; "$self" tick "$tk" --from-evidence >/dev/null
   printf '1\tran it\n2\tsaw it\n' > "$fd/evidence/03/acceptance.tsv"; out=$("$self" tick "$tk" --from-evidence 2>&1)
   [ "$(grep -c 'Proof:' "$tk")" = 2 ] && grep -q '  Proof: saw it' "$tk" && has "box 1 already ticked" && ok "H tick --from-evidence ticks each row once" || bad "H tick: $out $(cat "$tk")"

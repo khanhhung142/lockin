@@ -50,7 +50,7 @@ The implementer fills all four in the ticket file under a `## Perf` heading befo
 ## Budget run
 
 A load test of one production pod's envelope (CPU and RAM limits, RAM peak, traffic per pod), from `docs/resource-budget.md` or `SOLUTION.md`'s Load section.
-A miss in a huddle seat's run goes to the Solution gate; at build it is the `blocked` outcome above, unless the user accepted it at the Solution gate: then only a worse reading is a miss.
+A miss in a huddle seat's run goes to the Solution gate; at build it is the `blocked` outcome above, unless the user accepted it at the Solution gate: then only a reading worse than the accepted one, each against its own run's baselines, is a miss.
 
 - **Load**: 2 x the `Peak traffic per pod, 30 days` row, at a constant arrival rate (k6 `constant-arrival-rate`, `vegeta`, `wrk2`), never fixed concurrency.
   A run below the target rate is a miss when the service queued or timed out, and void when the load tool ran out: rerun once with more for the tool; a second void run is a setup miss for the user.
@@ -64,7 +64,7 @@ One Budget run at a time on a quiet host, under the bench lock above, `uptime` r
 
 1. Treatment: start the capped container, read `cpu.stat`, drive the load while sampling RAM every 5 s, read `cpu.stat` and `docker inspect`, remove the container.
 2. Baseline: the same, twice (none for a new path).
-3. Record one row per condition below (reading, baseline, treatment, pass or miss), with the load, the cap and the commands.
+3. Record under the ticket's `## Perf` heading (a seat's `evidence.txt` at the Solution step) one row per condition below (reading, baseline, treatment, pass or miss), with the load, the cap and the commands.
 
 | # | Condition (all five must hold) | How it is read |
 | --- | --- | --- |

@@ -56,7 +56,7 @@ Route the task to one playbook, log the use, then run its steps as a checklist.
 
 - **Prototype before asking.** A fork that running something can settle gets settled by running it (`playbooks/prototype.md`).
 - **Questions.** Business questions (what users see, do or pay, scope, UX, data meaning, permissions, accepting a perf budget miss) go to the user and are never defaulted.
-  Technical questions get decided, logged as one line `question - decision - why` in `.scratch/<feature>/DECISIONS.md`, and work continues.
+  Technical questions get decided, logged as one line `- T:<slug>#00 - question - decision - why` in `.scratch/<slug>/DECISIONS.md` (`grind.sh check` refuses another form), and work continues.
   While a business question waits, keep working on everything it does not block.
   Ask in the plain format of the `tactics` skill: a numbered question per line, the recommendation on the next line after `->`, and "ok" accepts them all.
   Before recommending, run `node ~/.claude/skills/lore/scripts/precedent.ts <two or three distinctive words>` and show the lines it prints (at most three) under the recommendation as `precedent: <line>`; a Precedent never answers for the user, so the question is still asked.
@@ -64,7 +64,7 @@ Route the task to one playbook, log the use, then run its steps as a checklist.
   Record each business answer the moment it arrives in the task's `.scratch/<slug>/QUESTIONS.md` (the same dir as its DECISIONS.md; create a missing one with `~/.claude/skills/grind/grind.sh init .scratch/<slug>`, which opts it into Link IDs), as a numbered item `<n>. <question>` with the answer on the next line, indented, as `-> <YYYY-MM-DD>: <answer>`, so it becomes a Precedent for later questions.
   An answer that contradicts a Precedent is a Reversal: add `reverses Q:<feature>#<n>` to its answer line, run `node ~/.claude/skills/lore/scripts/precedent.ts deps Q:<feature>#<n>`, list every record it prints on a `dependents:` line of the item, then ask the user about each dependent, one numbered question each (keep it, or what changes), and write each answer beside its ID (`~/.claude/skills/grind/SKILL.md`, "Reversal").
 - **Shared record.** From the task's first message, with or without lockin mode: `~/.claude/skills/tactics/SKILL.md`, "Shared record".
-- **Deviation.** Departing from an approved `SOLUTION.md`: "Deviation" in `~/.claude/skills/grind/SKILL.md`.
+- **Deviation.** Departing from an approved `SOLUTION.md`: `~/.claude/skills/grind/references/solution-step.md`, "After the gate"; the six parts go in your question to the user, with no ticket status to set.
 - **Reversible work proceeds** without asking: local commits, worktrees, scratch files, targeted tests, local stacks, reading anything.
   **Irreversible work waits for the user's explicit go**: push, opening or merging an MR, force-push, deploy, data deletion, and messaging people (chat, tickets, email, MR comments).
   "Keep going" or "going to bed" keeps reversible work moving; it never grants an irreversible action.

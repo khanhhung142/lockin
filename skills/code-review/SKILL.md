@@ -83,7 +83,7 @@ Each smell reads _what it is_ → _how to fix_; match it against the diff:
 
 Issue the Standards, Spec and specialist calls (4b) together, in the foreground, and aggregate the reports they return.
 
-When the spec found in step 2 sits in a `.scratch/` dir, every prompt also carries the paths of that dir's `REQUEST.md`, `SYSTEM.md` and `SOLUTION.md`, each when present (which `SOLUTION.md` binds: `~/.claude/skills/grind/references/solution-step.md`, "After the gate").
+When the branch has a feature dir (`.scratch/<feature>/`, holding the spec or ticket found in step 2), every prompt also carries the paths of its `REQUEST.md`, `SYSTEM.md` and `SOLUTION.md`, each when present (which `SOLUTION.md` binds: `~/.claude/skills/grind/references/solution-step.md`, "After the gate").
 
 **Standards sub-agent prompt** should include:
 
