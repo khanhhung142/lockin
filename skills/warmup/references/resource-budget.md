@@ -37,7 +37,7 @@ Datasource: `<uid>`, found through dashboard "<title>"
 
 ## <service>
 
-Labels: `namespace="<namespace>", container="<container>"`, workload `<workload>`, HPA `<hpa>` (or `none`), traffic `<traffic>` (for example `<counter>{cluster="<prod>", namespace="<namespace>", service="<service>"}`, with `<counter>` and `<service>` filled in)
+Labels: `namespace="<namespace>", container="<container>"`, workload `<workload>`, HPA `<hpa>` (or `none`), traffic `<traffic>` (for example `<counter>{cluster="<prod>", namespace="<namespace>", service="<service>"}`, with every placeholder filled in)
 
 | Item | Value | Of the limit | Query | Measured |
 | --- | --- | --- | --- | --- |
@@ -71,4 +71,4 @@ These use the generic kube-state-metrics and cAdvisor metric names; `<sel>` stan
 - `traffic-peak`: `max_over_time(sum(rate(<traffic>[5m]))[30d:5m])`, where `<traffic>` is the service's own request counter, or the ingress controller's for its host, with `cluster="<prod>"` in its selector.
 - `traffic-per-pod`: `max_over_time((sum(rate(<traffic>[5m])) / clamp_min(max(kube_deployment_status_replicas_available{<dep>}), 1))[30d:5m])`, the busiest 5 minutes of one pod's share: the traffic divided by the pods available at the same step (`kube_statefulset_status_replicas_available` for a statefulset).
   The Budget run in `~/.claude/skills/grind/references/perf-gate.md` loads one pod at twice this value.
-- A job has no replicas: `<dep>` ends in `job_name=~"<workload>(-[0-9]+)?"` (a cronjob's jobs carry a number), `<traffic>` counts the messages or rows it processes, the Replicas row is `max(kube_job_spec_parallelism{<dep>})`, and `traffic-per-pod` divides by `kube_job_status_active` instead.
+- A job has no replicas: `<dep>` ends in `job_name=~"<workload>(-[0-9]+)?"` (a cronjob's jobs carry a number), `<traffic>` counts the messages or rows it processes, the Replicas row is `max(kube_job_spec_parallelism{<dep>})` for both min and max, and `traffic-per-pod` divides by `max(kube_job_status_active{<dep>})` instead.
