@@ -3,7 +3,9 @@
 // References between records (question numbers, tickets, commits, sessions) lived only as prose, so no script could
 // follow them and earlier answers were asked again. In an opted-in dir every decision start in DECISIONS.md (a top-level list bullet or numbered item, or a
 // line starting with T:) starts with its ticket's T:<feature>#<NN>; continuation lines (one sentence per line), nested
-// bullets, table rows, quotes and fenced blocks are not decision starts. Every Q: or T: reference in DECISIONS.md and QUESTIONS.md has the form Q:<feature>#<n> or
+// bullets, table rows, quotes and fenced blocks are not decision starts. T:<feature>#00 is no ticket: it starts a decision
+// made before any ticket exists (tactics, the Solution step), so it needs no ticket file; every other number does.
+// Every Q: or T: reference in DECISIONS.md and QUESTIONS.md has the form Q:<feature>#<n> or
 // T:<feature>#<NN>, except inside code (spans and fenced blocks, paired as CommonMark pairs them) and URLs or paths.
 // An unclosed fence is reported, since it hides every line after it.
 // Commit shas and session ids carry no prefix to check.
@@ -59,7 +61,7 @@ function main(dir: string): number {
       const lead = l.match(/^(?:(?:[-*+]|\d+[.)]) +)?T:([\w.-]+)#(\d+)/);
       if (!lead) say(file, i, `does not start with its ticket's Link ID, expected "- T:${feature}#<NN> - <question> - <decision> - <why>"`, l);
       else if (lead[1] !== feature) say(file, i, `starts with another feature's ticket, expected T:${feature}#<NN>`, l);
-      else if (!tickets.has(lead[2]) && WELL.T.test(`T:${feature}#${lead[2]}`)) say(file, i, `no ticket ${lead[2]} in ${feature}, expected the T: ID of a ticket file here`, l);
+      else if (lead[2] !== "00" && !tickets.has(lead[2]) && WELL.T.test(`T:${feature}#${lead[2]}`)) say(file, i, `no ticket ${lead[2]} in ${feature}, expected the T: ID of a ticket file here`, l);
     });
     if (open) say(file, open.i, `unclosed code fence, so no line after it is checked; close it with a line of ${open.fence}`, open.l);
   }
