@@ -40,8 +40,8 @@ A session started before the install keeps the hook commands it started with: wh
 ## The flow
 
 ```text
-warmup ─► lockin ─► tactics ─► solution ─► /to-spec ─► /to-tickets ─► grind ─► ship (MR) ─► replay
- (once)   (mode)    gate 1     gate (how)  gate 2      gate 3         unattended gate 4     (learn)
+warmup ─► lockin ─► tactics ─► solution ─► /to-spec ─► /to-tickets ─► grind ───► ship (MR) ─► replay
+ (once)   (mode)    gate 1     gate (how)  gate 2      gate 3         unattended gate 4       (learn)
 ```
 
 | Step | What happens | Gate (the user decides) |

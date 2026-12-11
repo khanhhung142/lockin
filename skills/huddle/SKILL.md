@@ -37,7 +37,7 @@ Write three files in `<dir>/huddle/`, all before fan-out, so nothing in them is 
 ```bash
 #!/usr/bin/env bash
 # measure.sh <worktree> <base>: one ruler for every seat; numbers from the diff, then PASS or FAIL per check.
-set -eEuo pipefail
+set -euo pipefail
 export LC_ALL=C # a UTF-8 awk stops at a non-UTF-8 line, undercounting
 trap 'echo "FAIL measure.sh line $LINENO"' ERR
 cd "${1:?worktree}"
@@ -73,7 +73,7 @@ Three seats, named `A`, `B` and `C` from the start, so no path, branch or file a
 - Another vendor configured (pi): one seat per vendor, Claude models filling the rest.
   Another vendor is configured when `pi --list-models` lists a model not made by Anthropic; pass it as `<provider>/<model>` from that list.
 
-Assign the models to the labels and write the map at once to `.scratch/.huddle/<slug>/LABELS.txt` (`A=<model> B=<model> C=<model>`), outside every path a judge gets, so a lost context can rebuild it.
+Assign the models to the labels and write the map at once to `.scratch/.huddle/<slug>/LABELS.txt` of the main checkout (`A=<model> B=<model> C=<model>`), outside every path a judge gets, so a lost context can rebuild it.
 Fan out as arena's Phase B does: all seats in one message, in the background, each as `subagent_type: implementer` with its `model` passed explicitly and this brief:
 
 > You are a huddle seat, not a grind ticket: `<dir>/huddle/BRIEF.md` overrides the ticket parts of your role (no ticket file, no tdd, no `evidence/<id>/` files, no DECISIONS.md lines), and the feature's `SOLUTION.md`, when present, is input, not a constraint.
@@ -82,6 +82,7 @@ Fan out as arena's Phase B does: all seats in one message, in the background, ea
 A seat never sees another seat's work.
 A seat that fails, or returns `blocked` on anything but a business question, drops out; go on with the rest and say so in the result.
 A seat's business question goes to the user, as in section 5.
+Relaunch that seat with the answer before section 3.
 
 ## 3. Measure
 
@@ -102,7 +103,7 @@ Only after all three return, copy the label-to-model map to `<dir>/huddle/LABELS
 
 Read the measured numbers and the judges' returns, not the diffs.
 The base is the seat with the highest summed judges' score among those that pass the numbers; a tie goes to the smaller Size numbers.
-The synthesis is the base plus the parts of other seats the judges named in their `grafts` that you take, each named in a table; a judge whose own base lost offers that base's distinctive parts as graft candidates instead:
+The synthesis is the base plus the parts of other seats the judges named in their `grafts` that you take, each named in a table; a judge whose own base lost offers that base's distinctive parts as graft candidates, in place of its own `grafts`:
 
 | Taken from | Part | Why |
 | --- | --- | --- |
@@ -119,7 +120,7 @@ Write the result:
 ## 6. Drop the prototypes
 
 The prototypes are thrown away; the build starts from the approved `SOLUTION.md`, never from a seat's branch.
-Remove each seat's worktree and branch, and any container a Budget run created.
+Remove each seat's worktree and branch, the hidden `.scratch/.huddle/<slug>/`, and any container a Budget run created.
 What stays, per seat in `<dir>/huddle/<label>/`: `DESIGN.md`, `evidence.sh`, `evidence.txt`, `measure.txt` and `prototype.patch`; beside them `BRIEF.md`, `measure.sh`, `RUBRIC.md` and `LABELS.txt`.
 To rerun a seat's numbers: `git -C <repo> worktree add --detach <path> <base>`, `git -C <path> apply --index <dir>/huddle/<label>/prototype.patch`, commit, then `bash <dir>/huddle/measure.sh <path> <base>`.
 
