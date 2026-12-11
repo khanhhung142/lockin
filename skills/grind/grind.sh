@@ -84,8 +84,8 @@ home_of(){ local p c; p=$(project_of "$1"); c=$(git -C "$p" rev-parse --git-comm
 feature_of(){ local d; d=$(dirname "$1"); [ "$(basename "$d")" = issues ] && dirname "$d" || echo "$d"; }
 BOX='^[[:space:]]*[-*] \[[ xX]\]'
 # Implementers read every file in the feature dir; the wave review stays hidden from them (wave-review.md "Secrecy").
-# huddle/ is skipped: a seat's prototype of a pack change names grind's own files, which that repo's worktrees hold anyway.
-leaks(){ grep -rIniE --exclude-dir=huddle 'wave[- ]?review' "$1" 2>/dev/null || true; }
+# Only huddle/<seat>/prototype.patch is skipped: a seat's raw diff of a pack change names grind's own files, which that repo's worktrees hold anyway.
+leaks(){ local d=${1%/}; { grep -rIniE 'wave[- ]?review' "$d" 2>/dev/null || true; } | awk -v p="$d/huddle/" '!(index($0, p) == 1 && substr($0, length(p) + 1) ~ /^[^\/]+\/prototype\.patch:/)'; }
 # The pack files implementers are pointed at, next to this script (installed or in the lockin repo).
 pack_leaks(){ local d; d=$(dirname "$0")
   grep -HniE 'wave[- ]?review' "$d/../../agents/implementer.md" "$d/references/implementer-brief.md" "$d/references/ui-gate.md" \
@@ -1093,6 +1093,8 @@ cmd_selftest(){
   echo 'diff --git a/skills/grind/references/wave-review.md b/skills/grind/references/wave-review.md' > "$fd/huddle/A/prototype.patch"
   out=$("$self" check "$fd" 2>&1) && ok "K check skips a huddle's raw seat output" || bad "K huddle: $out"
   echo 'the wave review' > "$fd/notes.md"; out=$("$self" check "$fd" 2>&1) && bad "K a leak outside huddle/ must fail check" || ok "K check still finds a leak outside huddle/"
+  rm "$fd/notes.md"; echo 'the wave review' > "$fd/huddle/A/DESIGN.md"; out=$("$self" check "$fd" 2>&1) && bad "K a leak in a seat's DESIGN.md must fail check" || ok "K check skips only prototype.patch under huddle/"
+  fd=$t/hd/.scratch/huddle; ticket "$fd" 01 >/dev/null; echo 'the wave review' > "$fd/notes.md"; out=$("$self" check "$fd" 2>&1) && bad "K a feature dir named huddle must be checked" || ok "K check finds a leak in a feature dir named huddle"
 
   # L. Link IDs: new opts a fresh feature dir in (no ticket, no record lines); check validates opted-in dirs only
   git init -q -b main "$t/ln"; fd=$t/ln/.scratch/feat
