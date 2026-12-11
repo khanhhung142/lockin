@@ -14,7 +14,7 @@ The orchestrator marks the ticket `Perf: required` in the wave checkpoint (see S
 
 Otherwise the ticket is `Perf: n/a - <reason>`, and the implementer skips this file.
 
-A `Perf: required` ticket whose code is on a request path or a job that takes prod traffic, of a service with a row in the project's `docs/resource-budget.md` (or, without a row, limits and a peak the user approved in `SOLUTION.md`'s Load section) also gets the Budget run below, beside the four boxes; a service with neither gets the four boxes only.
+A `Perf: required` ticket of a service with an envelope (a row in the project's `docs/resource-budget.md`, or limits, RAM peak and traffic per pod the user approved in `SOLUTION.md`'s Load section), whose code is on a request path or a prod-traffic job, also gets the Budget run below, beside the four boxes; any other ticket gets the four boxes only.
 A hotfix on the quick path runs no Budget run: it ships on targeted tests and the RAM arithmetic, and the Budget run belongs to the full path.
 
 ## The four boxes
@@ -49,25 +49,25 @@ The implementer fills all four in the ticket file under a `## Perf` heading befo
 
 ## Budget run
 
-A load test against one production pod's envelope (its CPU and RAM limits and 30-day peak), read from `docs/resource-budget.md` (`~/.claude/skills/warmup/references/resource-budget.md`), or from `SOLUTION.md`'s Load section for a service without a row.
+A load test against one production pod's envelope (its CPU and RAM limits, RAM peak and traffic per pod), read from `docs/resource-budget.md` (`~/.claude/skills/warmup/references/resource-budget.md`), or from `SOLUTION.md`'s Load section for a service without a row.
 Two places run it, with the same five conditions:
 
 - The Solution step (`~/.claude/skills/grind/references/solution-step.md`): for a critical task with code on a request path or a job that takes prod traffic, each huddle seat runs it on its prototype; a miss goes into `SOLUTION.md` with its numbers, and the user decides it at the Solution gate.
 - The build: a `Perf: required` ticket with the same kind of code and an envelope runs it beside the four boxes; a miss is the `blocked` outcome above.
-  A miss the user accepted at the Solution gate (its numbers in `SOLUTION.md`) is the build's pass line for that condition, so only a reading worse than the accepted one is a miss; for conditions 4 and 5, the same ratio against the build's own baseline.
+  A miss the user accepted at the Solution gate (its numbers in `SOLUTION.md`) is the build's pass line for that condition, so only a reading worse than the accepted one is a miss; condition 4 keeps the accepted rise in percentage points over the build's own baseline, condition 5 the accepted ratio to its baseline mean.
 
 ### Setup
 
-- **Host**: before the run, `docker info --format '{{.NCPU}} {{.MemTotal}} {{.CgroupVersion}} {{.Architecture}}'` must show more CPU and RAM than the cap plus what the other services and the load tool use (`MemTotal` is in bytes), and cgroup `2`; otherwise report a setup miss to the user, never a lower cap.
+- **Host**: before the run, `docker info --format '{{.NCPU}} {{.MemTotal}} {{.CgroupVersion}} {{.Architecture}}'` must show more CPU and RAM than the cap plus what the other services and the load tool use (`MemTotal` is in bytes; the services' use from `docker stats --no-stream` of the running stack, the load tool's as a stated allowance), and cgroup `2`; otherwise report a setup miss to the user, never a lower cap.
   Record the architecture and CPU model (`sysctl -n machdep.cpu.brand_string` on macOS, `lscpu` on Linux) beside the readings, and build the touched service for the host's native architecture, since an emulated image throttles far more.
 - **Cap**: only the touched service is capped, in one container at one pod's CPU and RAM limits: `docker run --restart=on-failure --cpus=<cpu limit> --memory=<ram limit> --memory-swap=<ram limit>` (equal values, so swap cannot hide memory pressure; the restart policy, as Kubernetes would, makes a crash count as a restart), or `restart: on-failure`, `cpus`, `mem_limit` and `memswap_limit` in compose.
   Every other service runs uncapped, as the verify stack starts it.
 - **Native service**: a service the verify stack runs natively (a dev server, a binary on the host) gets a container built from the worktree for the run, named and labelled like any container the unit creates, and removed after.
 - **Load**: 2 x the service's `Peak traffic per pod, 30 days` row (query `traffic-per-pod`: the traffic divided by the available replicas at the same step, at its 30-day high): twice one pod's share of the peak, in requests per second (messages or rows per second for a job).
   Drive it at a constant arrival rate (k6 `constant-arrival-rate`, `vegeta`, `wrk2`), never fixed concurrency, which lets a slower build take less load and hides latency; record the achieved rate, since a run below the target rate is void or a miss.
-  It is a condition 4 or 5 miss when the service queues or times out; it is void when the tool ran out (k6 drops iterations while the service answers in time, or the tool's own CPU is saturated): give the tool more VUs or CPU and rerun once, and a second void run is a setup miss for the user.
+  It is a condition 4 or 5 miss when the service queues or times out; it is void when the tool ran out (k6 drops iterations while the service's p99 stays within condition 5's line, or the tool's own CPU is saturated): give the tool more VUs or CPU and rerun once, and a second void run is a setup miss for the user.
 - **Baseline**: two runs of the same cap and load against the code before the change (the integration branch tip at build, the base commit at the Solution step), because conditions 4 and 5 compare against them.
-  A new path or job has no baseline: conditions 4 and 5 read against stated absolutes instead, the spec's budget or an `assumption:` the user approved at the Solution gate; at build with neither, return `blocked` with proposed absolutes, and grind asks the user.
+  A new path or job has no baseline: conditions 4 and 5 read against stated absolutes instead, the spec's budget or an `assumption:` proposed in the Load section at the Solution step and approved at its gate; at build with neither, return `blocked` with proposed absolutes, and grind asks the user.
 - **One at a time**: Budget runs go one after another on a quiet host, never beside another load run or benchmark; take the same lock as the benches above and record `uptime` before each.
 - **Duration**: hold the load until RAM stops rising: at least 10 minutes, and until the RAM samples have risen by no more than 1% of the limit over 5 minutes.
   Stop at 60 minutes at the latest.

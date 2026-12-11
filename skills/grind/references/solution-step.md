@@ -32,14 +32,15 @@ Without one, the Load section is one line: `Load: n/a - <reason>`.
 
 With one, read each touched service's rows in the project's `docs/resource-budget.md`.
 A missing service, or a row measured more than 30 days ago, is measured now through `~/.claude/skills/warmup/references/resource-budget.md`, before any number below is used.
-Without Grafana, or when Grafana has no numbers for the service, the Load section starts `no budget`, then states the limits and peak you assume, each line marked `assumption:`, for the user to approve at the gate.
+Without Grafana, or when Grafana has no numbers for the service, the Load section starts `no budget`, then states the four values you assume (CPU limit, RAM limit, RAM peak, traffic per pod), each line marked `assumption:`, for the user to approve at the gate.
 The Load section is never left out silently.
 
 - **Ordinary task**: arithmetic from the budget, one line per check, each showing its sum:
   - RAM: the `ram-peak` row (its 30-day RAM peak) + the memory the change adds per request x requests in flight per pod (2 x the `traffic-per-pod` row x the request's duration) = total, at most 80% of the pod's RAM limit (condition 2 of the Budget run);
   - every unbounded read (a list without a limit, a whole-table scan), each N+1 loop, and the pool sizes the change draws on.
 - **Critical task**: each huddle seat runs the "Budget run" of `~/.claude/skills/grind/references/perf-gate.md` on its prototype; the Load section gives the pick's five conditions and points to the evidence table, and any miss goes to the gate with its numbers.
-  With `no budget`, the seats run the Budget run on the `assumption:` limits and peak, marked as assumed in the Evidence table, and the user approves them at the gate.
+  A new path or job has no baseline, so the Load section proposes its error rate and p99 absolutes as `assumption:` lines when the spec names none.
+  With `no budget`, the seats run the Budget run on the `assumption:` values, marked as assumed in the Evidence table, and the user approves them at the gate.
 
 ## 3. Write SOLUTION.md
 
