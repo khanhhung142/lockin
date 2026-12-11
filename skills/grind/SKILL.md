@@ -38,6 +38,7 @@ The mechanical state ops run as bash, not LLM work - call `grind.sh` (next to th
 - `grind.sh set <ticket-file> done` - stamp a ticket's `Status:` line after it merges; it refuses a ticket without a passing `recheck`, an open `- [ ]` box, a ticked box without a `Proof:` line, and any feature-dir file that mentions the hidden wave review; once stamped, it removes the ticket's own worktree (`<feature>-<NN>-*`) when clean and merged, and keeps the branch.
 - `grind.sh reviewed <feature-dir> "<## Wave heading>" <report | "skip: <reason>">` - record a wave's review on the ledger beside its report (outside the feature dir); `set ... done` refuses while a wave before the newest has none.
 - `grind.sh evidence <feature-dir> <dest> <file>...` - copy the review evidence a Fix round or POLISH item cites into `evidence/<dest>/` (for example `05/fix`), the hidden review's paths cut from text files; cite the paths it prints.
+- `grind.sh findings <feature-dir> <report>` - file a review report: each `bug` into its ticket's `## Fix round`, each `polish` into POLISH.md, never twice; run it on every review report instead of copying findings by hand.
 - `grind.sh new <feature-dir> <slug>` - file a ticket (yours or a defect in another feature's dir) at the next free number, safe when another session files at the same time; prints the path to fill in.
   Filing the first ticket of a dir also writes the `.link-ids` marker, which opts the dir into Link IDs, when the dir's records already pass the link check (an older dir whose lines would fail stays out); `/to-tickets` files local tickets this way.
 - `grind.sh init <feature-dir>` - create a feature dir opted into Link IDs; `tactics`, `to-spec` and `genre` run it before the dir's first line, since they record answers before any ticket exists.
@@ -84,7 +85,7 @@ Otherwise state the next wave (the current frontier) and how many implementers y
 
 The checkpoint is on disk, so a resumed run reuses it instead of re-deciding.
 
-Run `grind.sh live <feature-dir>` first; when it prints `OVERLOADED` (other sessions load the host), launch at most two implementers this wave and note the cut in WAVES.md.
+Run `grind.sh live <feature-dir>` first; when the host is overloaded `frontier` lists only half the ready tickets by itself, so launch what it lists and note the cut in WAVES.md.
 
 For each ticket in the current frontier, run `grind.sh set <ticket> in-progress` (the Event log times the ticket from there), then launch an **implementer subagent** (`subagent_type: implementer`, parallel across the wave), or an arena for `Mode: arena` tickets.
 The agent definition holds the stable rules; `references/implementer-brief.md` is the per-ticket brief, pointers only; it names the ticket's gate (UI: `references/ui-gate.md`, `Perf: required`: `references/perf-gate.md`, `Corpus: required`: `references/corpus-gate.md`).

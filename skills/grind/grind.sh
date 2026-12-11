@@ -39,6 +39,8 @@
 #   grind.sh gate     <feature-dir>          the gates recorded (artifact or skip reason), and the next due; read-only
 #   grind.sh evidence <feature-dir> <dest> <file>...  copy wave-review evidence into <feature-dir>/evidence/<dest>/,
 #                                            the hidden review's paths cut from text files; prints each path to cite
+#   grind.sh findings <feature-dir> <report>  file a review report: each `bug` into its ticket's fix round, each `polish`
+#                                            into POLISH.md (findings.ts); a bug with no `- Ticket: <NN>` line writes nothing
 #   grind.sh repos    <feature-dir>          repos the tickets touch (multi-repo projects)
 #   grind.sh live     <feature-dir>          what runs now: processes inside the project's worktrees (longest first),
 #                                            each busy worktree's branch and last commit, the Mac's sleep periods since the
@@ -223,7 +225,13 @@ user_asks(){ local ev ids out
   out=$(node "$(dirname "$0")/../replay/scripts/sessions.ts" asks --after "$(head -1 "$ev" | cut -f1)" $ids 2>/dev/null) || return 0
   [ -z "$out" ] || printf '\n== the user'"'"'s messages in this run'"'"'s sessions since it began (read each; a resumed session never saw them)\n%s\n' "$out"
 }
-cmd_frontier(){ tickets frontier "${1:-}"; }
+# On an overloaded host (Q:lockin-cost#2) the wave shrinks by itself: half the ready tickets, never none.
+cmd_frontier(){ local out n k; out=$(tickets frontier "${1:-}") || return
+  [ -n "$out" ] || return 0
+  if overloaded; then n=$(printf '%s\n' "$out" | wc -l | tr -d ' '); k=$(( (n + 1) / 2 ))
+    echo "host overloaded ($(host | awk '{print "load " $1 " on " $2 " CPUs, memory free " $3 "%"}')): this wave takes $k of the $n ready tickets" >&2
+    printf '%s\n' "$out" | head -n "$k"
+  else printf '%s\n' "$out"; fi; }
 
 cmd_set(){
   [ -f "${1:-}" ] && [ -n "${2:-}" ] || { echo "usage: grind.sh set <ticket-file> <status>" >&2; return 1; }
@@ -474,15 +482,21 @@ secs(){ awk -F'[-:]' '{ if (NF==4) print $1*86400+$2*3600+$3*60+$4; else if (NF=
 
 # Host pressure. A 19 h run had 8 implementers building and waiting on one emulator at load 40 on 8 CPUs, swap 10 of
 # 12 GB, beside another grind (retro 2026-12-06): more implementers only queue and swap.
-machine(){
-  local load ncpu swap free
+# "<load> <CPUs> <memory free %>"; GRIND_LOAD stands in for the host (selftest).
+host(){ [ -z "${GRIND_LOAD:-}" ] || { echo "$GRIND_LOAD"; return; }
+  local load ncpu free
   load=$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}') || true; ncpu=$(sysctl -n hw.ncpu 2>/dev/null || echo 1)
   [ -n "$load" ] || load=$(awk '{print $1}' /proc/loadavg 2>/dev/null || echo 0)
-  swap=$(sysctl -n vm.swapusage 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="used") print $(i+2)}') || true
   free=$(memory_pressure -Q 2>/dev/null | grep -oE '[0-9]+%' | tr -d %) || true
-  echo "== machine: load $load on $ncpu CPUs, swap used ${swap:-?}, memory free ${free:-?}%"
-  if awk -v l="$load" -v n="$ncpu" -v f="${free:-100}" 'BEGIN{exit !(l > 2*n || f < 20)}'; then
-    echo "OVERLOADED (load above 2x CPUs or memory free under 20%): launch no new implementer or bench until it eases; say so in the answer, and name the other heavy sessions (another grind, emulators, dev stacks)."
+  echo "$load $ncpu ${free:-100}"; }
+overloaded(){ host | awk '{exit !($1 > 2*$2 || $3 < 20)}'; }
+machine(){
+  local load ncpu free swap
+  read -r load ncpu free <<< "$(host)"
+  swap=$(sysctl -n vm.swapusage 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="used") print $(i+2)}') || true
+  echo "== machine: load $load on $ncpu CPUs, swap used ${swap:-?}, memory free ${free}%"
+  if overloaded; then
+    echo "OVERLOADED (load above 2x CPUs or memory free under 20%): frontier lists only half the ready tickets; launch those, no bench, and name the other heavy sessions (another grind, emulators, dev stacks)."
   fi
 }
 
@@ -772,6 +786,7 @@ cmd_selftest(){
   export GRIND_TEST_GUARD; GRIND_TEST_GUARD=$(dirname "$self")/../../hooks/test_guard.ts  # the repo's guard, not the installed one
   export GRIND_EVENT_LOGS=$t/event-logs.txt  # the Event log registry: never the real home's
   export REQUEST_HOME=$t  # request.ts bindings and transcripts: never the real home's
+  export GRIND_LOAD="0 8 100"  # a quiet host, so a busy one never halves a frontier under test
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   # A recheck log of this output must pass the feature dir check (leaks above): print the hidden ledger dir by role, not by name.
   unleak(){ sed -E "s/[.]?[Ww][Aa][Vv][Ee][- ]?[Rr][Ee][Vv][Ii][Ee][Ww]/the ledger dir/g"; }
@@ -861,6 +876,13 @@ cmd_selftest(){
   # Perf: required needs its ## Perf section before done
   printf '**Perf:** required - hot path\n' >> "$st"; "$self" tick "$st" 1 selftest >/dev/null
   out=$("$self" set "$st" done 2>&1); has "no ## Perf section" && ok "H set done refuses a Perf: required ticket with no ## Perf section" || bad "H perf section: $out"
+  # an overloaded host halves the wave: frontier lists half the ready tickets (rounded up), never none
+  local ff=$t/fr/.scratch/feat i; for i in 01 02 03; do sed -i '' 's/in-progress/ready/' "$(ticket "$ff" $i)"; done
+  out=$(GRIND_LOAD="30 8 100" "$self" frontier "$ff" 2>&1)
+  [ "$(GRIND_LOAD="30 8 100" "$self" frontier "$ff" 2>/dev/null | wc -l | tr -d ' ')" = 2 ] && has "takes 2 of the 3 ready tickets" \
+    && [ "$("$self" frontier "$ff" 2>/dev/null | wc -l | tr -d ' ')" = 3 ] && ok "H frontier on an overloaded host lists half the ready tickets" || bad "H overloaded frontier: $out"
+  rm -f "$ff"/issues/0[23]-x.md; out=$(GRIND_LOAD="9 4 10" "$self" frontier "$ff" 2>/dev/null)
+  [ "$out" = 01 ] && ok "H an overloaded host still gets one ticket" || bad "H overloaded one: $out"
   # init binds the session to the dir, so the prompt hooks append the user's messages to its REQUEST.md
   env -u CLAUDE_CODE_SESSION_ID PI_SESSION_ID=sess-rq "$self" init "$t/rq/.scratch/feat" >/dev/null 2>&1
   grep -qF "\"dir\":\"$t/rq/.scratch/feat\"" "$t/.agents/lockin/requests/sess-rq" 2>/dev/null \
@@ -969,6 +991,7 @@ cmd_selftest(){
   # S. metrics count by the replay's rules (metrics.ts has the fixtures)
   out=$(node "$(dirname "$self")/metrics.ts" --selftest 2>&1); has "selftest ok" && ok "S metrics.ts --selftest" || bad "S metrics: $out"
   out=$(node "$(dirname "$self")/subagents.ts" --selftest 2>&1); has "selftest ok" && ok "S subagents.ts --selftest" || bad "S subagents: $out"
+  out=$(node "$(dirname "$self")/findings.ts" --selftest 2>&1); has "selftest ok" && ok "S findings.ts --selftest" || bad "S findings: $out"
 
   # A. sleep periods from a pmset log (the 2026-12-05 idle sleep on AC); off macOS live skips them
   printf '%s\n' "2026-12-05 14:00:00 +0000 Sleep               	Entering Sleep state due to 'Idle Sleep':TCPKeepAlive=active Using AC (Charge:100%) 61 secs" \
@@ -1291,11 +1314,16 @@ cmd_selftest(){
   [ "$fails" = 0 ] && echo "selftest ok" || { echo "selftest: $fails failed"; return 1; }
 }
 
+# A review report's findings filed by machine: bugs into their tickets' fix rounds, polish into POLISH.md (findings.ts).
+cmd_findings(){
+  [ $# = 2 ] && [ -d "$1" ] && [ -f "$2" ] || { echo "usage: grind.sh findings <feature-dir> <report>" >&2; return 1; }
+  node "$(dirname "$0")/findings.ts" "$1" "$2"; }
+
 # metrics reads the records where ledger_dir keeps them, so a run's old in-worktree ones are merged in first.
 # shortcut: --all <project> merges nothing, its feature dirs merge with their next state command.
 cmd_metrics(){ local a; for a in "$@"; do [ ! -d "$a" ] || ! is_feature "$a" || ledger_dir "$a" >/dev/null; done
   node "$(dirname "$0")/metrics.ts" "$@"; }
-usage(){ echo "usage: grind.sh {selftest|status <dir>|reread <dir>|metrics <dir>...|metrics --all <project>|live <dir>|finish <dir> [branch]|frontier <dir>|init <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|recheck --bg <log> <dir> <ticket-file>...|evidence <dir> <dest> <file>...|gate <dir> [<gate> <artifact|skip: why>]|repos <dir>|check <dir>}"; }
+usage(){ echo "usage: grind.sh {selftest|status <dir>|reread <dir>|metrics <dir>...|metrics --all <project>|live <dir>|finish <dir> [branch]|frontier <dir>|init <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|recheck --bg <log> <dir> <ticket-file>...|evidence <dir> <dest> <file>...|findings <dir> <report>|gate <dir> [<gate> <artifact|skip: why>]|repos <dir>|check <dir>}"; }
 
 # Read-only commands run as they are; any other cmd_<name> is a state command and goes through `logged`, so a command
 # added later is logged unless someone puts it here (the selftest checks the usage line against both).

@@ -60,24 +60,25 @@ Report shape (`wave-<n>.md`):
 
 - the splash list: each affected place, why, and which ticket's change reaches it;
 - per affected place: `pass` or `fail`, with what was retested;
-- findings, worst first: what is wrong, where, steps, evidence path, expected result, whether it is a regression from this wave or older, the journey that should have caught it (or none covers the path), and its severity:
+- findings, worst first, each under a heading ``### <n>. `bug` <title>`` or ``### <n>. `polish` <title>`` with a line `- Ticket: <NN>` (the ticket whose change caused it), then what is wrong, where, steps, evidence path, expected result, whether it is a regression from this wave or older, the journey that should have caught it (or none covers the path), and its severity:
   - `bug`: a feature does not work, a state gets stuck or is unreachable, the wrong screen or flow, data loss, a crash, content hidden or cut so the user cannot read or tap it, an acceptance criterion of the ticket fails, a perf budget is missed;
   - `polish`: everything else (an edge a few pixels off, a sliver, a line break, spacing, a corner peek);
-- out-of-scope defects seen on the way, kept apart from the wave's own findings.
+- out-of-scope defects seen on the way, kept apart from the wave's own findings as plain list items (a finding heading would file them).
 
 ## Orchestrator, after the report
 
 Findings never become new tickets.
+File them with `grind.sh findings <feature-dir> <report path>`: it appends each `bug` under a `## Fix round` of its ticket and each `polish` to POLISH.md, so a fix round never carries polish; then do the steps below for the bugs it filed.
 Record the review on the ledger before the next wave's tickets close: `grind.sh reviewed <feature-dir> "<## Wave heading>" <report path>` (a `skip` sizing records `"skip: <reason>"`); `grind.sh set ... done` refuses while a wave before the newest has none.
 
-- **`bug` on code this wave wrote: fix it inside this wave.** Append the defects under `## Fix round` in the original ticket, launch one implementer on that ticket (same brief, pointing at the fix round), merge, recheck its `tests` (`grind.sh recheck --fresh`), and stamp the new SHA in the ticket. The next wave waits for it.
+- **`bug` on code this wave wrote: fix it inside this wave.** `grind.sh findings` put the defects under `## Fix round` in the original ticket; launch one implementer on that ticket (same brief, pointing at the fix round), merge, recheck its `tests` (`grind.sh recheck --fresh`), and stamp the new SHA in the ticket. The next wave waits for it.
   Before writing the fix round's Expected, open the code that decides the defect and list every case it can take (each enum value or branch, for example every reason a call can reach no AI provider); Expected covers each case, or names those left as a question for the human.
   On a ticket with a corpus box (`corpus-gate.md`), the cases are the corpus: Expected asks the implementer to rerun the whole corpus comparison against the tip before the fix and list every verdict that changed, so a fix for the shapes the report names cannot break shapes it does not; when the same matcher comes back a second time, the fix round asks for a key recorded where the input is written instead of another parsing rule.
   A `bug` on a user path also asks, in the fix round, for the journey assertion that catches it, red on the old code first (`journeys.md` "When they disagree"): into the journey that missed it, or a new journey when the path is one `journeys.md` says gets one.
   When the defect is two places disagreeing on one value, write the fix round as the rule and its owner (`every place that shows <value> takes it from <owner>; the old copies go`), with the places found so far as examples, and read the implementer's `copies_left` before merging.
   Review the fix round once, limited to its diff. A `bug` still left after that one round sets the ticket `needs-human` with the defect in the file; never run a second fix round on your own. `polish` from that re-review goes to `POLISH.md`.
-- **`polish` on code this wave wrote: append it to `.scratch/<feature>/POLISH.md`** (one numbered entry per defect: ticket, what, steps, evidence path, expected). It runs once, as one ticket, in the final gates' fix wave (grind step 5.4).
-  When you create `POLISH.md`, end it with a `## Cleanup` section (the template below); the polish ticket is not done until every line of it is done or marked `kept: <reason>`.
+- **`polish` on code this wave wrote: `grind.sh findings` appended it to `.scratch/<feature>/POLISH.md`** (one numbered entry per defect). It runs once, as one ticket, in the final gates' fix wave (grind step 5.4).
+  A new `POLISH.md` ends with the `## Cleanup` section below; the polish ticket is not done until every line of it is done or marked `kept: <reason>`.
 - **An older defect seen on the way** follows the grind "Scope" rule: `needs-triage`, asked at the end of the run.
 - The final `POLISH.md` ticket is reviewed once; whatever is left is reported to the human, never refiled.
 

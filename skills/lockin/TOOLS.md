@@ -14,6 +14,7 @@ A new tool gets its line here in the same commit; `pack-check.ts` fails on a too
 - `~/.claude/skills/grind/status.ts` - fast ticket table, frontier, JSON and ETA of a feature dir (grind.sh calls it); keywords: tickets, status, eta.
 - `~/.claude/skills/grind/metrics.ts` - gate metrics per feature: fix rounds, rechecks, flaky lines, waves; keywords: grind metrics, fix rounds, flaky.
 - `~/.claude/skills/grind/links.ts` - checks Q: and T: references between DECISIONS.md and QUESTIONS.md records; keywords: links, decisions, questions, references.
+- `~/.claude/skills/grind/findings.ts` - files a review report (`grind.sh findings`): each bug into its ticket's fix round, each polish into POLISH.md; keywords: review, findings, fix round, polish.
 - `~/.claude/skills/grind/polish_routes.ts` - checks that a "-> POLISH N" route finds the POLISH.md item carrying it; keywords: polish, routes.
 - `~/.claude/skills/grind/subagents.ts` - pi subagent sessions of a parent with each child's last tool call; keywords: subagents, children, what is it doing.
 - `~/.claude/skills/genre/genre.sh` - loads a genre playbook (`show <name>`) and counts its uses; keywords: playbook, genre, usage count.
