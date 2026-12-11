@@ -22,7 +22,7 @@ Record what it can see; a number it cannot see is written `not visible`, never g
    When none is plainly production, ask the user once which one is, and write the answer at the top of the file; later runs read it from there and never ask again.
 3. **Services.**
    One section per service the project deploys, matched by its `namespace` and `container` labels (a `pod=~"<name>-.*"` pattern also matches other services sharing the prefix).
-   Its Labels line also names its deployment (or statefulset), its HPA (`kube_horizontalpodautoscaler_info{scaletargetref_name="<deployment>"}` gives the HPA's name, which may differ) and its traffic counter with that counter's selector.
+   Its Labels line also names its workload (deployment, statefulset or job), its HPA (`kube_horizontalpodautoscaler_info{cluster="<prod>", namespace="<namespace>", scaletargetref_name="<workload>"}` gives the HPA's name, which may differ) and its traffic counter with that counter's selector.
 4. **Queries.**
    Run the starter queries below over the last 30 days, adjusted to the metric and label names the datasource really has, and write each one you ran under `## Queries`.
    A 30-day subquery may time out; then take the max of shorter windows and say so beside the number.
@@ -37,7 +37,7 @@ Datasource: `<uid>`, found through dashboard "<title>"
 
 ## <service>
 
-Labels: `namespace="<namespace>", container="<container>"`, deployment `<deployment>`, HPA `<hpa>` (or `none`), traffic `<traffic>` (for example `<counter>{namespace="<namespace>", service="<service>"}`)
+Labels: `namespace="<namespace>", container="<container>"`, workload `<workload>`, HPA `<hpa>` (or `none`), traffic `<traffic>` (for example `<counter>{cluster="<prod>", namespace="<namespace>", service="<service>"}`, with `<counter>` and `<service>` filled in)
 
 | Item | Value | Of the limit | Query | Measured |
 | --- | --- | --- | --- | --- |
@@ -52,22 +52,23 @@ Labels: `namespace="<namespace>", container="<container>"`, deployment `<deploym
 
 ## Queries
 
-<each query you ran, under its name, with `<sel>`, `<dep>` and the prod cluster written out, and the Labels line's values as its only placeholders: `<namespace>`, `<container>`, `<deployment>`, `<hpa>` and `<traffic>`>
+<each query you ran, under its name, with `<sel>`, `<dep>` and the prod cluster written out, and the Labels line's values as its only placeholders: `<namespace>`, `<container>`, `<workload>`, `<hpa>` and `<traffic>`>
 ```
 
 ## Starter queries
 
-These use the generic kube-state-metrics and cAdvisor metric names; `<sel>` stands for `cluster="<prod>", namespace="<namespace>", container="<container>"`, and `<dep>` for `cluster="<prod>", namespace="<namespace>", deployment="<deployment>"`.
+These use the generic kube-state-metrics and cAdvisor metric names; `<sel>` stands for `cluster="<prod>", namespace="<namespace>", container="<container>"`, and `<dep>` for `cluster="<prod>", namespace="<namespace>"` plus `deployment="<workload>"`, or `statefulset="<workload>"` for a statefulset.
 
 - `cpu-req`, `cpu-limit`: `max(kube_pod_container_resource_requests{<sel>, resource="cpu"})`, and `kube_pod_container_resource_limits` likewise.
 - `ram-req`, `ram-limit`: the same two metrics with `resource="memory"`.
-- `hpa-min`, `hpa-max`: `kube_horizontalpodautoscaler_spec_min_replicas{cluster="<prod>", namespace="<namespace>", horizontalpodautoscaler="<hpa>"}` and `kube_horizontalpodautoscaler_spec_max_replicas` likewise; without an HPA, `kube_deployment_spec_replicas{<dep>}` for both.
+- `hpa-min`, `hpa-max`: `kube_horizontalpodautoscaler_spec_min_replicas{cluster="<prod>", namespace="<namespace>", horizontalpodautoscaler="<hpa>"}` and `kube_horizontalpodautoscaler_spec_max_replicas` likewise; without an HPA, `max(kube_deployment_spec_replicas{<dep>})` for both, `max(kube_statefulset_replicas{<dep>})` for a statefulset.
 - `cpu-peak`: `max_over_time(max(rate(container_cpu_usage_seconds_total{<sel>}[5m]))[30d:5m])`, in cores per pod.
 - `ram-peak`: `max_over_time(max(container_memory_working_set_bytes{<sel>})[30d:5m])`, per pod.
 - `oom-scraped`: `count(kube_pod_container_status_restarts_total{<sel>}) and count(last_over_time(kube_pod_container_status_last_terminated_reason{cluster="<prod>"}[30d]))`, run before `oom`.
   It returns a value when kube-state-metrics scrapes this service's containers and keeps the terminated-reason metric at all.
 - `oom`: `sum(max_over_time(kube_pod_container_status_last_terminated_reason{<sel>, reason="OOMKilled"}[30d]))`, the containers OOMKilled at least once in the window; it counts containers, not repeated kills of one, so write a non-zero count as `at least <n>`.
   The metric has a series only for a container that terminated, so a healthy service returns no series: write `0` when `oom-scraped` returned a value, and `not visible` only when it returned nothing.
-- `traffic-peak`: `max_over_time(sum(rate(<traffic>[5m]))[30d:5m])`, where `<traffic>` is the service's own request counter, or the ingress controller's for its host.
-- `traffic-per-pod`: `max_over_time((sum(rate(<traffic>[5m])) / clamp_min(sum(kube_deployment_status_replicas_available{<dep>}), 1))[30d:5m])`, the busiest 5 minutes of one pod's share: the traffic divided by the pods available at the same step (`kube_statefulset_status_replicas_available` with `statefulset=` for a statefulset).
+- `traffic-peak`: `max_over_time(sum(rate(<traffic>[5m]))[30d:5m])`, where `<traffic>` is the service's own request counter, or the ingress controller's for its host, with `cluster="<prod>"` in its selector.
+- `traffic-per-pod`: `max_over_time((sum(rate(<traffic>[5m])) / clamp_min(max(kube_deployment_status_replicas_available{<dep>}), 1))[30d:5m])`, the busiest 5 minutes of one pod's share: the traffic divided by the pods available at the same step (`kube_statefulset_status_replicas_available` for a statefulset).
   The Budget run in `~/.claude/skills/grind/references/perf-gate.md` loads one pod at twice this value.
+- A job has no replicas: `<dep>` ends in `job_name=~"<workload>(-[0-9]+)?"` (a cronjob's jobs carry a number), `<traffic>` counts the messages or rows it processes, the Replicas row is `max(kube_job_spec_parallelism{<dep>})`, and `traffic-per-pod` divides by `kube_job_status_active` instead.
