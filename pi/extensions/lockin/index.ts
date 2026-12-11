@@ -712,6 +712,13 @@ export default function (pi: ExtensionAPI) {
 			setEnabled(true, ctx);
 			state.pendingActivation = false;
 		}
+		// The user's words go verbatim to the REQUEST.md of the dir this session last named in a grind.sh command.
+		if (event.source !== "extension") {
+			try {
+				const request = await import(path.join(REPO_ROOT, "skills", "tactics", "scripts", "request.ts"));
+				request.append(ctx.sessionManager.getSessionId(), event.text);
+			} catch {} // a record that fails never blocks the prompt
+		}
 		// Only a prompt that starts a run: an extension's message or a steer into a running turn keeps the context.
 		if (event.source !== "extension" && !event.streamingBehavior) await compactIfCold(ctx);
 		return { action: "continue" } as const;

@@ -54,10 +54,11 @@ Do not build anything until the user confirms the shared understanding.
 ## Shared record
 
 Every task (lockin route, genre playbook, tactics session) keeps one record the user and every agent read.
-At the task's first message, create `.scratch/<slug>/` when missing (`~/.claude/skills/grind/grind.sh init .scratch/<slug>`) and its `REQUEST.md`.
+At the task's first message, run `~/.claude/skills/grind/grind.sh init .scratch/<slug>`.
 
-- `REQUEST.md` holds every message the user sends about the task, unedited, appended the moment it arrives under `## <YYYY-MM-DD>, message <n>` with each line quoted with `>`.
-  A file created later starts with the session's earlier messages.
+- `REQUEST.md` holds every message the user sends about the task, unedited, under `## <YYYY-MM-DD>, message <n>` with each line quoted with `>`.
+  It is kept by machine (`~/.claude/skills/tactics/scripts/request.ts`): `init`, like any `grind.sh` command naming the dir, starts it with the session's messages so far, and the prompt hooks (Claude Code, pi) append each later one.
+  Append by hand only a message missing from its tail.
   Your reading of a message never goes here.
 - A task that changes code gets `SYSTEM.md`: only the part of the system the task touches, written by the main agent before the first plan it shows the user (Gate 1 in lockin) or the first subagent it briefs.
   Read fresh code: `git fetch`, then `origin/<base branch>`.

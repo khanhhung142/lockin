@@ -145,6 +145,18 @@ test("lockin mode: no task just arms it; resume restores it; busy agent gets fol
 	assert.match(injected, /LOCKIN MODE ACTIVE/);
 });
 
+test("request record: a typed prompt goes verbatim to the bound dir's REQUEST.md, an extension's message does not", async () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lockin-req-"));
+	fs.mkdirSync(path.join(home, ".agents/lockin/requests"), { recursive: true });
+	fs.writeFileSync(path.join(home, ".agents/lockin/requests/req-1"), JSON.stringify({ dir, hidden: "" }));
+	const h = harness();
+	await h.handlers.input({ text: "make it blue", source: "interactive" }, h.ctx({ sessionId: "req-1" }));
+	await h.handlers.input({ text: "a reminder", source: "extension" }, h.ctx({ sessionId: "req-1" }));
+	const doc = fs.readFileSync(path.join(dir, "REQUEST.md"), "utf8");
+	assert.match(doc, /, message 1\n\n> make it blue\n$/);
+	fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("cold compaction: a typed prompt after the cache expired compacts a 100k+ context first, and never blocks the prompt", async () => {
 	const h = harness();
 	const old = new Date(Date.now() - 40 * 60_000).toISOString();

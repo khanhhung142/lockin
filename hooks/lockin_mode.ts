@@ -7,11 +7,15 @@
  *
  * Modes:
  *   --claude    stdin = UserPromptSubmit JSON {"session_id", "prompt", ...}
+ *
+ * Every prompt, lockin on or off, also goes verbatim to the REQUEST.md of the dir this session last named in a grind.sh
+ * command (skills/tactics/scripts/request.ts).
  *   --selftest  run the asserts below
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { append } from "../skills/tactics/scripts/request.ts";
 
 const STATE = join(homedir(), ".agents", "lockin", "state");
 const SKILL = "~/.claude/skills/lockin/SKILL.md";
@@ -50,6 +54,7 @@ function main(): number {
 			writeFileSync(flag, "");
 		} else rmSync(flag);
 	}
+	append(String(data.session_id), String(data.prompt ?? ""));
 	if (text) console.log(text);
 	return 0;
 }

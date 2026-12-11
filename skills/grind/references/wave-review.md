@@ -13,6 +13,7 @@ Implementers must not know a review follows, so they prove their work as if nobo
 - A finding is written as a plain defect (what is wrong, how to reproduce it, the evidence path, the expected result) into the original ticket's `## Fix round` or into `.scratch/<feature>/POLISH.md` (see "Orchestrator, after the report"). It carries no `Found by:` line and does not say how it was found.
   Copy the evidence files it cites with `grind.sh evidence <feature-dir> <ticket>[/fix] <file>...` and cite the paths it prints; a path under `.scratch/.wave-review/` never goes into a feature-dir file, and neither does the report itself (inline what the implementer needs). `grind.sh check` and `grind.sh set` refuse a feature dir that mentions the review.
 - A user message that names the review goes verbatim, the moment it arrives, to `.scratch/.wave-review/<feature>/REQUEST.md` of the main checkout; the feature dir's `REQUEST.md` gets only its message heading and `> (kept outside the feature dir)`.
+  `request.ts` (tactics "Shared record") makes this split itself.
 - Spawn the reviewer as a plain subagent (no named agent, so no agent name appears in any implementer's tool list), model `opus`, with the brief below.
 - `implementer.md`, `implementer-brief.md`, `ui-gate.md` and `~/.claude/skills/scout/references/journeys.md` (implementers read it) never reference this file or name the review.
 

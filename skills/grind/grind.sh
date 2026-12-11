@@ -754,6 +754,11 @@ logged(){ # <command> <args...>: run cmd_<command>, stderr shown as it comes and
       "$(field "$(head -1 "$e")")" "$(field "$(session_id)")" >> "$f"
       register "$f"; } 2>/dev/null || true
   fi
+  # The session's REQUEST.md follows the dir it works in (tactics "Shared record"); init names a dir only once it exists.
+  [ -n "$fd" ] || { [ "$c" = init ] && [ -d "$a" ] && fd=$a; } || true
+  if [ -n "$fd" ] && [ -d "$fd" ]; then local s; s=$(session_id)
+    [ -z "$s" ] || node "$(dirname "$0")/../tactics/scripts/request.ts" bind "$s" "$fd" "$(dirname "$(events_of "$fd")")" >/dev/null 2>&1 || true
+  fi
   [ "$e" = /dev/null ] || rm -f "$e"
   return "$code"
 }
@@ -766,6 +771,7 @@ cmd_selftest(){
   self="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; t=$(cd "$(mktemp -d)" && pwd -P)
   export GRIND_TEST_GUARD; GRIND_TEST_GUARD=$(dirname "$self")/../../hooks/test_guard.ts  # the repo's guard, not the installed one
   export GRIND_EVENT_LOGS=$t/event-logs.txt  # the Event log registry: never the real home's
+  export REQUEST_HOME=$t  # request.ts bindings and transcripts: never the real home's
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   # A recheck log of this output must pass the feature dir check (leaks above): print the hidden ledger dir by role, not by name.
   unleak(){ sed -E "s/[.]?[Ww][Aa][Vv][Ee][- ]?[Rr][Ee][Vv][Ii][Ee][Ww]/the ledger dir/g"; }
@@ -855,6 +861,10 @@ cmd_selftest(){
   # Perf: required needs its ## Perf section before done
   printf '**Perf:** required - hot path\n' >> "$st"; "$self" tick "$st" 1 selftest >/dev/null
   out=$("$self" set "$st" done 2>&1); has "no ## Perf section" && ok "H set done refuses a Perf: required ticket with no ## Perf section" || bad "H perf section: $out"
+  # init binds the session to the dir, so the prompt hooks append the user's messages to its REQUEST.md
+  env -u CLAUDE_CODE_SESSION_ID PI_SESSION_ID=sess-rq "$self" init "$t/rq/.scratch/feat" >/dev/null 2>&1
+  grep -qF "\"dir\":\"$t/rq/.scratch/feat\"" "$t/.agents/lockin/requests/sess-rq" 2>/dev/null \
+    && ok "H init binds the session to the dir" || bad "H request binding: $(cat "$t/.agents/lockin/requests/sess-rq" 2>&1)"
   printf '\n## Perf\n\n1. Metric: x\n' >> "$st"; out=$("$self" set "$st" done 2>&1); ! has "no ## Perf section" && ok "H a ## Perf section passes that check" || bad "H perf section kept: $out"
   printf '1\tran it\n' > "$fd/evidence/03/acceptance.tsv"; "$self" tick "$tk" --from-evidence >/dev/null
   printf '1\tran it\n2\tsaw it\n' > "$fd/evidence/03/acceptance.tsv"; out=$("$self" tick "$tk" --from-evidence 2>&1)
