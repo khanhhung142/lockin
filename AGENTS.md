@@ -37,6 +37,13 @@ Hooks stop the most expensive mistakes mechanically instead of trusting prose: w
   Because everything is a symlink, an edit here is live in the next agent session; only adding, renaming or removing a file needs `./install.sh` again.
 - Skills reference each other by the installed path, `~/.claude/skills/<name>/...`, never by this repo's path.
 
+## Critical flows
+
+A broken one silently stops protecting every session, so a change to it runs the Solution step as critical.
+
+- The guard hooks (`hooks/*.ts`) and their shared module `hooks/overrides.ts`.
+- `install.sh` with `wire-hooks.ts`, which link and wire those hooks.
+
 ## Skill names
 
 The names follow a "locked in" sports and gaming theme.
