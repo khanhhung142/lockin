@@ -89,7 +89,14 @@ Run `grind.sh live <feature-dir>` first; when it prints `OVERLOADED` (other sess
 For each ticket in the current frontier, run `grind.sh set <ticket> in-progress` (the Event log times the ticket from there), then launch an **implementer subagent** (`subagent_type: implementer`, parallel across the wave), or an arena for `Mode: arena` tickets.
 The agent definition holds the stable rules; `references/implementer-brief.md` is the per-ticket brief, pointers only; it names the ticket's gate (UI: `references/ui-gate.md`, `Perf: required`: `references/perf-gate.md`, `Corpus: required`: `references/corpus-gate.md`).
 
-When an implementer returns `done`, merge its worktree commit into the integration branch of that ticket's repo (a `blocked` result, `deviation` included, is never merged; its worktree stays), then recheck before anything else: `grind.sh recheck <ticket> <integration worktree>`, which runs every line of the implementer's `evidence/<NN>/tests.sh` as written (several merged tickets at once: `grind.sh recheck --bg <log> <integration worktree> <ticket>...` in the background, then `~/.agents/bin/waitfor.sh --log <log> --until 'RECHECK DONE' --timeout <s>`; never a runner script or polling loop of your own) (journeys stay out: they run once, at step 5.7, and `recheck` skips a `journeys.sh` command); when it lacks the repo's typecheck or lint of the touched packages, append that line to `tests.sh` first, and never copy its commands into a script of your own (a retyped command dropped an `ANDROID_HOME=` prefix and reported a false red), with `VERIFY_<REPO>_DIR` of every other repo exported to its integration worktree for the whole run (recheck sets the ticket's own repo, and refuses a command that sets one). On a fail, rerun the whole recheck once (reruns append to the log, and `set done` refuses a last run that dropped a command); red again means the report was wrong: undo the merge (`git reset --hard ORIG_HEAD`), put the command and the log's tail under `## Fix round` in the ticket, and relaunch the implementer on its worktree. Green on the second run only is a flake: one line in `FLAKY.md`, a flaky journey also gets the ticket `~/.claude/skills/scout/references/journeys.md` asks for, and the ticket goes on. After a fix round, `recheck --fresh` starts the log over. Then tick the boxes it proved with `grind.sh tick <ticket> --from-evidence`, set its ticket `Status: done`, and record the SHA in the ticket file. Read the merge commit's SHA only after the merge has committed; a conflicted merge is resolved and committed first. A merge conflict or a `blocked` result flips the ticket to `Status: needs-human` with the reason, except a `blocked` with `deviation`, which you review first ("Deviation" below) - do not silently default past it; whoever resolves a conflict follows the `resolving-merge-conflicts` skill. An implementer that died without its return (a network drop, a killed session: the subagent reports an error or abort, not `blocked`) is resumed, not escalated: commit whatever its worktree still holds as `wip <ticket>: snapshot after implementer died`, then launch a fresh implementer on that worktree with `Resume in worktree <path>: a previous implementer died; continue from its wip commits.`
+When an implementer returns `done`, merge its worktree commit into the integration branch (of that ticket's repo), then recheck before anything else: `grind.sh recheck <ticket> <integration worktree>`, which runs every line of the implementer's `evidence/<NN>/tests.sh` as written (several merged tickets at once: `grind.sh recheck --bg <log> <integration worktree> <ticket>...` in the background, then `~/.agents/bin/waitfor.sh --log <log> --until 'RECHECK DONE' --timeout <s>`; never a runner script or polling loop of your own) (journeys stay out: they run once, at step 5.7, and `recheck` skips a `journeys.sh` command); when it lacks the repo's typecheck or lint of the touched packages, append that line to `tests.sh` first, and never copy its commands into a script of your own (a retyped command dropped an `ANDROID_HOME=` prefix and reported a false red), with `VERIFY_<REPO>_DIR` of every other repo exported to its integration worktree for the whole run (recheck sets the ticket's own repo, and refuses a command that sets one).
+On a fail, rerun the whole recheck once (reruns append to the log, and `set done` refuses a last run that dropped a command); red again means the report was wrong: undo the merge (`git reset --hard ORIG_HEAD`), put the command and the log's tail under `## Fix round` in the ticket, and relaunch the implementer on its worktree.
+Green on the second run only is a flake: one line in `FLAKY.md`, a flaky journey also gets the ticket `~/.claude/skills/scout/references/journeys.md` asks for, and the ticket goes on.
+After a fix round, `recheck --fresh` starts the log over.
+Then tick the boxes it proved with `grind.sh tick <ticket> --from-evidence`, set its ticket `Status: done`, and record the SHA in the ticket file.
+Read the merge commit's SHA only after the merge has committed; a conflicted merge is resolved and committed first.
+A merge conflict or a `blocked` result flips the ticket to `Status: needs-human` with the reason, except a `deviation` ("Deviation" below) - do not silently default past it; whoever resolves a conflict follows the `resolving-merge-conflicts` skill.
+An implementer that died without its return (a network drop, a killed session: the subagent reports an error or abort, not `blocked`) is resumed, not escalated: commit whatever its worktree still holds as `wip <ticket>: snapshot after implementer died`, then launch a fresh implementer on that worktree with `Resume in worktree <path>: a previous implementer died; continue from its wip commits.`
 
 **Merges from outside the run** (the MR target synced in, a hotfix another session pushed) bring commits no ticket built, so no recheck or review has seen them.
 File each such merge as a ticket (`grind.sh new <feature-dir> sync-version-v1-3`, the branch in dashes) listing its commits, recheck the repo's lint, typecheck and the tests those commits touch, and count it in the current wave like any ticket.
@@ -106,7 +113,7 @@ A commit among them that changes security policy (where a token or secret lives,
 Split every open question into one of two kinds:
 
 - **Business**: anything that changes what a user or customer sees, does, or pays, or what the domain means. Scope, product behaviour, UX/IA choices, pricing and money rules, data meaning, permissions and security policy, accepting a perf/SLA budget miss, dropping or deferring a requirement. **Always ask the human. Never default a business question.**
-- **Technical**: how to build it, except departing from an approved `SOLUTION.md`, which follows "Deviation" below.
+- **Technical**: how to build it, except departing from an approved `SOLUTION.md` ("Deviation" below).
   Library, structure, naming, query shape, test strategy, refactor, a perf fix that keeps the budget.
   **Decide it yourself**, append one line to `.scratch/<feature>/DECISIONS.md` (`- T:<feature>#<NN> - question - decision - why`, see "Link IDs" below), and keep going.
   The human reads DECISIONS.md at the end and can reverse anything there.
@@ -122,26 +129,15 @@ When a business question comes up, it blocks **only its own ticket**: set that t
 
 Ask without waiting: launch the next wave first, then ask, or ask in the message that reports the wave. A blocking question tool (pi `questionnaire`, which returns "no answer" after `timeoutMinutes`, default 10) is only for a question that blocks every ready ticket; on a timeout, keep going and ask again when the turn ends.
 
-### Deviation (an implementer would depart from an approved SOLUTION.md)
+### Deviation (departing from an approved SOLUTION.md)
 
-A `blocked` result with `deviation` is the one `blocked` result that does not flip its ticket to `needs-human` at once.
-The implementer built nothing of the other way and gave its reason; check that reason against `SOLUTION.md`, `SYSTEM.md` and the code it cites before the user hears of it:
+A `deviation` is the one `blocked` result that does not flip its ticket to `needs-human` at once: check its reason against `SOLUTION.md` and the code it cites first.
 
-- **The reason does not hold** (it misreads the solution or the code, or rests on a claim you checked and found wrong): relaunch the implementer on its worktree with `Follow SOLUTION.md: <why the reason fails>. A deviation may come back only with new evidence.`, and log `- T:<feature>#<NN> - deviation refused - <its reason> - <why it fails>` to DECISIONS.md.
-- **The reason is reasonable** (a sound other way, even when the approved solution still works), **or evidence shows the approved solution cannot work**, **or it is any `deviation` after a refusal (yours or the user's)** (a refusal is never repeated): set the ticket `Status: needs-human` and write a `## Deviation` section in its file with six parts:
-  1. the approved solution (the `SOLUTION.md` lines concerned);
-  2. what the implementer hit, with its evidence;
-  3. the change it proposes;
-  4. your assessment of its reason, quoting any earlier refusal wherever it is recorded (DECISIONS.md or the user's answer);
-  5. the tickets it affects, those `done` or running included, with what else changes;
-  6. your recommendation.
-
-  Set each affected ticket not `done` and not running `Status: needs-human` with `waits on the deviation in T:<feature>#<NN>`, keeping any reason it already has, so `grind.sh frontier` does not launch it; a running one is treated as `done` when it returns.
-  Then ask the user as for a business question ("Questions" above); every other ticket keeps running.
-
-When the user accepts the deviation, rewrite the `SOLUTION.md` lines concerned before relaunching that ticket or any affected one, with the answer's `Q:<feature>#<n>` and the date beside them, so later implementers and code-review build and check against the new way.
-Affected tickets already `done` get a fix round when the new way changes them.
-When the user keeps the approved way, relaunch the ticket on its worktree with the answer's `Q:<feature>#<n>` and `A deviation may come back only with new evidence.`, and drop the `waits on` line from each affected ticket: back to `ready-for-agent`, or the `needs-human` reason it kept.
+- **The reason does not hold**: log `- T:<feature>#<NN> - deviation refused - <its reason> - <why it fails>` to DECISIONS.md, and relaunch the implementer with `Follow SOLUTION.md: <why>. A deviation may come back only with new evidence.`
+- **It holds, or it is any `deviation` after a refusal (yours or the user's)**: set the ticket `needs-human` and ask the user as for a business question, with a `## Deviation` section in its file holding six parts: the approved solution, what the implementer hit with its evidence, the change it proposes, your assessment (quoting any earlier refusal), the tickets it affects (`done` and running ones included), and your recommendation.
+  Set each affected ticket not `done` and not running `needs-human` with `waits on the deviation in T:<feature>#<NN> (was <status>)`; a running one is treated as `done` when it returns.
+- **The user accepts**: rewrite the `SOLUTION.md` lines concerned, with the answer's `Q:<feature>#<n>` and date, before relaunching that ticket or any affected one; an affected `done` ticket the new way changes gets a fix round.
+- **The user keeps the approved way**: relaunch the ticket with the answer's `Q:<feature>#<n>` and `A deviation may come back only with new evidence.`, and restore each affected ticket to the status its `waits on` line names.
 
 ### Link IDs
 
@@ -194,7 +190,9 @@ Each step ends with its `grind.sh gate <feature-dir> <gate> <artifact>`, the art
 The script refuses a gate out of order and `finish` refuses while one is missing, so run `grind.sh gate <feature-dir>` first when resuming.
 A run started before `grind.sh gate` existed records each final step it already ran, in order, with that step's existing artifact, or `"skip: <reason>"` when the step left none.
 
-1. Call the `code-review` skill on the integration branch (standards + spec, judgement only, plus the specialist seats you pick as its step 4b says). In parallel, run **spar** per `references/spar.md`: adversaries on different models try to break the branch, and only findings a rerun command proves survive; their repro commands are tests, curl or scripts, never `journeys.sh`.
+1. Call the `code-review` skill on the integration branch (standards + spec, judgement only, plus the specialist seats its step 4b picks).
+   Append each specialist `polish` to `POLISH.md` in the polish entry shape of `references/wave-review.md`, creating the file with its `## Cleanup` section.
+   In parallel, run **spar** per `references/spar.md`: adversaries on different models try to break the branch, and only findings a rerun command proves survive; their repro commands are tests, curl or scripts, never `journeys.sh`.
    Then `grind.sh gate <feature-dir> review <the review and spar report>`.
 2. Run the **spec-coverage reconciliation** in `references/spec-coverage.md`: an independent `spec-auditor` subagent re-reads the whole spec (and the source PRD/mocks if referenced) and maps every requirement to a done ticket or shipped code, listing anything with no home.
    Then `grind.sh gate <feature-dir> coverage <the auditor's report>`.

@@ -4,7 +4,7 @@ Adversaries on different models try to break the integration branch.
 A finding survives only when a command proves it.
 In grind it runs in final-gate step 1, beside `code-review`.
 
-`code-review` still runs too: it judges the diff against coding standards and the spec, which needs no repro.
+`code-review` still runs too: it judges the diff against coding standards and the spec, with the specialist seats of its step 4b, none of which needs a repro.
 Spar covers what a same-model reading misses: behaviour that is wrong at runtime.
 
 ## Frame
