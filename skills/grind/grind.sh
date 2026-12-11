@@ -154,7 +154,7 @@ bad_links(){ [ -f "$1/$LINK_MARKER" ] || return 0; checker_report "$(dirname "$0
 has_tickets(){ ls "$(issues_dir "$1")" 2>/dev/null | grep -qE '^[0-9]+-.*\.md$'; }
 opt_in(){ [ ! -e "$1/$LINK_MARKER" ] && node "$(dirname "$0")/links.ts" "$1" >/dev/null 2>&1 || return 0
   echo 'Link IDs on: DECISIONS.md lines start with T:<feature>#<NN>, citations use Q:<feature>#<n>; grind.sh check enforces them.' > "$1/$LINK_MARKER"; }
-LINKS_FIX='Start each top-level DECISIONS.md bullet with its ticket'"'"'s Link ID ("- T:<feature>#<NN> - <question> - <decision> - <why>"), cite an answer as Q:<feature>#<n> and a ticket as T:<feature>#<NN>; a commit sha or a session id may follow.'
+LINKS_FIX='Start each top-level DECISIONS.md bullet with its ticket'"'"'s Link ID ("- T:<feature>#<NN> - <question> - <decision> - <why>", T:<feature>#00 before any ticket exists), cite an answer as Q:<feature>#<n> and a ticket as T:<feature>#<NN>; a commit sha or a session id may follow.'
 # Reversal: a QUESTIONS.md answer carrying `reverses Q:<feature>#<n>` (any case, optional colon or brackets) lists the
 # Link ID of every record `precedent.ts deps` reports for that question, so no record that relied on the old answer is
 # forgotten. Opted-in dirs only, as for Link IDs: a dir without the marker passes check as before. Node starts only for
@@ -1112,6 +1112,15 @@ cmd_selftest(){
       [ -s "$pd/.link-ids" ] && has "Q:pay-$how#1 reverses Q:billing#2 but does not list T:billing#03" && has "DECISIONS.md:1: does not start with its ticket's Link ID" \
         && ok "L $how: a dir whose records start before its first ticket is opted in, and check fails what it must" || bad "L $how: $out"; }
   done
+  # T:<feature>#00 logs a decision made before any ticket exists (tactics, the Solution step); a real number needs its ticket file.
+  local pre=$t/tac-init/.scratch/pre; "$self" init "$pre" >/dev/null 2>&1
+  printf -- '- T:pre#00 - council or arena - council - designs compare before code\n' > "$pre/DECISIONS.md"
+  out=$(HOME=$t "$self" check "$pre" 2>&1) && [ -s "$pre/.link-ids" ] && [ ! -d "$pre/issues" ] \
+    && ok "L check passes a T:<feature>#00 decision in an opted-in dir without any ticket file" || bad "L #00: $out"
+  printf -- '- T:pre#01 - cache - in memory - fast\n' >> "$pre/DECISIONS.md"
+  out=$(HOME=$t "$self" check "$pre" 2>&1) && bad "L T:pre#01 without its ticket file must fail check" || {
+    has "DECISIONS.md:2: no ticket 01 in pre, expected the T: ID of a ticket file here" && [ "$(grep -c '^DECISIONS\.md:' <<< "$out")" = 1 ] \
+      && ok "L check still fails T:<feature>#01 without its ticket file, with the same message" || bad "L #01: $out"; }
   printf '%s\n' '# Decisions' '' '- T:feat#01 - cache - in memory - the 10 ms gate (Q:feat#2, Q:billing#14) commit 1a2b3c4 session 0199abcd-1234' \
     '  Each sentence on its own line, see https://wiki.test/T:Cache?q=Q:x and Q:feat#2.' 'A lazy continuation sentence, http://x.test/a/T:b.' \
     '  - a nested bullet: the old note, as T:feat#02' '  | T:feat#01 | 3x |' '| Shape | Ratio |' '| --- | --- |' '| T:feat#01 | 3x |' \
