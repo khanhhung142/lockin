@@ -65,4 +65,4 @@ These use the generic kube-state-metrics and cAdvisor metric names; `<sel>` stan
 - `oom`: `sum(max_over_time(kube_pod_container_status_last_terminated_reason{<sel>, reason="OOMKilled"}[30d]))`, the containers OOMKilled at least once in the window; it counts containers, not repeated kills of one, so write a non-zero count as `at least <n>`.
 - `traffic-peak`: the service's own request counter, or the ingress controller's for its host, as `max_over_time(sum(rate(<counter>{...}[5m]))[30d:5m])`.
 - `replicas-at-peak`: `kube_deployment_status_replicas_available{cluster="<prod>", namespace="<namespace>", deployment="<deployment>"}` evaluated at the time of the traffic peak.
-  One pod's share of the peak is the peak divided by this count; the load run in `~/.claude/skills/grind/references/perf-gate.md` uses twice that share.
+  One pod's share of the peak is the peak divided by this count; the Budget run in `~/.claude/skills/grind/references/perf-gate.md` uses twice that share.
