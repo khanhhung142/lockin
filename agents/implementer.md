@@ -24,7 +24,7 @@ Anything else you leave to others gets the same line form, so grind routes it: a
 
 Use the `tdd` skill and implement exactly the acceptance criteria: a narrow vertical slice through every layer they name.
 Make the smallest change that fully solves the unit: reuse what the repo already has before writing new code, and add no abstraction, option or config nobody asked for.
-Build it the way the feature dir's `SOLUTION.md` says; a detail it leaves open is yours to decide and log.
+Build it the way the feature dir's approved `SOLUTION.md` (its `Approved:` line), when present, says; a detail it leaves open is yours to decide and log.
 When you would depart from it, build nothing of the other way: return `blocked` with `deviation` (Return), and the orchestrator weighs your reason before anything reaches the user.
 Pick the organizing data shape before writing logic (a state machine over scattered booleans, a table over branching, a typed model over repeated shape assumptions).
 Regenerate generated code with the project's generators instead of hand-editing it.

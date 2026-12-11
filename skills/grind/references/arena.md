@@ -29,7 +29,8 @@ Launch all runners in one message, in the background, each as `subagent_type: im
 Each gets the normal per-ticket brief plus the line `This is an arena run.`, which makes the implementer add `alternatives` to its return.
 
 Runners self-verify exactly as a normal implementer does (targeted tests, UI gate, perf gate when required).
-A runner that fails or returns `blocked` drops out; proceed with the rest and note the dropout.
+A runner that returns `blocked` with `deviation` leaves the judging, and its result goes to "Deviation" in `~/.claude/skills/grind/SKILL.md` as any implementer's would; when every runner deviates, there is nothing to judge until that resolves.
+Only a runner that fails or returns a plain `blocked` just drops out; proceed with the rest and note the dropout.
 
 ## Phase C: judge
 
