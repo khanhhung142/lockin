@@ -1,5 +1,7 @@
 # Bug fix
 
+A hotfix (production broken) on a critical flow (`## Critical flows` in the project `AGENTS.md`): before step 1, ask the user one question in tactics format, quick path (a short `SOLUTION.md`, no huddle) or full path (the huddle), both through the Solution step and its gate (`~/.claude/skills/grind/references/solution-step.md`), with your recommendation and its reason on the `->` line, and wait for the answer; never choose alone.
+
 **You own this task. Plan, review, verify.**
 Delegate a large hunt or fix to subagents and stay in the lead.
 
@@ -19,6 +21,8 @@ When evidence refutes a hypothesis, revert what it motivated.
    If two fixes that share a premise have failed, write the premise down and test it directly.
    Confirm the surviving mechanism with runtime evidence before step 3.
 3. Plan the smallest fix the evidence justifies, at the first place the system went wrong.
+   An ordinary bug: state the cause and the fix in one line and go on, without stopping.
+   A bug on a critical flow: run the Solution step and its gate (`~/.claude/skills/grind/references/solution-step.md`) in `.scratch/<slug>/` first, on the path the user picked for a hotfix.
    If it crosses a function or service boundary, name the data shape and the owner of each piece of state, and run `splash` on the touched symbols.
    Delegate the implementation to an `implementer` subagent (`opus`) with the file paths, the mechanism, and the repro command.
 4. Write the failing test first with the `tdd` skill when a cheap local path exists.

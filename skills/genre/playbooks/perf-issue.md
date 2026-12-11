@@ -19,6 +19,8 @@ Tie every fix to a measurement; never read source instead of measuring.
    7. Do it cheaper.
 
    When an earlier mantra meets the target, stop.
+
+   Before changing code, run the Solution step and its gate (`~/.claude/skills/grind/references/solution-step.md`) in `.scratch/<slug>/` on the fix you will try; skip it when that dir's `SOLUTION.md` already holds `Approved: yes`.
 4. Fix one hypothesis at a time and rerun the probe after each.
    Revert any change that does not move the number past noise.
    Delegate implementation to an `implementer` subagent (`opus`, `Perf: required`) with the probe command and the fail line, then review the diff.
