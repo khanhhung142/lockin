@@ -18,7 +18,9 @@ If not, tell the user to run `/warmup`.
 Work from whatever is already in the conversation context.
 If the user passes a reference (a spec path, an issue number or URL) as an argument, fetch it and read its full body and comments.
 Read the feature dir's `REQUEST.md` (the user's words), `SYSTEM.md` (the touched system) and `SOLUTION.md` (the approved how, read only once it holds `Approved: yes`), each when present.
-Each ticket takes its how from `SOLUTION.md` once it holds `Approved: yes`, and never designs it anew; a draft binds nothing, so finish its Solution gate (`~/.claude/skills/grind/references/solution-step.md`) first; a detail it leaves open stays with the implementer.
+Each ticket takes its how from `SOLUTION.md` once it holds `Approved: yes`, and never designs it anew.
+A draft binds nothing, so finish its Solution gate (`~/.claude/skills/grind/references/solution-step.md`) first.
+A detail the approved `SOLUTION.md` leaves open stays with the implementer.
 
 ### 2. Explore the codebase (optional)
 
