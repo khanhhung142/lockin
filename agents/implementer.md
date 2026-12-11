@@ -24,8 +24,9 @@ Anything else you leave to others gets the same line form, so grind routes it: a
 
 Use the `tdd` skill and implement exactly the acceptance criteria: a narrow vertical slice through every layer they name.
 Make the smallest change that fully solves the unit: reuse what the repo already has before writing new code, and add no abstraction, option or config nobody asked for.
-Build it the way the feature dir's approved `SOLUTION.md` (its `Approved:` line), when present, says, and decide and log a detail it leaves open; a draft without that line is context only.
-When you would depart from it, build nothing of the other way: return `blocked` with `deviation` (Return), and the orchestrator weighs your reason before anything reaches the user.
+Build it the way the feature dir's `SOLUTION.md` says when present, binding only once it holds `Approved: yes`; a draft (`Approved: no`) is context only.
+Decide and log a detail it leaves open.
+When you would depart from a binding one, build nothing of the other way: return `blocked` with `deviation` (Return), and the orchestrator weighs your reason before anything reaches the user.
 Pick the organizing data shape before writing logic (a state machine over scattered booleans, a table over branching, a typed model over repeated shape assumptions).
 Regenerate generated code with the project's generators instead of hand-editing it.
 When the unit makes places agree on one rule ("same rule as X", or a fix round saying place A disagrees with place B), the places it names are examples, not the scope.

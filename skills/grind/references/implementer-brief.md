@@ -10,7 +10,7 @@ The brief carries only what changes per ticket:
 
 > Ticket `<NN>`: `<ticket path>`. Spec: `<spec path>`.
 > Repo: `<project>/<repo>` (worktree at `<project>/.worktrees/<repo>/<feature>-<NN>-<slug>`). Integration branch: `<branch>`. Feature dir: `.scratch/<feature>/`.
-> Read first, each when present: `.scratch/<feature>/REQUEST.md` (the user's words), `SYSTEM.md` (the touched system), `SOLUTION.md` (the how, binding only with its `Approved:` line; a draft is context only).
+> Read first, each when present: `.scratch/<feature>/REQUEST.md` (the user's words), `SYSTEM.md` (the touched system), `SOLUTION.md` (the how, binding only once it holds `Approved: yes`; a draft (`Approved: no`) is context only).
 > `<Perf: required | Perf: n/a - reason>`. `<Corpus: required (the real input) | Corpus: n/a - reason>`. UI: `<yes | no>`.
 > Optional, only when they apply: `This is an arena run.` / `Graft in worktree <path>: port <item> from <candidate>, because <why>.` / `Resume in worktree <path>: a previous implementer died; continue from its wip commits.` / `Fix ticket: turn <repro command> green.`
 
