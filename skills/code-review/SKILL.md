@@ -1,16 +1,16 @@
 ---
 name: code-review
-description: "Review the changes since a fixed point (commit, branch, tag, or merge-base) along two axes: Standards (does the code follow this repo's documented coding standards?) and Spec (does the code match what the originating issue/spec asked for?). Runs both reviews in parallel sub-agents and reports them side by side. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to \"review since X\"."
+description: "Review the changes since a fixed point (commit, branch, tag, or merge-base) along two axes: Standards (does the code follow this repo's documented coding standards?) and Spec (does the code match what the originating issue/spec asked for?), plus up to four specialist reviewers picked from the diff. Runs every review in parallel sub-agents and reports them side by side. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to \"review since X\"."
 ---
 
 # Code review
 
-Two-axis review of the diff between `HEAD` and a fixed point the user supplies:
+Two-axis review, plus specialist seats (step 4b), of the diff between `HEAD` and a fixed point the user supplies:
 
 - **Standards**: does the code conform to this repo's documented coding standards?
 - **Spec**: does the code faithfully implement the originating issue / spec?
 
-Both axes run as **parallel sub-agents** so they don't pollute each other's context, then this skill aggregates their findings.
+Every review runs as a **parallel sub-agent** so they don't pollute each other's context, then this skill aggregates their findings.
 
 The issue tracker should have been provided to you.
 If not, tell the user to run `/warmup`.
@@ -79,9 +79,11 @@ Each smell reads _what it is_ → _how to fix_; match it against the diff:
 - **Refused Bequest**: a subclass or implementer that ignores or overrides most of what it inherits.
   → drop the inheritance, use composition.
 
-### 4. Spawn both sub-agents in parallel
+### 4. Spawn every reviewer in parallel
 
-Issue both sub-agent calls together, in the foreground, and aggregate the reports they return.
+Issue the Standards, Spec and specialist calls (4b) together, in the foreground, and aggregate the reports they return.
+
+When the spec found in step 2 sits in a `.scratch/` dir, every prompt also carries the paths of that dir's `REQUEST.md`, `SYSTEM.md` and `SOLUTION.md`, each when present (which `SOLUTION.md` binds: `~/.claude/skills/grind/references/solution-step.md`, "After the gate").
 
 **Standards sub-agent prompt** should include:
 
@@ -104,12 +106,31 @@ Issue both sub-agent calls together, in the foreground, and aggregate the report
 
 If the spec is missing, skip the Spec sub-agent and note this in the final report.
 
+### 4b. Seat the specialists
+
+Seat **simplicity** always, plus up to three more the diff calls for, one per lens:
+
+- **simplicity**: code, abstraction, options or files the change does not need;
+- **security**: auth, permissions, secrets, outside input, queries or file paths;
+- **edge cases**: states, limits, time, concurrency or retries;
+- **UX**: what a user sees or does;
+- **perf**: a request path, a loop over data, a query, a cache or a prod-traffic job;
+- **money**: prices, billing, quotas or payments.
+
+Each specialist is a sub-agent on `opus`, read-only, briefed with pointers only: the diff command and commit list, the paths from step 4, its lens line, and:
+
+> Review the diff through your lens only.
+> For each finding give the file and hunk, what goes wrong, the evidence (a quoted line, or a command and its output), and its class: `bug` when the change does not do what `REQUEST.md` or `SOLUTION.md` says, loses or exposes data, crashes, opens a hole or misses a budget; `polish` otherwise.
+> Under 300 words.
+
 ### 5. Aggregate
 
-Present the two reports under `## Standards` and `## Spec` headings, verbatim or lightly cleaned.
-Do **not** merge or rerank findings, because the two axes are deliberately separate (see _Why two axes_).
+Present the two reports under `## Standards` and `## Spec` headings, then one `## <Lens>` heading per specialist (`## Simplicity` first), verbatim or lightly cleaned.
+Do **not** merge or rerank findings, because the axes and lenses are deliberately separate (see _Why two axes_).
 
-End with a one-line summary: total findings per axis, and the worst issue _within each axis_ (if any).
+A specialist `bug` blocks until it is fixed or the user accepts it (in grind, it goes to the fix wave); a `polish` is reported (in grind, to `POLISH.md`).
+
+End with a one-line summary: total findings per axis and lens, every blocking `bug`, and the worst issue _within each axis or lens_ (if any).
 Don't pick a single winner across axes: that's the reranking the separation exists to prevent.
 
 ## Why two axes

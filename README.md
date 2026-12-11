@@ -4,7 +4,7 @@ An agent workflow as one pack, for Claude Code, pi and Cursor.
 Go deep first, then let agents run unattended behind gates that prove the work.
 
 You type `/lockin <task>` once.
-From then on every message is routed through one gated flow: settle what to build, write the spec and tickets, build them unattended, prove them in the real app, ship, and learn from the mistakes.
+From then on every message is routed through one gated flow: settle what to build, agree how to build it, write the spec and tickets, build them unattended, prove them in the real app, ship, and learn from the mistakes.
 The mode stays on until `/lockin off`.
 
 ## Quick start
@@ -40,14 +40,15 @@ A session started before the install keeps the hook commands it started with: wh
 ## The flow
 
 ```text
-warmup ─► lockin ─► tactics ─► /to-spec ─► /to-tickets ─► grind ─► ship (MR) ─► replay
- (once)   (mode)    gate 1       gate 2      gate 3         unattended  gate 4      (learn)
+warmup ─► lockin ─► tactics ─► solution ─► /to-spec ─► /to-tickets ─► grind ───► ship (MR) ─► replay
+ (once)   (mode)    gate 1     gate (how)  gate 2      gate 3         unattended gate 4       (learn)
 ```
 
 | Step | What happens | Gate (the user decides) |
 | --- | --- | --- |
 | `warmup` | One-time project setup so agents need no setup conversation. | - |
 | `tactics` | Round-by-round questions until the core behaviour is clear. | Gate 1: the behaviour is right. |
+| Solution step | The how in `.scratch/<feature>/SOLUTION.md`: 2-3 options with their tradeoffs and the simplest pick; a task on a critical flow runs `huddle` for measured numbers. | Solution gate: the approach. |
 | `/to-spec` | One authoritative spec; business questions settled, not defaulted. | Gate 2: the spec. |
 | `/to-tickets` | The spec split into tickets with blockers under `.scratch/<feature>/issues/`. | Gate 3: go to build. |
 | `grind` | Builds the tickets wave by wave in worktrees, each proven once, then reconciles the whole spec. | Business questions block only their own ticket. |
@@ -70,6 +71,7 @@ Single-owner work (a bug, a refactor, a perf issue, an investigation) skips the 
 | `quickscope` | How a feature behaves in a given case, answered fast from the deployed code, with a paste-ready reply for the asker. |
 | `splash` | What a change could break outside its diff, with the one safety fact proven by running code. |
 | `spar` | Adversaries on different models try to break a change; a finding survives only when a command proves it. |
+| `huddle` | Design council: seats on different models prototype in their own worktrees, one script measures every diff, numbers decide first and blind judges score the rest, and the synthesis names what it took from each seat. |
 | `scout` | Generates a project `verify-<app>` skill that drives the real app, plus a feature map and scripted journeys (regression on the real stack, beside agent verify). |
 | `rescout` | Keeps the verify skill, feature map and journeys honest; runs scoped after a grind and fully every week. |
 | `ref` | Turns prose rules (AGENTS.md, docs, design rules) into fast deterministic tests or lint rules. |
@@ -82,7 +84,7 @@ Building blocks the skills above call:
 | `to-tickets` | Splits a spec into tickets with blocking edges. |
 | `tdd` | Red-green loop and what makes a test worth keeping. |
 | `diagnosing-bugs` | Builds a tight loop that goes red on the bug, then bisects to the cause. |
-| `code-review` | Reviews a diff on two axes: the repo's standards and the spec. |
+| `code-review` | Reviews a diff on two axes, the repo's standards and the spec, plus up to four specialist seats picked from the diff. |
 | `research` | Investigates a question against primary sources and writes the findings down. |
 | `domain-modeling` | Keeps the glossary and ADRs sharp while designing. |
 | `resolving-merge-conflicts` | Resolves an in-progress merge or rebase conflict. |
@@ -117,7 +119,7 @@ Building blocks the skills above call:
 
 Project docs (`AGENTS.md`, glossary, ADRs, design rules, the verify skill's feature map) rot as code moves.
 `skills/warmup/scripts/check-project-docs.mjs <project>` fails on provably wrong facts (dead paths, missing branches, a feature map off the feature-map shape).
-It warns on staleness (build config changed after a repo `AGENTS.md`, a week since the last full `/rescout` while code moved).
+It warns on staleness (build config changed after a repo `AGENTS.md`, a week since the last full `/rescout` while code moved), and on a project `AGENTS.md` without a `## Critical flows` section.
 The check runs when `/lockin` turns on, in grind's docs-sync gate, and at the end of `/warmup`.
 A weekly full `/rescout` pass runs unattended on each repo's latest base branch (`skills/rescout/scripts/weekly.sh --install <project>`, launchd).
 Who updates which file is the "Keeping it true" table in `skills/warmup/SKILL.md`.

@@ -9,6 +9,7 @@ First route every answer that arrived since the last wave (grind SKILL.md "Quest
 Dispatch a fresh `subagent_type: spec-auditor` (it must not be an implementer that already "knows" what it built). The agent definition carries the task and the return table; give it only pointers:
 
 - the spec path, and the source PRD / mocks / ADRs the spec references;
+- the feature dir's `REQUEST.md`, `SYSTEM.md` and `SOLUTION.md`, each when present;
 - the feature dir's `QUESTIONS.md` and `DECISIONS.md`: every answer is a requirement of its own, and it overrides the spec text it contradicts;
 - the list of ticket files and their `done` commits;
 - the integration branch name, and in a multi-repo project every touched repo path.

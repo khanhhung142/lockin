@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Lockin mode stays on for the rest of the session until the user types `/lockin off`.
 While it is on, route every message through the table below, run the routed skill or playbook step by step, and stop at each gate for the user.
-The rules every route follows (questions, reversible vs irreversible, subagents, verify on the real surface, targeted tests, infra, numbers, root causes, candor) are the "Rules for every playbook" section of `~/.claude/skills/genre/SKILL.md`; read it once when lockin mode turns on, unless the activation message already includes it (pi inlines it).
+The rules every route follows (questions, shared record, reversible vs irreversible, subagents, verify on the real surface, targeted tests, infra, numbers, root causes, candor) are the "Rules for every playbook" section of `~/.claude/skills/genre/SKILL.md`; read it once when lockin mode turns on, unless the activation message already includes it (pi inlines it).
 
 ## Turning it on
 
@@ -36,6 +36,7 @@ Pick the first row that matches.
 | Chat, a quick question, or a one-line answer | Answer directly; no route. Status line says `lockin · direct`. |
 | The project folder has no `AGENTS.md` or no `.agents/skills/verify-*` yet | `/warmup` first, then the route below. |
 | Resuming earlier work, or `.scratch/<feature>/` already has tickets | `~/.claude/skills/genre/genre.sh show session-pickup`, then the route it finds (usually `/grind`). |
+| `/huddle`, or a design question to settle by comparing designs from several models with measured numbers | `/huddle <question>`. |
 | A new idea or feature whose behaviour is not pinned down | **Tactics** phase below. |
 | Spec exists but no tickets | `/to-tickets`, then gate 3. |
 | Tickets exist under `.scratch/<feature>/issues/` | `/grind <feature>`. |
@@ -49,19 +50,32 @@ Pick the first row that matches.
 ## Tactics phase (gated)
 
 1. **Shape the core behaviour** with the `tactics` skill: "when X happens, what exactly does the system do, and who calls whom?"
-   **Gate 1**: read the core behaviour back to the user in plain terms and wait for their confirmation of the behaviour, not just the name.
-2. **Size it.**
+   **Gate 1**: show the behaviour readback ("Readback" below) and wait for the user's confirmation of the behaviour, not just the name.
+2. **Solution** step and its gate, per `~/.claude/skills/grind/references/solution-step.md`.
+3. **Size it.**
    One owner can build it: hand off to `/genre` with the `feature` playbook.
    More than one ticket: continue.
-3. **Spec** with `/to-spec`, applying `~/.claude/skills/grind/references/spec-phase.md` (one authoritative spec, business questions settled now, UI principles and screen list captured).
-   **Gate 2**: The user reviews the spec path; open business questions are listed, not defaulted.
-4. **Tickets** with `/to-tickets` into `.scratch/<feature>/issues/`.
+4. **Spec** with `/to-spec`, applying `~/.claude/skills/grind/references/spec-phase.md` (one authoritative spec, business questions settled now, UI principles and screen list captured).
+   **Gate 2**: the user reviews the spec path with its readback; open business questions are listed, not defaulted.
+5. **Tickets** with `/to-tickets` into `.scratch/<feature>/issues/`.
    In a multi-repo project every ticket gets one `**Repo:**` line and `grind.sh check .scratch/<feature>` must pass (`~/.claude/skills/grind/references/multi-repo.md`).
    **Gate 3**: show the ticket graph (`~/.claude/skills/grind/grind.sh status .scratch/<feature>`) and wait for the user's go to start the run.
-5. **Build** with `/grind <feature>`.
+6. **Build** with `/grind <feature>`.
    It runs unattended; business questions block only their own ticket.
-6. **Ship** through `~/.claude/skills/genre/genre.sh show opening-an-mr` once the whole feature is done.
+7. **Ship** through `~/.claude/skills/genre/genre.sh show opening-an-mr` once the whole feature is done.
    **Gate 4**: the user tests the running stack with `.scratch/<feature>/REVIEW.html`, then gives the go to push and open the MR (never into `main`/`master`, unless the repo lands by direct merge).
+
+## Readback
+
+Gate 1, the Solution gate (a genre playbook's too) and Gate 2 each come with a readback a fresh subagent writes from the files alone.
+
+1. When `SYSTEM.md` is present, per repo it names: `git fetch`, then `git diff --stat <its commit> origin/<base branch> -- <the files it cites>`; rewrite the lines citing a changed file and move that commit to the new tip.
+2. Spawn a fresh `source-reader` on model `opus` in readback mode, with pointers only: the feature dir, the repo roots and the gate.
+3. Compare its readback with `REQUEST.md` and `QUESTIONS.md`.
+   A mismatch, or a `guess:` the request needs settled, is a doc gap: fix the doc, then spawn another fresh reader.
+   A guess the request does not need goes under `Out of scope` in the readback and reruns nothing.
+   Stop when no mismatch and no in-scope guess is left.
+4. Save it as `READBACK-gate1.md`, `READBACK-solution.md` or `READBACK-gate2.md` in the feature dir (a rerun overwrites it) and show it to the user; their confirmation is the gate.
 
 ## Turning it off
 

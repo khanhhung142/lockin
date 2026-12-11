@@ -10,8 +10,9 @@ This playbook covers a feature one owner can build, and the design steps (trace,
    List every surface the change must reach and keep the list as todo items: callers and consumers, mock or demo routes that render the same UI, docs and API references, and the house UI components to reuse (look in the sibling frontends of the same product before writing a new picker, dropdown or table).
 2. Name the data shape and its organizing structure before any logic: a state machine over scattered booleans, a table or registry over branching, a typed model over repeated shape assumptions.
    Name which service owns each piece of state.
-   A shape that is expensive to change later (DB or ent schema, `.api` or `.proto` contract, public API, error model) runs arena per `~/.claude/skills/grind/references/arena.md`.
+   A shape that is expensive to change later (DB or ent schema, `.api` or `.proto` contract, public API, error model) runs arena per `~/.claude/skills/grind/references/arena.md`, and its result feeds the Options of the Solution step below; a critical task runs the huddle there instead.
    Contested product behaviour goes to the user, ideally through the `tactics` skill.
+   Then run the Solution step and its gate (`~/.claude/skills/grind/references/solution-step.md`) in `.scratch/<slug>/`, before the build.
 3. Write the throughput checkpoint as four todo items; an item that does not apply keeps its line as `n/a: <reason>`:
 
    - **Blocking first steps**: what must land before fan-out (migration, shared type, generated code).

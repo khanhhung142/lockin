@@ -21,7 +21,7 @@ A new tool gets its line here in the same commit; `pack-check.ts` fails on a too
 - `~/.claude/skills/genre/scripts/worktree-audit.sh` - read-only worktree prune audit by size, age and merge state; keywords: worktrees, disk, cleanup, prune.
 - `~/.claude/skills/lore/scripts/precedent.ts` - earlier answers to a question from the project's records, and what depends on one; keywords: precedent, earlier answer, decision, reversal.
 - `~/.claude/skills/lore/scripts/fold.ts` - folds case and accents for matching (imported, not run); keywords: fold, accents, normalize.
-- `~/.claude/skills/warmup/scripts/check-project-docs.mjs` - wrong facts and stale signs in a project's agent docs; keywords: docs check, stale docs, AGENTS.md.
+- `~/.claude/skills/warmup/scripts/check-project-docs.mjs` - wrong facts and stale signs in a project's agent docs; keywords: docs check, stale docs, AGENTS.md, critical flows.
 - `~/.claude/skills/scout/scripts/check-feature-map.mjs` - checks a verify skill's feature map shape; keywords: feature map, verify skill, journeys.
 - `~/.claude/skills/rescout/scripts/weekly.sh` - weekly verify skill pass on each repo's base branch, schedulable with launchd; keywords: weekly, rescout, launchd.
 - `~/.claude/skills/diagnosing-bugs/scripts/hitl-loop.template.sh` - template for a reproduction loop where the user performs steps; keywords: human in the loop, repro, manual steps.

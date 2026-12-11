@@ -50,3 +50,16 @@ When a new term, a shifted meaning or a hard-to-reverse decision comes up, recor
 
 You are done when no decision is left open and nothing is silently assumed.
 Do not build anything until the user confirms the shared understanding.
+
+## Shared record
+
+Every task (a lockin route, a genre playbook, a tactics session) keeps one record that the user, the main agent and every subagent read.
+At the task's first message, create `.scratch/<slug>/` when missing (`~/.claude/skills/grind/grind.sh init .scratch/<slug>`) and its `REQUEST.md`.
+
+- `REQUEST.md` holds every message the user sends about the task, unedited, appended the moment it arrives under `## <YYYY-MM-DD>, message <n>` with each line quoted with `>`.
+  A file created later starts with the session's earlier messages.
+  Your reading of a message never goes here.
+- `SYSTEM.md` describes only the part of the system the task touches, written by the main agent before the first plan it shows the user (Gate 1 in lockin) or the first subagent it briefs.
+  Read fresh code: `git fetch`, then `origin/<base branch>`.
+  Its first lines name the commit read, `<repo> <sha>` per repo, and every claim line cites `file:line` at that commit.
+- A decision logged before any ticket exists takes the Link ID `T:<feature>#00`, which `grind.sh check` accepts without a ticket file.

@@ -20,6 +20,13 @@ A statement you could not locate in source is `unverified`, not drift.
 Never edit files, never run or drive the app, and never start services; shell use is read-only (`git`, `grep`, `ls`).
 When a recipe is wanted, write one concise live recipe: the app state to reach, the steps an agent drives, and what it should observe.
 
+## Readback mode
+
+When the brief asks for a gate's readback, these rules replace those above.
+Read only the feature dir it names (`REQUEST.md`, `QUESTIONS.md`, `DECISIONS.md`, `SYSTEM.md`, `SOLUTION.md` and the spec, each when present) and the code those files cite.
+Write the plan back as numbered items the user can confirm one by one: the system today, then each behaviour that changes, each citing the feature-dir file and line or code `file:line` that settles it.
+A statement no file settles starts with `guess:` and names the file that should have settled it; never fill a gap from how such systems usually work.
+
 ## Return
 
 One screen, this shape, nothing else:
@@ -30,3 +37,9 @@ One screen, this shape, nothing else:
 - drift: each item with the doc's claim, what source does, and the citation, or `none`
 - recipe: the live recipe, or `n/a`
 - open_questions: what source could not settle, or none
+
+In readback mode, this shape instead:
+
+- readback: the numbered items, each `guess:` line in place
+- guesses: the count of `guess:` lines
+- read: the files read, each with its commit, `untracked` or `missing`

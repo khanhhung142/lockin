@@ -84,7 +84,9 @@ home_of(){ local p c; p=$(project_of "$1"); c=$(git -C "$p" rev-parse --git-comm
 feature_of(){ local d; d=$(dirname "$1"); [ "$(basename "$d")" = issues ] && dirname "$d" || echo "$d"; }
 BOX='^[[:space:]]*[-*] \[[ xX]\]'
 # Implementers read every file in the feature dir; the wave review stays hidden from them (wave-review.md "Secrecy").
-leaks(){ grep -rIniE 'wave[- ]?review' "$1" 2>/dev/null || true; }
+# Skipped: a huddle seat's raw output (huddle/<seat>/prototype.patch, measure.txt, evidence.txt); on a pack change it
+# names grind's own files, which that repo's worktrees hold anyway.
+leaks(){ local d=${1%/}; { grep -rIniE 'wave[- ]?review' "$d" 2>/dev/null || true; } | awk -v p="$d/huddle/" 'index($0, p) != 1 || substr($0, length(p) + 1) !~ /^[^\/]+\/(prototype\.patch|measure\.txt|evidence\.txt):/'; }
 # The pack files implementers are pointed at, next to this script (installed or in the lockin repo).
 pack_leaks(){ local d; d=$(dirname "$0")
   grep -HniE 'wave[- ]?review' "$d/../../agents/implementer.md" "$d/references/implementer-brief.md" "$d/references/ui-gate.md" \
@@ -154,7 +156,7 @@ bad_links(){ [ -f "$1/$LINK_MARKER" ] || return 0; checker_report "$(dirname "$0
 has_tickets(){ ls "$(issues_dir "$1")" 2>/dev/null | grep -qE '^[0-9]+-.*\.md$'; }
 opt_in(){ [ ! -e "$1/$LINK_MARKER" ] && node "$(dirname "$0")/links.ts" "$1" >/dev/null 2>&1 || return 0
   echo 'Link IDs on: DECISIONS.md lines start with T:<feature>#<NN>, citations use Q:<feature>#<n>; grind.sh check enforces them.' > "$1/$LINK_MARKER"; }
-LINKS_FIX='Start each top-level DECISIONS.md bullet with its ticket'"'"'s Link ID ("- T:<feature>#<NN> - <question> - <decision> - <why>"), cite an answer as Q:<feature>#<n> and a ticket as T:<feature>#<NN>; a commit sha or a session id may follow.'
+LINKS_FIX='Start each top-level DECISIONS.md bullet with its ticket'"'"'s Link ID ("- T:<feature>#<NN> - <question> - <decision> - <why>", T:<feature>#00 before any ticket exists), cite an answer as Q:<feature>#<n> and a ticket as T:<feature>#<NN>; a commit sha or a session id may follow.'
 # Reversal: a QUESTIONS.md answer carrying `reverses Q:<feature>#<n>` (any case, optional colon or brackets) lists the
 # Link ID of every record `precedent.ts deps` reports for that question, so no record that relied on the old answer is
 # forgotten. Opted-in dirs only, as for Link IDs: a dir without the marker passes check as before. Node starts only for
@@ -743,14 +745,16 @@ logged(){ # <command> <args...>: run cmd_<command>, stderr shown as it comes and
 # Temp repos only; each layout a real run uses: the feature dir in the main checkout, and inside a worktree
 # (.scratch tracked on the integration branch, a 93-ticket run).
 cmd_selftest(){
-  local self t fails=0 p fd tk out
+  local self t fails=0 p fd tk out w total wall user sys cpu_ms
   set +e  # a failing command is a FAIL line below, not the end of the selftest
   self="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; t=$(cd "$(mktemp -d)" && pwd -P)
   export GRIND_TEST_GUARD; GRIND_TEST_GUARD=$(dirname "$self")/../../hooks/test_guard.ts  # the repo's guard, not the installed one
   export GRIND_EVENT_LOGS=$t/event-logs.txt  # the Event log registry: never the real home's
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
-  ok(){ echo "ok   $*"; }
-  bad(){ echo "FAIL $*"; fails=$((fails + 1)); }
+  # A recheck log of this output must pass the feature dir check (leaks above): print the hidden ledger dir by role, not by name.
+  unleak(){ sed -E "s/[.]?[Ww][Aa][Vv][Ee][- ]?[Rr][Ee][Vv][Ii][Ee][Ww]/the ledger dir/g"; }
+  ok(){ echo "ok   $*" | unleak; }
+  bad(){ echo "FAIL $*" | unleak; fails=$((fails + 1)); }
   has(){ printf '%s\n' "$out" | grep -qF -- "$1"; }
   ticket(){ mkdir -p "$1/issues"; printf '# %s\n\n**Status:** in-progress\n**Blocked by:** None\n\n- [ ] it works\n' "$2" > "$1/issues/$2-x.md"; echo "$1/issues/$2-x.md"; }
   # a ticket worktree <dir> of <repo> off <base>, one commit, fast-forwarded into the checkout <into> when given
@@ -878,12 +882,17 @@ cmd_selftest(){
   [ "$out" = same ] && ok "J status --json matches the table: numbers, statuses, repos, blockers, counts, frontier" || bad "J json: $out"
   [ "$("$self" frontier "$fd" | paste -sd' ' -)" = "02 04" ] && ok "J frontier lists the ready tickets, a blocker 1 waiting on 01" || bad "J frontier"
 
-  # P. status --json answers well under a second on a 100-ticket run (it took ~6 s as grep pipelines)
+  # P. status --json answers well under a second on a 100-ticket run (it took ~6 s as grep pipelines, nearly all CPU in
+  # forks). The bar is CPU time (user + sys of grind.sh and its children): wall time measured the host, ~100 ms idle but
+  # up to 3.9 s at load 60 on 8 cores, while CPU time stayed under 300 ms. A 40 s wall ceiling, 10x that, still catches
+  # a stall that burns no CPU (a wait on a lock or the network).
   fd=$t/big/.scratch/big; mkdir -p "$fd/issues"
   for i in $(seq 1 100); do printf '**Repo:** app\n**Blocked by:** %02d\n**Status:** %s\n' $((i - 1)) "$([ $((i % 3)) = 0 ] && echo done || echo ready-for-agent)" > "$fd/issues/$(printf %02d "$i")-t.md"; done
-  out=$(node -e 'const t = performance.now(), j = JSON.parse(require("child_process").execFileSync("bash", process.argv.slice(1), { encoding: "utf8" }));
-    console.log(j.counts.total, Math.round(performance.now() - t))' "$self" status --json "$fd" 2>&1)
-  [ "${out% *}" = 100 ] && [ "${out#* }" -lt 1000 ] && ok "P status --json on 100 tickets in ${out#* } ms (under 1000)" || bad "P 100 tickets: $out"
+  out=$(LC_ALL=C TIMEFORMAT='%3R %3U %3S'; { time "$self" status --json "$fd" > "$t/big.json" 2>&1; } 2>&1)  # C: a dot decimal
+  total=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).counts.total)' "$t/big.json" 2>&1)
+  read -r wall user sys <<< "$out"; cpu_ms=$(awk -v u="$user" -v s="$sys" 'BEGIN { printf "%d", (u + s) * 1000 }')
+  [ "$total" = 100 ] && [ "$cpu_ms" -lt 1000 ] && awk -v w="$wall" 'BEGIN { exit !(w < 40) }' \
+    && ok "P status --json on 100 tickets in $cpu_ms ms of CPU (under 1000) and $wall s of wall time (under 40)" || bad "P 100 tickets: total $total, cpu $cpu_ms ms, time $out"
 
   # E. one ETA rule: status --json carries the estimate live prints (the pi Board shows the JSON one)
   fd=$t/eta/.scratch/eta; mkdir -p "$fd/issues" "$fd/evidence/01" "$fd/evidence/02" "$fd/evidence/03"
@@ -1082,6 +1091,14 @@ cmd_selftest(){
   "$self" gate "$fd" replay "skip: no session" >/dev/null 2>&1; out=$("$self" gate "$fd" 2>&1); has "all 8 gates recorded" || bad "F all: $out"
   out=$("$self" finish "$fd" 2>&1) && has "removed $iw" && ok "F finish runs its worktree checks once every gate is recorded" || bad "F finish all: $out"
 
+  # K. a huddle on a grind change keeps seat raw output naming grind's own files in the feature dir's huddle/
+  git init -q -b main "$t/hd"; fd=$t/hd/.scratch/feat; ticket "$fd" 01 >/dev/null; mkdir -p "$fd/huddle/A"
+  echo '  + skills/grind/references/wave-review.md' | tee "$fd/huddle/A/"{prototype.patch,measure.txt,evidence.txt} >/dev/null
+  out=$("$self" check "$fd" 2>&1) && ok "K check skips a huddle's raw seat output" || bad "K huddle: $out"
+  echo 'the wave review' > "$fd/notes.md"; out=$("$self" check "$fd" 2>&1) && bad "K a leak outside huddle/ must fail check" || ok "K check still finds a leak outside huddle/"
+  rm "$fd/notes.md"; echo 'the wave review' > "$fd/huddle/A/DESIGN.md"; out=$("$self" check "$fd" 2>&1) && bad "K a leak in a seat's DESIGN.md must fail check" || ok "K check skips only a seat's raw output under huddle/"
+  fd=$t/hd/.scratch/huddle; ticket "$fd" 01 >/dev/null; echo 'the wave review' > "$fd/notes.md"; out=$("$self" check "$fd" 2>&1) && bad "K a feature dir named huddle must be checked" || ok "K check finds a leak in a feature dir named huddle"
+
   # L. Link IDs: new opts a fresh feature dir in (no ticket, no record lines); check validates opted-in dirs only
   git init -q -b main "$t/ln"; fd=$t/ln/.scratch/feat
   mkdir -p "$fd"; "$self" new "$fd" first >/dev/null 2>&1; "$self" new "$fd" second >/dev/null 2>&1
@@ -1112,6 +1129,15 @@ cmd_selftest(){
       [ -s "$pd/.link-ids" ] && has "Q:pay-$how#1 reverses Q:billing#2 but does not list T:billing#03" && has "DECISIONS.md:1: does not start with its ticket's Link ID" \
         && ok "L $how: a dir whose records start before its first ticket is opted in, and check fails what it must" || bad "L $how: $out"; }
   done
+  # T:<feature>#00 logs a decision made before any ticket exists (tactics, the Solution step); a real number needs its ticket file.
+  local pre=$t/tac-init/.scratch/pre; "$self" init "$pre" >/dev/null 2>&1
+  printf -- '- T:pre#00 - council or arena - council - designs compare before code\n' > "$pre/DECISIONS.md"
+  out=$(HOME=$t "$self" check "$pre" 2>&1) && [ -s "$pre/.link-ids" ] && [ ! -d "$pre/issues" ] \
+    && ok "L check passes a T:<feature>#00 decision in an opted-in dir without any ticket file" || bad "L #00: $out"
+  printf -- '- T:pre#01 - cache - in memory - fast\n' >> "$pre/DECISIONS.md"
+  out=$(HOME=$t "$self" check "$pre" 2>&1) && bad "L T:pre#01 without its ticket file must fail check" || {
+    has "DECISIONS.md:2: no ticket 01 in pre, expected the T: ID of a ticket file here" && [ "$(grep -c '^DECISIONS\.md:' <<< "$out")" = 1 ] \
+      && ok "L check still fails T:<feature>#01 without its ticket file, with the same message" || bad "L #01: $out"; }
   printf '%s\n' '# Decisions' '' '- T:feat#01 - cache - in memory - the 10 ms gate (Q:feat#2, Q:billing#14) commit 1a2b3c4 session 0199abcd-1234' \
     '  Each sentence on its own line, see https://wiki.test/T:Cache?q=Q:x and Q:feat#2.' 'A lazy continuation sentence, http://x.test/a/T:b.' \
     '  - a nested bullet: the old note, as T:feat#02' '  | T:feat#01 | 3x |' '| Shape | Ratio |' '| --- | --- |' '| T:feat#01 | 3x |' \
@@ -1188,7 +1214,7 @@ cmd_selftest(){
     out=$(cd "$p" && "$self" finish "$fd" 2>&1); c=$?
     [ "$c" = 0 ] && has "removed $iw " && [ ! -d "$iw" ] && [ -s "$ev/GATES.tsv" ] && [ "$(tail -1 "$ev/EVENTS.tsv" | cut -f2-4)" = "$(printf 'finish\t\t0')" ] \
       && grep -qxF "$ev/EVENTS.tsv" "$GRIND_EVENT_LOGS" && { [ "$w" = plain ] || head -1 "$ev/EVENTS.tsv" | grep -q '^old' && [ ! -e "$iw/.scratch/.wave-review" ]; } \
-      && ok "W feature dir in the integration worktree ($w .wave-review): finish removes it, the Event log and gate list stay" || bad "W $w: $c $out / $(ls -aR "$p/.scratch" 2>&1 | head)"
+      && ok "W feature dir in the integration worktree ($w ledger dir): finish removes it, the Event log and gate list stay" || bad "W $w: $c $out / $(ls -aR "$p/.scratch" 2>&1 | head)"
   done
   # W. a run upgraded mid-way holds records in both places (one real run: reports in the main checkout, LEDGER in the
   # worktree): the next command merges the old ones in, no line twice, and finish loses none of them

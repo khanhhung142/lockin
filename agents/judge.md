@@ -1,6 +1,6 @@
 ---
 name: judge
-description: "Read-only scorer: grades arena or eval candidates criterion by criterion against a rubric and names one base plus what to graft. Use for grind arena Phase C and the eval playbook's blinded judge."
+description: "Read-only scorer: grades arena or eval candidates criterion by criterion against a rubric and names one base plus what to graft. Use for grind arena Phase C, huddle's three blind judges and the eval playbook's blinded judge."
 model: opus
 tools: Read, Grep, Glob, Bash
 readonly: true

@@ -14,7 +14,8 @@ If not, tell the user to run `/warmup`.
 
 ## Process
 
-1. Explore the repo to understand the current state of the codebase, if you haven't already.
+1. Read the feature dir's `REQUEST.md`, `SYSTEM.md` and `SOLUTION.md`, each when present (which `SOLUTION.md` binds: `~/.claude/skills/grind/references/solution-step.md`, "After the gate").
+   Explore the repo to understand the current state of the codebase, if you haven't already.
    Use the project's domain glossary vocabulary throughout the spec, and respect any ADRs in the area you're touching.
 
 2. Sketch out the seams at which you're going to test the feature.
@@ -29,6 +30,8 @@ If not, tell the user to run `/warmup`.
    Apply the `ready-for-agent` triage label - no need for additional triage.
 
 <spec-template>
+
+Read with this spec: one line per file the feature dir holds among `REQUEST.md`, `SYSTEM.md` and `SOLUTION.md`, with what it is; no line when it holds none.
 
 ## Problem Statement
 
@@ -53,7 +56,8 @@ This list of user stories should be extremely extensive and cover all aspects of
 
 ## Implementation Decisions
 
-A list of implementation decisions that were made.
+When `SOLUTION.md` binds, this section only summarises it and points to it.
+Otherwise, a list of implementation decisions that were made.
 This can include:
 
 - The modules that will be built/modified

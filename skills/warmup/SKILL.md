@@ -21,6 +21,8 @@ Read the repos first so each question comes with the candidates you found.
 3. Which layouts the UI must support: desktop, mobile, dark mode.
 4. The design source: Figma link, wireframe, or "the host app itself".
 5. Where tickets live: local markdown under `.scratch/` (recommended, what `grind` reads), GitHub issues or GitLab issues.
+6. The critical flows: the few business flows whose failure costs most (for example billing).
+   Propose the ones the code suggests; the user decides the list.
 
 Keep working on everything the answers do not block.
 
@@ -30,6 +32,8 @@ Technical decisions: decide, log one line each to `.scratch/warmup/DECISIONS.md`
 Commit only on a local branch `chore/warmup` cut from each repo's base branch; never push, never open an MR, never commit files you did not change (leave pre-existing dirty files alone).
 
 1. **Project `AGENTS.md`**, with `CLAUDE.md` as a symlink to it.
+   A `## Critical flows` section lists the answer to question 6, one flow per line; agents propose additions, only the user adds one.
+   Beside it, `docs/resource-budget.md` per `references/resource-budget.md`.
    Repo table: what each repo does, stack, base branch, MR target, contracts it owns.
    Who calls whom, including hosts and services outside the project (name their repo path).
    Data: database names, Redis/Kafka prefixes on `~/shared-infra`, seed paths.
@@ -85,6 +89,8 @@ These files rot as the code moves; nothing here relies on someone remembering.
 | Repo `AGENTS.md` | a build, test or lint command, or a prescribed pattern changes | the implementer whose ticket changes it, same commit | warning when build or lint config changed after it |
 | `GLOSSARY.md`, `docs/adr/` | a new term, a shifted meaning, a hard-to-reverse decision | `domain-modeling` during shape and spec; grind docs sync | dead paths in ADRs |
 | `design-rules.md` | The user decides a UI rule; the design source or host changes | spec phase; the UI ticket that hits it | dead paths |
+| `## Critical flows` in the project `AGENTS.md` | a flow is added or dropped | the user, at `/warmup` or a Solution gate | warning when missing |
+| `docs/resource-budget.md` | pod limits or traffic change | the Solution step | the date on each row |
 | Journeys (`<repo>/journeys/`) | a ticket changes a user path | the implementer whose ticket changes it, same commit | `scripts/journeys.sh` in recheck, wave review and the final gate; red on the base branch in rescout |
 | Verify skill and feature map | anything a user sees changes | grind docs sync (scoped `/rescout`); a full pass weekly on the latest base branches (`rescout/scripts/weekly.sh`, launchd) | `check-feature-map.mjs` (shape); warning when the last full pass is 7+ days old and code moved |
 
@@ -98,7 +104,7 @@ Run `check-project-docs.mjs` last; hand over only with no `FAIL` lines.
 
 Reply with:
 
-- a table of the six items: already there, done now, still missing;
+- a table of the steps above: already there, done now, still missing;
 - the open questions for the user;
 - the local commits per repo (`git log <base>..chore/warmup`);
 - the feature map: one row per feature file with its sub-feature IDs and what is `verified-unreachable` and why;

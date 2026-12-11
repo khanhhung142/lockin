@@ -33,9 +33,16 @@ Hooks stop the most expensive mistakes mechanically instead of trusting prose: w
 - **`install.sh`** symlinks every skill into `~/.claude/skills`, `~/.pi/agent/skills` and `~/.cursor/skills`, agents into `~/.claude/agents` and `~/.cursor/agents`, hooks into `~/.agents/hooks`, and extensions into `~/.pi/agent/extensions`.
   It wires the hooks into `~/.claude/settings.json` and `~/.cursor/hooks.json` through `wire-hooks.ts` (one table per tool, `CLAUDE` and `CURSOR`), and removes dangling links that point into this repo once no hook entry of a config runs them (`wire-hooks.ts --calls`), then the old Python hooks' `__pycache__` once no `.py` is left in `~/.agents/hooks`.
   While a pi or Claude Code session older than the install lives, a removed hook or `bin/` path becomes a forwarding shim instead of going (`shim.ts`), since that session still calls the paths it started with; a later install drops the shim once no session older than it lives.
-  Hand-kept copies of what the pack now ships (`~/.agents/hooks/notify.py`, `rtk_claude.py`, `~/.pi/agent/extensions/notify.ts`) move to `~/.agents/lockin/backup/<time>/`, a hook file only once no config calls it.
+  Hand-kept copies of what the pack now ships (`notify.py` and `rtk_claude.py` in `~/.agents/hooks`, `~/.pi/agent/extensions/notify.ts`) move to `~/.agents/lockin/backup/<time>/`, a hook file only once no config calls it.
   Because everything is a symlink, an edit here is live in the next agent session; only adding, renaming or removing a file needs `./install.sh` again.
 - Skills reference each other by the installed path, `~/.claude/skills/<name>/...`, never by this repo's path.
+
+## Critical flows
+
+A broken one silently stops protecting every session, so a change to it runs the Solution step as critical.
+
+- The guard hooks (`hooks/*.ts`) and their shared module `hooks/overrides.ts`.
+- `install.sh` with `wire-hooks.ts`, which link and wire those hooks.
 
 ## Skill names
 
@@ -56,13 +63,14 @@ Older sessions, logs and project notes still use the names from before the renam
 | `to-tickets` | - | Spec to tickets with blockers. |
 | `tdd` | - | Red-green loop and test quality. |
 | `diagnosing-bugs` | - | Tight red loop, then bisect to the cause. |
-| `code-review` | - | Standards and spec review of a diff. |
+| `code-review` | - | Standards, spec and specialist review of a diff. |
 | `research` | - | Primary-source research written to a file. |
 | `domain-modeling` | - | Glossary and ADRs. |
 | `resolving-merge-conflicts` | - | In-progress merge or rebase conflicts. |
 | `writing-for-agents` | - | How to write documents agents read. |
 | `splash` | `blast-radius` | What a change breaks beyond its diff. |
 | `spar` | `interrogate` | Cross-model adversarial review (`grind/references/spar.md` was `interrogate.md`). |
+| `huddle` | - | Design council: seats on several models, measured by one script, judged blind. |
 | `scout` | `create-verification-skill` | Generate a project `verify-<app>` skill, feature map and journeys. |
 | `rescout` | `maintain-verification-skill` | Keep that verify skill honest, scoped and weekly. |
 | `ref` | `structural-tests` | Turn prose rules into tests and lint rules. |
@@ -129,6 +137,7 @@ node pi/tui.ts --selftest                                # pi TUI harness: scree
 bash skills/grind/grind.sh selftest && node skills/grind/metrics.ts --selftest   # grind (status.ts, links.ts and subagents.ts --selftest run inside the selftest)
 node skills/replay/scripts/recur.ts --selftest && node skills/replay/scripts/sessions.ts --selftest && node skills/replay/scripts/session-trends.ts --selftest && node skills/replay/scripts/tokens.ts --selftest   # replay scripts
 node skills/lore/scripts/precedent.ts --selftest         # precedent search
+node skills/warmup/scripts/check-project-docs.mjs --selftest   # project docs check: the critical flows warning
 bash skills/genre/scripts/repos.sh --selftest && bash skills/genre/scripts/release-diff.sh --selftest
 bin/waitfor.sh --selftest
 for f in install.sh skills/*/*.sh skills/*/scripts/*.sh; do bash -n "$f"; done   # shell syntax

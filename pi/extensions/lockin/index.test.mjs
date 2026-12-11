@@ -44,6 +44,19 @@ process.env.LOCKIN_BOARD_QUIET_MS = "1500"; // the Board's quiet period, 10 min 
 
 const ext = await import(path.join(here, "index.ts"));
 
+/** Runs fn with env var `name` set to `value` (undefined unsets it), then restores the host's value, so a test never depends on or leaks the shell's env. */
+async function withEnv(name, value, fn) {
+	const saved = process.env[name];
+	if (value === undefined) delete process.env[name];
+	else process.env[name] = value;
+	try {
+		return await fn();
+	} finally {
+		if (saved === undefined) delete process.env[name];
+		else process.env[name] = saved;
+	}
+}
+
 function harness() {
 	const h = { handlers: {}, tools: {}, commands: {}, entries: [], sent: [], status: {}, notes: [], widgets: {} };
 	ext.default({
@@ -138,19 +151,22 @@ test("cold compaction: a typed prompt after the cache expired compacts a 100k+ c
 	const branch = [{ type: "message", timestamp: old, message: { role: "assistant" } }];
 	const compactions = [];
 	const ctx = (tokens, fail) => h.ctx({ branch, model: { provider: "anthropic", id: "claude-opus-5-5", promptCache: { short: 300, long: 3600 } }, getContextUsage: () => ({ tokens }), compact: (o) => { compactions.push(o); setTimeout(() => (fail ? o.onError(new Error("Nothing to compact")) : o.onComplete({})), 10); } });
-	let settled = false;
-	const run = h.handlers.input({ text: "next", source: "interactive" }, ctx(412_000)).then((r) => ((settled = true), r));
-	await new Promise((r) => setTimeout(r, 1));
-	assert.equal(settled, false, "the prompt waits for the compaction");
-	assert.deepEqual(await run, { action: "continue" });
-	assert.equal(compactions.length, 1);
-	assert.match(h.notes[0], /cache expired \(40 min idle\).*412k tokens/);
-	for (const [event, tokens] of [[{ text: "x", source: "extension" }, 412_000], [{ text: "x", source: "interactive", streamingBehavior: "steer" }, 412_000], [{ text: "x", source: "interactive" }, 50_000]]) {
-		assert.deepEqual(await h.handlers.input(event, ctx(tokens)), { action: "continue" });
-	}
-	assert.equal(compactions.length, 1, "extension messages, mid-run steering and small contexts never compact");
-	assert.deepEqual(await h.handlers.input({ text: "x", source: "interactive" }, ctx(412_000, true)), { action: "continue" }, "a failed compaction (pi reports it) still sends the prompt");
-	assert.equal(compactions.length, 2);
+	// The 5 min cache: under the host's PI_CACHE_RETENTION=long the 1 h cache would still be warm at 40 min.
+	await withEnv("PI_CACHE_RETENTION", undefined, async () => {
+		let settled = false;
+		const run = h.handlers.input({ text: "next", source: "interactive" }, ctx(412_000)).then((r) => ((settled = true), r));
+		await new Promise((r) => setTimeout(r, 1));
+		assert.equal(settled, false, "the prompt waits for the compaction");
+		assert.deepEqual(await run, { action: "continue" });
+		assert.equal(compactions.length, 1);
+		assert.match(h.notes[0], /cache expired \(40 min idle\).*412k tokens/);
+		for (const [event, tokens] of [[{ text: "x", source: "extension" }, 412_000], [{ text: "x", source: "interactive", streamingBehavior: "steer" }, 412_000], [{ text: "x", source: "interactive" }, 50_000]]) {
+			assert.deepEqual(await h.handlers.input(event, ctx(tokens)), { action: "continue" });
+		}
+		assert.equal(compactions.length, 1, "extension messages, mid-run steering and small contexts never compact");
+		assert.deepEqual(await h.handlers.input({ text: "x", source: "interactive" }, ctx(412_000, true)), { action: "continue" }, "a failed compaction (pi reports it) still sends the prompt");
+		assert.equal(compactions.length, 2);
+	});
 });
 
 test("cache counter: the footer shows the session's cache and dollars once a reply exists, and follows each turn", () => {
@@ -245,8 +261,7 @@ test("subagent single: agent prompt, read-only tools, alias model, config create
 	const h = harness();
 	const repo = setupProject();
 	const ctx = h.ctx({ cwd: repo, hasUI: false });
-	process.env.PI_CACHE_RETENTION = "long";
-	const res = await run(h, { agent: "scout", task: "look around", confirmProjectAgents: false }, ctx).finally(() => delete process.env.PI_CACHE_RETENTION);
+	const res = await withEnv("PI_CACHE_RETENTION", "long", () => run(h, { agent: "scout", task: "look around", confirmProjectAgents: false }, ctx));
 	const echo = JSON.parse(res.content[0].text);
 	assert.equal(echo.task, "look around");
 	assert.equal(echo.cacheRetention, null, "a child keeps the 5 min cache: its requests come seconds apart, and 1 h writes cost more");
