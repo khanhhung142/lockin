@@ -18,6 +18,7 @@ If not, tell the user to run `/warmup`.
 Work from whatever is already in the conversation context.
 If the user passes a reference (a spec path, an issue number or URL) as an argument, fetch it and read its full body and comments.
 Read the feature dir's `REQUEST.md` (the user's words), `SYSTEM.md` (the touched system) and `SOLUTION.md` (the approved how), each when present.
+Each ticket takes its how from `SOLUTION.md` and never designs it anew; a detail it leaves open stays with the implementer.
 
 ### 2. Explore the codebase (optional)
 

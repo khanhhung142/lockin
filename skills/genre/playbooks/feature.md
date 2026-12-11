@@ -12,6 +12,7 @@ This playbook covers a feature one owner can build, and the design steps (trace,
    Name which service owns each piece of state.
    A shape that is expensive to change later (DB or ent schema, `.api` or `.proto` contract, public API, error model) runs arena per `~/.claude/skills/grind/references/arena.md`.
    Contested product behaviour goes to the user, ideally through the `tactics` skill.
+   Then run the Solution step and its gate (`~/.claude/skills/grind/references/solution-step.md`) in `.scratch/<slug>/`, before any code; skip it when that dir's `SOLUTION.md` already holds `Approved: yes`.
 3. Write the throughput checkpoint as four todo items; an item that does not apply keeps its line as `n/a: <reason>`:
 
    - **Blocking first steps**: what must land before fan-out (migration, shared type, generated code).

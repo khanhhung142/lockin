@@ -56,7 +56,8 @@ This list of user stories should be extremely extensive and cover all aspects of
 
 ## Implementation Decisions
 
-A list of implementation decisions that were made.
+When the feature dir holds an approved `SOLUTION.md`, this section only summarises it and points to it; it never decides the how anew.
+Otherwise, a list of implementation decisions that were made.
 This can include:
 
 - The modules that will be built/modified
