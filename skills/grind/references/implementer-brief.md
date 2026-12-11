@@ -10,10 +10,11 @@ The brief carries only what changes per ticket:
 
 > Ticket `<NN>`: `<ticket path>`. Spec: `<spec path>`.
 > Repo: `<project>/<repo>` (worktree at `<project>/.worktrees/<repo>/<feature>-<NN>-<slug>`). Integration branch: `<branch>`. Feature dir: `.scratch/<feature>/`.
+> Read first, each when present: `.scratch/<feature>/REQUEST.md` (the user's words), `SYSTEM.md` (the touched system), `SOLUTION.md` (the approved how).
 > `<Perf: required | Perf: n/a - reason>`. `<Corpus: required (the real input) | Corpus: n/a - reason>`. UI: `<yes | no>`.
 > Optional, only when they apply: `This is an arena run.` / `Graft in worktree <path>: port <item> from <candidate>, because <why>.` / `Resume in worktree <path>: a previous implementer died; continue from its wip commits.` / `Fix ticket: turn <repro command> green.`
 
-Never paste the spec, other tickets, or the agent's rules into the brief.
+Never paste the spec, the user's words, other tickets, or the agent's rules into the brief.
 The ticket line gives the implementer its Link ID: ticket `<NN>` of `.scratch/<feature>/` is `T:<feature>#<NN>`, which starts each DECISIONS.md line it writes (`implementer.md`, "Questions").
 
 ## Why these rules (do not relax them)

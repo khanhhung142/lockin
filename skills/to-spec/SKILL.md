@@ -14,7 +14,8 @@ If not, tell the user to run `/warmup`.
 
 ## Process
 
-1. Explore the repo to understand the current state of the codebase, if you haven't already.
+1. Read the feature dir's `REQUEST.md` (the user's words), `SYSTEM.md` (the touched system) and `SOLUTION.md` (the approved how), each when present.
+   Explore the repo to understand the current state of the codebase, if you haven't already.
    Use the project's domain glossary vocabulary throughout the spec, and respect any ADRs in the area you're touching.
 
 2. Sketch out the seams at which you're going to test the feature.
@@ -29,6 +30,8 @@ If not, tell the user to run `/warmup`.
    Apply the `ready-for-agent` triage label - no need for additional triage.
 
 <spec-template>
+
+Read with this spec: one line per file the feature dir holds among `REQUEST.md`, `SYSTEM.md` and `SOLUTION.md`, with what it is.
 
 ## Problem Statement
 

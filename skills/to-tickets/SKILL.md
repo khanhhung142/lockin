@@ -17,6 +17,7 @@ If not, tell the user to run `/warmup`.
 
 Work from whatever is already in the conversation context.
 If the user passes a reference (a spec path, an issue number or URL) as an argument, fetch it and read its full body and comments.
+Read the feature dir's `REQUEST.md` (the user's words), `SYSTEM.md` (the touched system) and `SOLUTION.md` (the approved how), each when present.
 
 ### 2. Explore the codebase (optional)
 
@@ -95,6 +96,8 @@ Do NOT close or modify any parent issue.
 # <NN>: <Ticket title>
 
 **What to build:** the end-to-end behaviour this ticket makes work, from the user's perspective, not a layer-by-layer implementation list.
+
+**Read first:** the feature dir's `REQUEST.md`, `SYSTEM.md` and `SOLUTION.md` among those it holds (omit the line when it holds none).
 
 **Blocked by:** the numbers/titles of the tickets that gate this one, or "None (can start immediately)".
 
