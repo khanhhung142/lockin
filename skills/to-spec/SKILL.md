@@ -14,7 +14,7 @@ If not, tell the user to run `/warmup`.
 
 ## Process
 
-1. Read the feature dir's `REQUEST.md` (the user's words), `SYSTEM.md` (the touched system) and `SOLUTION.md` (the approved how), each when present.
+1. Read the feature dir's `REQUEST.md` (the user's words), `SYSTEM.md` (the touched system) and `SOLUTION.md` (the approved how, read only once it holds `Approved: yes`), each when present.
    Explore the repo to understand the current state of the codebase, if you haven't already.
    Use the project's domain glossary vocabulary throughout the spec, and respect any ADRs in the area you're touching.
 

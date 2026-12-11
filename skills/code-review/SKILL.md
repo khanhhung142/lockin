@@ -84,7 +84,7 @@ Each smell reads _what it is_ → _how to fix_; match it against the diff:
 
 Issue the Standards, Spec and specialist calls (4b) together, in the foreground, and aggregate the reports they return.
 
-Every prompt carries paths, not contents, to the feature dir's `REQUEST.md` (the user's words), `SYSTEM.md` (the touched system) and `SOLUTION.md` (the approved how), each when present, so every reviewer judges against what the user asked and the approach agreed.
+Every prompt carries paths, not contents, to the feature dir's `REQUEST.md` (the user's words), `SYSTEM.md` (the touched system) and `SOLUTION.md` (the approved how, once it holds `Approved: yes`), each when present, so every reviewer judges against what the user asked and the approach agreed.
 
 **Standards sub-agent prompt** should include:
 
