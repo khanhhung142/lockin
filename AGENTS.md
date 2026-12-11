@@ -33,7 +33,7 @@ Hooks stop the most expensive mistakes mechanically instead of trusting prose: w
 - **`install.sh`** symlinks every skill into `~/.claude/skills`, `~/.pi/agent/skills` and `~/.cursor/skills`, agents into `~/.claude/agents` and `~/.cursor/agents`, hooks into `~/.agents/hooks`, and extensions into `~/.pi/agent/extensions`.
   It wires the hooks into `~/.claude/settings.json` and `~/.cursor/hooks.json` through `wire-hooks.ts` (one table per tool, `CLAUDE` and `CURSOR`), and removes dangling links that point into this repo once no hook entry of a config runs them (`wire-hooks.ts --calls`), then the old Python hooks' `__pycache__` once no `.py` is left in `~/.agents/hooks`.
   While a pi or Claude Code session older than the install lives, a removed hook or `bin/` path becomes a forwarding shim instead of going (`shim.ts`), since that session still calls the paths it started with; a later install drops the shim once no session older than it lives.
-  Hand-kept copies of what the pack now ships (`~/.agents/hooks/notify.py`, `rtk_claude.py`, `~/.pi/agent/extensions/notify.ts`) move to `~/.agents/lockin/backup/<time>/`, a hook file only once no config calls it.
+  Hand-kept copies of what the pack now ships (`notify.py` and `rtk_claude.py` in `~/.agents/hooks`, `~/.pi/agent/extensions/notify.ts`) move to `~/.agents/lockin/backup/<time>/`, a hook file only once no config calls it.
   Because everything is a symlink, an edit here is live in the next agent session; only adding, renaming or removing a file needs `./install.sh` again.
 - Skills reference each other by the installed path, `~/.claude/skills/<name>/...`, never by this repo's path.
 
