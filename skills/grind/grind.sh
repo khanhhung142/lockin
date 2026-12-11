@@ -743,7 +743,7 @@ logged(){ # <command> <args...>: run cmd_<command>, stderr shown as it comes and
 # Temp repos only; each layout a real run uses: the feature dir in the main checkout, and inside a worktree
 # (.scratch tracked on the integration branch, a 93-ticket run).
 cmd_selftest(){
-  local self t fails=0 p fd tk out
+  local self t fails=0 p fd tk out w u s ms
   set +e  # a failing command is a FAIL line below, not the end of the selftest
   self="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; t=$(cd "$(mktemp -d)" && pwd -P)
   export GRIND_TEST_GUARD; GRIND_TEST_GUARD=$(dirname "$self")/../../hooks/test_guard.ts  # the repo's guard, not the installed one
@@ -878,12 +878,15 @@ cmd_selftest(){
   [ "$out" = same ] && ok "J status --json matches the table: numbers, statuses, repos, blockers, counts, frontier" || bad "J json: $out"
   [ "$("$self" frontier "$fd" | paste -sd' ' -)" = "02 04" ] && ok "J frontier lists the ready tickets, a blocker 1 waiting on 01" || bad "J frontier"
 
-  # P. status --json answers well under a second on a 100-ticket run (it took ~6 s as grep pipelines)
+  # P. status --json answers well under a second on a 100-ticket run (it took ~6 s as grep pipelines, nearly all CPU in
+  # forks). It measures CPU time (user + sys of grind.sh and its children), not wall time: wall time measured the host,
+  # ~100 ms idle but over 1000 ms beside other selftests at load 35 on 8 cores, while CPU time stayed under 300 ms.
   fd=$t/big/.scratch/big; mkdir -p "$fd/issues"
   for i in $(seq 1 100); do printf '**Repo:** app\n**Blocked by:** %02d\n**Status:** %s\n' $((i - 1)) "$([ $((i % 3)) = 0 ] && echo done || echo ready-for-agent)" > "$fd/issues/$(printf %02d "$i")-t.md"; done
-  out=$(node -e 'const t = performance.now(), j = JSON.parse(require("child_process").execFileSync("bash", process.argv.slice(1), { encoding: "utf8" }));
-    console.log(j.counts.total, Math.round(performance.now() - t))' "$self" status --json "$fd" 2>&1)
-  [ "${out% *}" = 100 ] && [ "${out#* }" -lt 1000 ] && ok "P status --json on 100 tickets in ${out#* } ms (under 1000)" || bad "P 100 tickets: $out"
+  out=$(LC_ALL=C TIMEFORMAT='%3R %3U %3S'; { time "$self" status --json "$fd" > "$t/big.json" 2>&1; } 2>&1)  # C: a dot decimal
+  p=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).counts.total)' "$t/big.json" 2>&1)
+  read -r w u s <<< "$out"; ms=$(awk -v u="$u" -v s="$s" 'BEGIN { printf "%d", (u + s) * 1000 }')
+  [ "$p" = 100 ] && [ "$ms" -lt 1000 ] && ok "P status --json on 100 tickets in $ms ms of CPU (under 1000; wall ${w} s)" || bad "P 100 tickets: total $p, cpu $ms ms, time $out"
 
   # E. one ETA rule: status --json carries the estimate live prints (the pi Board shows the JSON one)
   fd=$t/eta/.scratch/eta; mkdir -p "$fd/issues" "$fd/evidence/01" "$fd/evidence/02" "$fd/evidence/03"
