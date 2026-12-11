@@ -84,7 +84,8 @@ home_of(){ local p c; p=$(project_of "$1"); c=$(git -C "$p" rev-parse --git-comm
 feature_of(){ local d; d=$(dirname "$1"); [ "$(basename "$d")" = issues ] && dirname "$d" || echo "$d"; }
 BOX='^[[:space:]]*[-*] \[[ xX]\]'
 # Implementers read every file in the feature dir; the wave review stays hidden from them (wave-review.md "Secrecy").
-leaks(){ grep -rIniE 'wave[- ]?review' "$1" 2>/dev/null || true; }
+# huddle/ is skipped: a seat's prototype of a pack change names grind's own files, which that repo's worktrees hold anyway.
+leaks(){ grep -rIniE --exclude-dir=huddle 'wave[- ]?review' "$1" 2>/dev/null || true; }
 # The pack files implementers are pointed at, next to this script (installed or in the lockin repo).
 pack_leaks(){ local d; d=$(dirname "$0")
   grep -HniE 'wave[- ]?review' "$d/../../agents/implementer.md" "$d/references/implementer-brief.md" "$d/references/ui-gate.md" \
@@ -1086,6 +1087,12 @@ cmd_selftest(){
   for c in suite deploy journeys; do "$self" gate "$fd" "$c" "$t/suite.log" >/dev/null 2>&1; done
   "$self" gate "$fd" replay "skip: no session" >/dev/null 2>&1; out=$("$self" gate "$fd" 2>&1); has "all 8 gates recorded" || bad "F all: $out"
   out=$("$self" finish "$fd" 2>&1) && has "removed $iw" && ok "F finish runs its worktree checks once every gate is recorded" || bad "F finish all: $out"
+
+  # K. a huddle on a grind change keeps seat prototypes naming grind's own files in the feature dir's huddle/
+  git init -q -b main "$t/hd"; fd=$t/hd/.scratch/feat; ticket "$fd" 01 >/dev/null; mkdir -p "$fd/huddle/A"
+  echo 'diff --git a/skills/grind/references/wave-review.md b/skills/grind/references/wave-review.md' > "$fd/huddle/A/prototype.patch"
+  out=$("$self" check "$fd" 2>&1) && ok "K check skips a huddle's raw seat output" || bad "K huddle: $out"
+  echo 'the wave review' > "$fd/notes.md"; out=$("$self" check "$fd" 2>&1) && bad "K a leak outside huddle/ must fail check" || ok "K check still finds a leak outside huddle/"
 
   # L. Link IDs: new opts a fresh feature dir in (no ticket, no record lines); check validates opted-in dirs only
   git init -q -b main "$t/ln"; fd=$t/ln/.scratch/feat
