@@ -117,7 +117,7 @@ Building blocks the skills above call:
 
 Project docs (`AGENTS.md`, glossary, ADRs, design rules, the verify skill's feature map) rot as code moves.
 `skills/warmup/scripts/check-project-docs.mjs <project>` fails on provably wrong facts (dead paths, missing branches, a feature map off the feature-map shape).
-It warns on staleness (build config changed after a repo `AGENTS.md`, a week since the last full `/rescout` while code moved).
+It warns on staleness (build config changed after a repo `AGENTS.md`, a week since the last full `/rescout` while code moved), and on a project `AGENTS.md` without a `## Critical flows` section.
 The check runs when `/lockin` turns on, in grind's docs-sync gate, and at the end of `/warmup`.
 A weekly full `/rescout` pass runs unattended on each repo's latest base branch (`skills/rescout/scripts/weekly.sh --install <project>`, launchd).
 Who updates which file is the "Keeping it true" table in `skills/warmup/SKILL.md`.

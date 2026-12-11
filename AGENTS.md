@@ -129,6 +129,7 @@ node pi/tui.ts --selftest                                # pi TUI harness: scree
 bash skills/grind/grind.sh selftest && node skills/grind/metrics.ts --selftest   # grind (status.ts, links.ts and subagents.ts --selftest run inside the selftest)
 node skills/replay/scripts/recur.ts --selftest && node skills/replay/scripts/sessions.ts --selftest && node skills/replay/scripts/session-trends.ts --selftest && node skills/replay/scripts/tokens.ts --selftest   # replay scripts
 node skills/lore/scripts/precedent.ts --selftest         # precedent search
+node skills/warmup/scripts/check-project-docs.mjs --selftest   # project docs check: the critical flows warning
 bash skills/genre/scripts/repos.sh --selftest && bash skills/genre/scripts/release-diff.sh --selftest
 bin/waitfor.sh --selftest
 for f in install.sh skills/*/*.sh skills/*/scripts/*.sh; do bash -n "$f"; done   # shell syntax
