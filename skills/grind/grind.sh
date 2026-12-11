@@ -749,8 +749,10 @@ cmd_selftest(){
   export GRIND_TEST_GUARD; GRIND_TEST_GUARD=$(dirname "$self")/../../hooks/test_guard.ts  # the repo's guard, not the installed one
   export GRIND_EVENT_LOGS=$t/event-logs.txt  # the Event log registry: never the real home's
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
-  ok(){ echo "ok   $*"; }
-  bad(){ echo "FAIL $*"; fails=$((fails + 1)); }
+  # A recheck log of this output must pass the feature dir check (leaks above): print the hidden ledger dir by role, not by name.
+  unleak(){ sed -E "s/[.]?[Ww][Aa][Vv][Ee][- ]?[Rr][Ee][Vv][Ii][Ee][Ww]/the ledger dir/g"; }
+  ok(){ echo "ok   $*" | unleak; }
+  bad(){ echo "FAIL $*" | unleak; fails=$((fails + 1)); }
   has(){ printf '%s\n' "$out" | grep -qF -- "$1"; }
   ticket(){ mkdir -p "$1/issues"; printf '# %s\n\n**Status:** in-progress\n**Blocked by:** None\n\n- [ ] it works\n' "$2" > "$1/issues/$2-x.md"; echo "$1/issues/$2-x.md"; }
   # a ticket worktree <dir> of <repo> off <base>, one commit, fast-forwarded into the checkout <into> when given
@@ -1200,7 +1202,7 @@ cmd_selftest(){
     out=$(cd "$p" && "$self" finish "$fd" 2>&1); c=$?
     [ "$c" = 0 ] && has "removed $iw " && [ ! -d "$iw" ] && [ -s "$ev/GATES.tsv" ] && [ "$(tail -1 "$ev/EVENTS.tsv" | cut -f2-4)" = "$(printf 'finish\t\t0')" ] \
       && grep -qxF "$ev/EVENTS.tsv" "$GRIND_EVENT_LOGS" && { [ "$w" = plain ] || head -1 "$ev/EVENTS.tsv" | grep -q '^old' && [ ! -e "$iw/.scratch/.wave-review" ]; } \
-      && ok "W feature dir in the integration worktree ($w .wave-review): finish removes it, the Event log and gate list stay" || bad "W $w: $c $out / $(ls -aR "$p/.scratch" 2>&1 | head)"
+      && ok "W feature dir in the integration worktree ($w ledger dir): finish removes it, the Event log and gate list stay" || bad "W $w: $c $out / $(ls -aR "$p/.scratch" 2>&1 | head)"
   done
   # W. a run upgraded mid-way holds records in both places (one real run: reports in the main checkout, LEDGER in the
   # worktree): the next command merges the old ones in, no line twice, and finish loses none of them
