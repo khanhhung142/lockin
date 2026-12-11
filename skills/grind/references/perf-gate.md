@@ -10,8 +10,11 @@ The orchestrator marks the ticket `Perf: required` in the wave checkpoint (see S
 - The spec or the ticket names a budget (latency, p95, throughput, memory, bundle size, query count).
 - The ticket touches a hot path: a request handler on the gateway/proxy path, a per-message or per-row loop, a DB query on a list endpoint, a render loop for a long list.
 - The ticket swaps an algorithm, a data structure, an index, or a caching layer.
+- The ticket's scope touches the code of one of the project's critical flows (`## Critical flows` in its `AGENTS.md`), judged from the ticket itself, since no diff exists yet; only the tickets that touch it, not every ticket of a critical feature, and `required` when unsure.
 
 Otherwise the ticket is `Perf: n/a - <reason>`, and the implementer skips this file.
+
+A `Perf: required` ticket of a service with a row in the project's `docs/resource-budget.md` also gets the Budget run below, beside the four boxes; a service without a row gets the four boxes only.
 
 ## The four boxes
 
@@ -41,3 +44,36 @@ The implementer fills all four in the ticket file under a `## Perf` heading befo
 - Treatment crosses the fail line and you can fix it without changing behaviour: fix it, re-measure, record both runs.
 - Treatment crosses the fail line and fixing it would change behaviour or scope: return `blocked`.
   Accepting a budget miss is a business question for the user, never a default.
+- A Budget run condition still fails after any fix that keeps behaviour: return `blocked` with the Budget run table, baseline and treatment; grind sets the ticket `needs-human` with those numbers.
+
+## Budget run
+
+A load test against one production pod's envelope, read from `docs/resource-budget.md` (`~/.claude/skills/warmup/references/resource-budget.md`).
+Two places run it, with the same five conditions:
+
+- The Solution step (`~/.claude/skills/grind/references/solution-step.md`): for a critical task with code on a request path or a job that takes prod traffic, each huddle seat runs it on its prototype; a miss goes into `SOLUTION.md` with its numbers, and the user decides it at the Solution gate.
+- The build: a `Perf: required` ticket of a service with a budget row runs it beside the four boxes; a miss is the `blocked` outcome above.
+
+### Setup
+
+- **Load**: 2 x (the 30-day peak traffic / the replicas at that peak), both from the service's budget rows: twice one pod's share of the peak, in requests per second (messages or rows per second for a job).
+- **Cap**: only the touched service is capped, in one container at one pod's CPU and RAM limits: `docker run --cpus=<cpu limit> --memory=<ram limit> --memory-swap=<ram limit>` (equal values, so swap cannot hide memory pressure), or `cpus`, `mem_limit` and `memswap_limit` in compose.
+  Every other service runs uncapped, as the verify stack starts it.
+- **Native service**: a service the verify stack runs natively (a dev server, a binary on the host) gets a container built from the worktree for the run, named and labelled like any container the unit creates, and removed after.
+- **Baseline**: the same cap and load against the code before the change (the integration branch tip at build, the base commit at the Solution step), because conditions 4 and 5 compare against it.
+- **One at a time**: Budget runs go one after another on a quiet host, never beside another load run or benchmark; take the same lock as the benches above and record `uptime` before each.
+- **Duration**: hold the load until RAM stops rising, at least 10 minutes and until the RAM samples have set no new high for 5 minutes; a run stopped while RAM still climbs proves nothing.
+
+### The five conditions
+
+The run passes only when all five hold.
+
+| # | Condition | How it is read |
+| --- | --- | --- |
+| 1 | No OOM and no restart | After the run, `docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' <container>` prints `false 0`; a child killed by OOM sets `true` while the container still runs, so read it, not the status. |
+| 2 | Peak RAM at most 80% of the limit | The highest of `docker stats --no-stream --format '{{.MemUsage}}' <container>`, sampled every 5 s for the whole run; it reports the working set, the measure the budget's RAM peak uses. |
+| 3 | CPU throttled in under 10% of periods | `docker exec <container> cat /sys/fs/cgroup/cpu.stat` before and after the load (cgroup v2); the change in `nr_throttled` divided by the change in `nr_periods` is under 0.10. An image without `cat` is read from the host's tree: `docker run --rm --cgroupns=host -v /sys/fs/cgroup:/cg:ro <any small image> cat /cg/docker/<full container id>/cpu.stat` (cgroupfs driver; the systemd driver puts it under `system.slice/docker-<id>.scope`). |
+| 4 | Error rate not above baseline | The load tool's failed requests (non-2xx, timeouts, transport errors) divided by all requests, at most the baseline run's. |
+| 5 | p99 not more than 10% worse than baseline | The load tool's p99 latency, at most 1.1 x the baseline run's; rerun the pair when their `uptime` load averages differ widely. |
+
+Record the run under the ticket's `## Perf` heading (or the seat's evidence at the Solution step) as one row per condition: the condition, the raw reading, baseline and treatment, pass or miss, plus the load, the cap and the commands used.
