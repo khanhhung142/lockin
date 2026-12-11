@@ -56,7 +56,7 @@ Two places run it, with the same five conditions:
 
 ### Setup
 
-- **Load**: 2 x (the 30-day peak traffic / the replicas at that peak), both from the service's budget rows: twice one pod's share of the peak, in requests per second (messages or rows per second for a job).
+- **Load**: 2 x the service's `Peak traffic per pod, 30 days` row (query `traffic-per-pod`: the traffic divided by the available replicas at the same step, at its 30-day high): twice one pod's share of the peak, in requests per second (messages or rows per second for a job).
 - **Cap**: only the touched service is capped, in one container at one pod's CPU and RAM limits: `docker run --cpus=<cpu limit> --memory=<ram limit> --memory-swap=<ram limit>` (equal values, so swap cannot hide memory pressure), or `cpus`, `mem_limit` and `memswap_limit` in compose.
   Every other service runs uncapped, as the verify stack starts it.
 - **Native service**: a service the verify stack runs natively (a dev server, a binary on the host) gets a container built from the worktree for the run, named and labelled like any container the unit creates, and removed after.
