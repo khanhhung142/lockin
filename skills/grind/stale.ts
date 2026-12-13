@@ -10,13 +10,15 @@
 //
 // Old text: string literals ("...", '...', `...` without ${}), text between tags (>text<) and locale keys on the lines
 // the ticket removed (<base>...<tip>, and each --range: a ticket merged twice, a fix round after its first merge, is
-// checked over both; test, doc, lock and generated files aside), plus each run of two or more words a changed literal
-// lost against its paired new line.
+// checked over both; test, doc, lock and generated files aside), plus each fragment a changed literal lost against its
+// paired new line (a run of words, a single word too: "price_missing" from "Calls are refused (price_missing)").
 // A test line asserts a text when it holds it whole: a one-word text as a whole literal (quotes, tag or regex slashes
 // around it), a longer one at word boundaries ("Later" is no hit in "Later system.").
 // A hit counts only when its text is gone from the code (test and Markdown files aside) of the ticket's repo at <tip>
 // and of the repo the test lives in, also as the output of a template or format string (`weights[${i}].weight`,
-// "weights[%d].weight"), since text still shipped keeps its tests right.
+// "weights[%d].weight"), since text still shipped keeps its tests right; a lost fragment counts in the ticket's own
+// repo even while it ships elsewhere, since the element that showed it no longer does (a row's "price_missing" moved
+// into a paragraph left its row assertion red, an 86-ticket run); a false hit costs one more test in tests.sh.
 // A test file of the repo at <tip> holding one outside a comment line is covered when a targeted command (--tests) that
 // is no journeys.sh line names its repo-relative path or its directory; a journey (journeys/), which recheck skips, only
 // when an evidence file other than tests.sh and recheck.log names its path (the run's command and log, or the
@@ -61,20 +63,23 @@ export function literals(line: string, path: string): string[] {
   return out;
 }
 
-// The runs of two or more words the old line has and the new one lost (a longest common subsequence of words).
+// The fragments the old line has and the new one lost: each run of words and punctuation (a longest common subsequence
+// of those tokens) holding a word, as the old line writes it; a single word only when it reads as a code or a term
+// (in brackets or quotes, or holding _, a digit or an inner capital): a plain word a sentence lost ('that') is rewording.
 export function lostRuns(old: string, now: string): string[] {
-  const a = old.trim().split(/\s+/), b = now.trim().split(/\s+/);
+  const tok = (s: string) => [...s.matchAll(/[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu)].map((m) => ({ t: m[0], i: m.index, e: m.index + m[0].length }));
+  const a = tok(old), b = tok(now);
   const L = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
-  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) L[i][j] = a[i].t === b[j].t ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
   const runs: string[] = [];
-  let run: string[] = [];
+  let run: typeof a = [];
   const flush = () => {
-    const t = run.join(" ").replace(/^[\s"'`(,.;:]+|[\s"'`),.;:]+$/g, "");
-    if (run.length >= 2) runs.push(...good(t));
+    const words = run.filter((x) => /[\p{L}\p{N}_]/u.test(x.t));
+    if (words.length > 1 || (words.length === 1 && (/^[(\[{"'`<]/.test(run[0].t) || /[_\d]|\p{Ll}\p{Lu}/u.test(words[0].t)))) runs.push(...good(old.slice(run[0].i, run.at(-1)!.e).replace(/^[\s"'`(,.;:]+|[\s"'`),.;:]+$/g, "")));
     run = [];
   };
   for (let i = 0, j = 0; i < a.length;) {
-    if (j < b.length && a[i] === b[j]) { flush(); i++; j++; }
+    if (j < b.length && a[i].t === b[j].t) { flush(); i++; j++; }
     else if (j < b.length && L[i][j + 1] >= L[i + 1][j]) j++;
     else run.push(a[i++]);
   }
@@ -82,16 +87,19 @@ export function lostRuns(old: string, now: string): string[] {
   return runs;
 }
 
-export function oldText(diff: string): Set<string> {
+// lost, when given, receives the fragments lostRuns found (they count while still shipped elsewhere, see the header).
+export function oldText(diff: string, lost?: Set<string>): Set<string> {
   const out = new Set<string>();
   let path = "", rem: string[] = [], add: string[] = [];
   const hunk = () => {
     if (!notCode(path)) {
+      const moved = new Set(add.map((l) => l.trim()));
       rem.forEach((l, i) => {
         const lits = literals(l, path);
         for (const x of lits) out.add(x);
-        // only words inside a literal: a reworded code comment is no text a test asserts (it matched test comments)
-        if (i < add.length) for (const x of lostRuns(l, add[i])) if (lits.some((y) => y.includes(x))) out.add(x);
+        // only words inside a literal: a reworded code comment is no text a test asserts (it matched test comments);
+        // a line the hunk adds again (indented anew) lost nothing, whatever line its index pairs it with
+        if (i < add.length && !moved.has(l.trim())) for (const x of lostRuns(l, add[i])) if (lits.some((y) => y.includes(x))) { out.add(x); lost?.add(x); }
       });
     }
     rem = []; add = [];
@@ -183,7 +191,8 @@ export function run(a: string[]): { out: string; code: number } {
   const ranges = [[base, tip], ...a.flatMap((x, i) => (x === "--range" && a[i + 2] !== undefined ? [[a[i + 1], a[i + 2]]] : []))];
   const tmp = mkdtempSync(join(tmpdir(), "stale-"));
   try {
-    const texts = [...new Set(ranges.flatMap(([b, t]) => [...oldText(git(repo, ["diff", "--no-color", "--no-ext-diff", "--no-renames", "-U0", `${b}...${t}`]))]))];
+    const lost = new Set<string>();
+    const texts = [...new Set(ranges.flatMap(([b, t]) => [...oldText(git(repo, ["diff", "--no-color", "--no-ext-diff", "--no-renames", "-U0", `${b}...${t}`]), lost)]))];
     const live = new Map<string, boolean>();
     const ships = (r: string, ref: string, t: string) => {
       const k = `${r}\0${ref}\0${t}`;
@@ -193,7 +202,7 @@ export function run(a: string[]): { out: string; code: number } {
     const hits: Hit[] = [];
     const scan = (r: string, ref: string, own: boolean) => {
       const seen = new Set<string>();
-      const gone = (t: string) => !ships(repo, tip, t) && (own || !ships(r, ref, t));
+      const gone = (t: string) => (own && lost.has(t)) || (!ships(repo, tip, t) && (own || !ships(r, ref, t)));
       for (const l of testHits(r, ref, texts, tmp)) {
         if (seen.has(l.path)) continue;
         const t = texts.filter((x) => holds(l.content, x)).sort((x, y) => y.length - x.length).find(gone);
@@ -237,6 +246,10 @@ function selftest(): number {
   const r = lostRuns("'A chat is Handed off when the bot calls the transfer_agent tool, when the relay hands it to a person.',",
     "'A chat is Handed off when the bot asks for a person, when the relay hands it to a person.',");
   ok("lostRuns: the words a changed sentence lost", r.some((x) => x.includes("transfer_agent tool")), r);
+  const r1 = lostRuns("    refused: 'Calls are refused (price_missing)',", "    refused: 'Calls are refused',");
+  ok("lostRuns: a single word a literal lost, its brackets cut", JSON.stringify(r1) === '["price_missing"]', r1);
+  const r2 = lostRuns("'keep that path'", "'keep the path'");
+  ok("lostRuns: a plain word a sentence lost is rewording, no fragment", r2.length === 0, r2);
   ok("oldText skips test, doc and generated files", oldText("diff --git a/e2e/a.spec.ts b/e2e/a.spec.ts\n@@ -1 +1 @@\n-'Old title here'\ndiff --git a/README.md b/README.md\n@@ -1 +1 @@\n-'Old title here'\ndiff --git a/src/api/generated/x.ts b/src/api/generated/x.ts\n@@ -1 +1 @@\n-'Old title here'\n").size === 0);
   ok("covered: path, file name or directory in the commands; a journey in the evidence; another repo by a follow-up",
     covered({ repo: "a", own: true, path: "internal/calllog/query_test.go", line: "1", text: "x" }, "GOWORK=off go test ./internal/calllog/ -run TestX", "", "")
@@ -319,6 +332,24 @@ function selftest(): number {
   const y = run([t, m1, "t2", "--range", `${m1}^1`, `${m1}^2`, "--tests", join(t, "none.sh"), "--evidence", join(t, "none"), "--decisions", join(t, "D.md")]);
   ok("--range adds an earlier merge's diff: the fix round alone finds nothing, with the first merge's range the old text is back",
     x.code === 0 && y.code === 1 && /"Later"/.test(y.out), [x, y]);
+  // a code moved out of a row's label into a paragraph (a 12-ticket round): the row's test still asserts it, and the
+  // code still ships in the paragraph; the fragment the label lost counts, in the ticket's own repo only
+  g("checkout", "-q", "main");
+  writeFileSync(join(t, "src/p.ts"), "export const p = {\n  refused: 'Calls are refused (price_missing)',\n  body: 'No price: calls are refused (price_missing).',\n}\n");
+  writeFileSync(join(t, "e2e/prices.spec.ts"), "await expect(row).toContainText('price_missing')\n");
+  writeFileSync(join(o, "internal/p_test.go"), 'want := "price_missing"\n');
+  writeFileSync(join(o, "internal/p.go"), 'const code = "price_missing"\n');
+  go("add", "-A");
+  go("commit", "-qm", "p");
+  g("add", "-A");
+  g("commit", "-qm", "p");
+  g("checkout", "-qb", "t3");
+  writeFileSync(join(t, "src/p.ts"), "export const p = {\n  refused: 'Calls are refused',\n  body:\n    'No price: calls are refused with <code>price_missing</code>.',\n}\n");
+  g("commit", "-qam", "t3");
+  writeFileSync(join(t, "t3.sh"), "pnpm e2e e2e/other.spec.ts\n");
+  x = run([t, "main", "t3", "--tests", join(t, "t3.sh"), "--evidence", join(t, "none"), "--decisions", join(t, "D.md"), "--other", `${o}=main`]);
+  ok("a fragment a changed literal lost is a hit while the code still ships it elsewhere, in the ticket's own repo only",
+    x.code === 1 && /e2e\/prices\.spec\.ts:1 asserts "price_missing" - MISSING from the targeted commands/.test(x.out) && !/p_test\.go/.test(x.out), x);
   rmSync(o, { recursive: true, force: true });
   rmSync(t, { recursive: true, force: true });
   console.log(bad ? `selftest: ${bad} failed` : "selftest ok");
