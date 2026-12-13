@@ -416,7 +416,8 @@ const parent = (p: string) => p.slice(0, p.lastIndexOf("/")) || "/";
 
 const branchLogs = new Map<string, [old: string, now: string, at: number][]>();
 /** Every move of the repo's branches, local and remote-tracking, replay/* and retro/* left out, from the reflog files
- * (`<old> <new> <who> <unix time> <zone>\t<message>`); a branch's creation (old all zeros) is left out too. */
+ * (`<old> <new> <who> <unix time> <zone>\t<message>`); a branch's creation (old all zeros) is left out too, and so is
+ * every reflog that is no branch's (refs/stash, refs/bisect, refs/notes). */
 function branchLog(repo: string): [string, string, number][] {
 	let out = branchLogs.get(repo);
 	if (out) return out;
@@ -426,7 +427,7 @@ function branchLog(repo: string): [string, string, number][] {
 		for (const e of fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }) : []) {
 			const sub = name ? `${name}/${e.name}` : e.name;
 			if (e.isDirectory()) walk(path.join(d, e.name), sub);
-			else if (!/^(?:heads|remotes\/[^/]+)\/(?:replay|retro)\/|^remotes\/[^/]+\/HEAD$/.test(sub)) {
+			else if (/^(?:heads|remotes\/[^/]+)\/(?!(?:replay|retro)\/)/.test(sub) && !/^remotes\/[^/]+\/HEAD$/.test(sub)) {
 				for (const line of fileLines(path.join(d, e.name))) {
 					const m = line.match(/^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) [^\t]*?(\d+) [+-]\d{4}(?:\t|$)/);
 					if (m && !/^0+$/.test(m[1])) out!.push([m[1], m[2], Number(m[3])]);
@@ -452,8 +453,8 @@ function landedAt(repo: string, sha: string): string | null {
 	if (first < Infinity) return localTime(new Date(first * 1000).toISOString());
 	const refs = (git("-C", repo, "for-each-ref", "--contains", sha, "--format=%(refname)", "refs/heads", "refs/remotes") ?? "").split("\n");
 	if (!refs.some((ref) => ref && !/^refs\/(?:heads|remotes\/[^/]+)\/(?:replay|retro)\/|^refs\/remotes\/[^/]+\/HEAD$/.test(ref))) return null;
-	const at = git("-C", repo, "log", "-1", "--format=%cI", sha);
-	return at ? localTime(at) : null;
+	const at = git("-C", repo, "log", "-1", "--format=%ct", sha); // unix time: localTime reads no zone behind UTC
+	return at ? localTime(new Date(Number(at) * 1000).toISOString()) : null;
 }
 
 /** When the fix of a class went live: the latest landing (landedAt) of the commits its text names (7 to 40 hex
@@ -619,12 +620,34 @@ function selftest(): number {
 		if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`);
 		return r.stdout.trim();
 	};
+	// a commit as a log names it: at least `min` hex characters, with a digit and a letter, as fixLive reads one (an
+	// all-digit --short=7 is no commit word, and the base commit's time makes every hash differ per run)
+	const short = (ref: string, min: number) => {
+		const sha = gitAt("2026-01-21T00:00:00Z", "rev-parse", ref);
+		let n = min;
+		while (!/\d/.test(sha.slice(0, n)) || !/[a-f]/.test(sha.slice(0, n))) n++;
+		return sha.slice(0, n);
+	};
 	gitAt("2026-01-21T00:00:00Z", "checkout", "-q", "-b", "replay/landed");
 	gitAt("2026-01-21T00:00:00Z", "commit", "-q", "--allow-empty", "-m", "fix that landed");
-	const landed = gitAt("2026-01-21T00:00:00Z", "rev-parse", "--short=7", "HEAD");
+	const landed = short("HEAD", 7);
 	gitAt("2026-01-25T00:00:00Z", "checkout", "-q", "main");
 	gitAt("2026-01-25T00:00:00Z", "merge", "-q", "--ff-only", "replay/landed");
-	const lost = gitAt("2026-01-25T00:00:00Z", "rev-parse", "--short=8", "replay/lost");
+	const lost = short("replay/lost", 8);
+	// review 1: a stash is no branch; the second stash (on replay/lost) moves refs/stash onto `lost` on 01-21
+	fs.writeFileSync(path.join(repo, "u1"), "x");
+	gitAt("2026-01-21T00:00:00Z", "stash", "-q", "-u");
+	gitAt("2026-01-21T00:00:00Z", "checkout", "-q", "replay/lost");
+	fs.writeFileSync(path.join(repo, "u2"), "x");
+	gitAt("2026-01-21T00:00:00Z", "stash", "-q", "-u");
+	gitAt("2026-01-21T00:00:00Z", "checkout", "-q", "main");
+	// review 1: a commit dated in a zone behind UTC (01-21 20:00 -05:00 is 01-22 10:00 at +09) on a branch created on
+	// it, so no reflog line moves a branch onto it and its commit date is the landing
+	gitAt("2026-01-21T20:00:00-05:00", "checkout", "-q", "-b", "replay/west");
+	gitAt("2026-01-21T20:00:00-05:00", "commit", "-q", "--allow-empty", "-m", "fix from the west");
+	const west = short("HEAD", 9);
+	gitAt("2026-01-21T20:00:00-05:00", "branch", "west-kept");
+	gitAt("2026-01-21T20:00:00-05:00", "checkout", "-q", "main");
 	const log = path.join(t, "log.md");
 	fs.writeFileSync(log, String.raw`
 ## 2026-01-10 - /replay (fixture)
@@ -685,6 +708,8 @@ function selftest(): number {
   Signature: landed-marker
 - Class: fixed by a commit nobody merged. Evidence: commits ${lost}.
   Signature: lost-marker
+- Class: fixed by a commit dated behind UTC. Evidence: commit ${west}.
+  Signature: west-marker
 - Class: broken.
   Signature: (unclosed
 
@@ -724,6 +749,8 @@ Backup of every edited file: ~/.agents/lockin/retro/backups/20260130-101114.
 		...piBash("14", "2026-01-22T00:00:00Z", "echo landed-marker"), // after its section, before the fix reached main
 		...piBash("15", "2026-01-26T00:00:00Z", "echo landed-marker"),
 		...piBash("16", "2026-01-22T00:00:00Z", "echo lost-marker"),
+		...piBash("17", "2026-01-22T00:30:00Z", "echo west-marker #before"), // 09:30 at +09, before the commit
+		...piBash("18", "2026-01-22T02:00:00Z", "echo west-marker #after"), // 11:00 at +09
 		piUser("2026-01-13T00:00:00Z", "now /replay this session"),
 		...piBash("11", "2026-01-13T00:00:00Z", "ALLOW_LOW_DISK=1 git worktree add ../proof")]);
 	jl(path.join(s, "--p--/replay.jsonl"), [piUser("2026-01-12T00:00:00Z", "/replay --since 2w"),
@@ -902,10 +929,12 @@ Backup of every edited file: ~/.agents/lockin/retro/backups/20260130-101114.
 		[/RECURRED +2026-01-25 09:00 +L\d+ +fixed by a commit that reached main later\n {2}--p--\/a\.jsonl:\d+ {2}bash: echo landed-marker\n(?! {2})/,
 			"a class naming its fix commit scores from when the commit reached a branch other than replay/* (a fast-forward at the merge), not from its section; a session id is no commit"],
 		[/RECURRED +2026-01-20 \+1d +L\d+ +fixed by a commit nobody merged\n {2}--p--\/a\.jsonl:\d+ {2}bash: echo lost-marker\n/,
-			"a named commit no branch but replay/* holds keeps the section's time"],
+			"a named commit no branch but replay/* holds keeps the section's time; a stash holding it is no branch"],
+		[/RECURRED +2026-01-22 10:00 +L\d+ +fixed by a commit dated behind UTC\n {2}--p--\/a\.jsonl:\d+ {2}bash: echo west-marker #after\n(?! {2})/,
+			"a commit date in a zone behind UTC is read in local time"],
 		[/BAD-REGEX .*broken/, "a bad regex is reported"],
 		[/RECURRED +2026-01-30 10:11 +L\d+ +fixed mid-morning\n {2}--p--\/a\.jsonl:2\d {2}bash: echo backup-marker\n(?! {2})/, "the section's backup time is the fix time"],
-		[/no Signature: 2 of 29 classes, 1 with no-regex, 1 with neither:\n {2}L\d+ +2026-01-10 {2}prose only, no signature\n(?! {2})/, "a class with neither Signature nor no-regex is listed, a no-regex one is not"],
+		[/no Signature: 2 of 30 classes, 1 with no-regex, 1 with neither:\n {2}L\d+ +2026-01-10 {2}prose only, no signature\n(?! {2})/, "a class with neither Signature nor no-regex is listed, a no-regex one is not"],
 		[/BLOCKED-5 +2026-01-10 .*done with open boxes/, "Event log refusals after the fix block, in every log a session names: not before the fix, not accepted, not unnamed"],
 		[/RECURRED +2026-01-10 .*set done by hand\n(?: {2}--p--\/pipe\.jsonl:\d+ {2}bash: grind\.sh set \.scratch\/(?:feat\/issues\/08-x\.md done \| tail -1|feat\/issues\/12-x\.md done \| cat|other\/issues\/07-x\.md done 2>&1 \| tail -1)\n){3}(?! {2})/,
 			"a session's grind call the Event log refused (same feature, command, ticket, a time in its run) is a block, piped or chained; one accepted, refused at another time or of another feature ran"],

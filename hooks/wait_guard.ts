@@ -5,9 +5,10 @@
  *   implementer slept 1700 s after its test had already failed, and four sessions slept 120-295 s at a time (retro 2026-12-07).
  * - A `kill -STOP` with a `curl` or `grpcurl` and no max time while the process is stopped can wait forever: a reviewer
  *   stopped a fake server, then curled that same process; the call hung 5 h 14 min (retro 2026-12-12).
- * - A `while`/`until` poll loop with a `sleep` and no deadline (a counter it compares, `timeout N bash -c`, or a clock
- *   check beside its condition) waits forever when its condition never comes: `until [ "$(date -u +%H%M)" -ge 0900 ];
- *   do sleep 50; done`, and a `while True` poll in a heredoc script run in the same command (`hold.py`, retro 2026-12-12).
+ * - A `while`/`until` poll loop with a `sleep` and no deadline (a counter it compares, `timeout N` around the command
+ *   that runs it, or a clock check beside its condition) waits forever when its condition never comes:
+ *   `until [ "$(date -u +%H%M)" -ge 0900 ]; do sleep 50; done`, and so does a `while True` poll in a heredoc script
+ *   the same command runs in the foreground, with no clock or compared counter (`hold.py`, retro 2026-12-12).
  *
  * `~/.agents/bin/waitfor.sh` returns as soon as a process exits, a log line appears or a port answers, and gives up at
  * its `--timeout`. Sleeps under 60 s pass, and so do loops over input (`while read`) and loops sent to the background.
@@ -43,11 +44,15 @@ const SIGNAL = (sig: string) => new RegExp(`${AT}(?:\\S*/)?(?:kill|pkill|killall
 const STOP = SIGNAL("STOP");
 const CONT = SIGNAL("CONT");
 const CURL = new RegExp(`${AT}(?:\\S*/)?(curl|grpcurl)\\b`, "g");
-// curl's `-m 5`, `-sSm5`, `--max-time 5`, grpcurl's `-max-time 5`; `--connect-timeout` is no limit on a stopped server,
-// whose kernel still accepts the connection.
-const MAX_TIME = /(?:^|\s)(?:--?max-time(?:[=\s]|$)|-[A-Za-z]*m\s*[\d$])/;
-const TIMEOUT_BEFORE = /\bg?timeout\s+(?:-\S+\s+)*[\d.]+[smhd]?\s+$/;
-const TIMEOUT_SHELL = /\bg?timeout\s+(?:-\S+\s+)*[\d.]+[smhd]?\s+(?:\S*\/)?(?:ba|z|da|k)?sh\s+(?:-[A-Za-z]+\s+)*$/;
+// curl's `-m 5`, `-sSm5`, `-m "$T"`, `--max-time 5`, grpcurl's `-max-time 5`; `--connect-timeout` is no limit on a
+// stopped server, whose kernel still accepts the connection.
+const MAX_TIME = /(?:^|\s)(?:--?max-time(?:[=\s]|$)|-[A-Za-z]*m\s*[\d$"'])/;
+// `timeout [-k 5] [--signal=KILL] 30 ` in command position: whatever command follows has a deadline.
+const TIMEOUT = String.raw`${AT}g?timeout\s+(?:-[ks]\s+\S+\s+|-\S+\s+)*[\d.]+[smhd]?\s+`;
+const TIMEOUT_BEFORE = new RegExp(`${TIMEOUT}$`);
+// ... and a group (an unwrapped `sh -c` body) opening later in that command runs under it:
+// `timeout 60 docker exec db sh -c (`
+const TIMEOUT_WRAP = new RegExp(`${TIMEOUT}[^;&|\\n(){}]*$`);
 const KEYWORD = /(?<=(?:^|[;&|(){}\n])[ \t]*|\b(?:do|then|else)\s+)(while|until|for|select|do|done)\b/g;
 const READ = /^\s*(?:[A-Za-z_]\w*=\S*\s+)*read\b/;
 // after a loop or group: redirections, then a lone `&` (not &&, &>, >&)
@@ -86,9 +91,16 @@ function commandEnd(s: string, i: number): number {
 		else if (dq) continue;
 		else if (c === "(") depth++;
 		else if (c === ")" && depth-- === 0) return i;
-		else if (depth === 0 && /[;&|\n]/.test(c)) return i;
+		else if (depth === 0 && /[;&|\n]/.test(c) && !(c === "&" && (/[<>]/.test(s[i - 1]) || s[i + 1] === ">"))) return i; // `2>&1`, `&>f` redirect
 	}
 	return s.length;
+}
+
+/** Whether the pipeline whose command ends at `i` of the masked `s` is sent to the background with a lone `&`. */
+function backgrounded(s: string, i: number): boolean {
+	let e = commandEnd(s, i);
+	while (s[e] === "|" && s[e + 1] !== "|") e = commandEnd(s, e + 1);
+	return s[e] === "&" && s[e + 1] !== "&";
 }
 
 /** Matching `(...)` and `{ ...; }` pairs of the masked code, as [open, close]. */
@@ -122,7 +134,8 @@ function stoppedCall(cmd: string): string | null {
 	for (const m of code.matchAll(CURL)) {
 		const at = m.index + m[0].length - m[1].length;
 		const call = code.slice(at, commandEnd(code, at));
-		if (MAX_TIME.test(call) || TIMEOUT_BEFORE.test(code.slice(0, at))) continue;
+		if (MAX_TIME.test(call) || TIMEOUT_BEFORE.test(masked.slice(0, at))) continue;
+		if (pairs.some(([o, c]) => o < at && at < c && TIMEOUT_WRAP.test(masked.slice(0, o)))) continue; // `timeout 60 bash -c 'curl ...'`
 		const fn = fns.find((f) => f.open < at && at < f.close);
 		if (fn ? calledWhileStopped(fn.name) : stopped(at)) return cmd.slice(at, at + call.length);
 	}
@@ -130,8 +143,8 @@ function stoppedCall(cmd: string): string | null {
 }
 
 /** The first `while`/`until` poll loop with no deadline, as written, or null. A poll has a `sleep` in its body; a
- * deadline is a counter the loop changes and compares, a `timeout N bash -c` around it, or a clock check (`$SECONDS`,
- * `date +%s`) beside another way out. A clock check alone is a blind wait until a time. Passes: `while read` (input
+ * deadline is a counter the loop changes and compares, a `timeout [opts] N` around the command that holds it
+ * (`timeout 60 docker exec db sh -c ...`), or a clock check (`$SECONDS`, `date +%s`) beside another way out. A clock check alone is a blind wait until a time. Passes: `while read` (input
  * ends it) and a loop in the background (`done &`, `( ... ) &`), which never holds the call; a background loop that
  * never ends leaks a process instead. */
 function blindLoop(cmd: string, code: string): string | null {
@@ -152,7 +165,7 @@ function blindLoop(cmd: string, code: string): string | null {
 		if (!ANY_SLEEP.test(body) || READ.test(cond)) continue;
 		const around = pairs.filter(([o, c]) => o < l.start && c >= l.end + 4);
 		if (BACKGROUND.test(code.slice(l.end + 4)) || around.some(([, c]) => BACKGROUND.test(code.slice(c + 1)))) continue;
-		if (around.some(([o]) => TIMEOUT_SHELL.test(code.slice(0, o)))) continue;
+		if (around.some(([o]) => TIMEOUT_WRAP.test(code.slice(0, o)))) continue;
 		const text = cmd.slice(l.start, l.end + 4); // unmasked: `[ "$n" -ge 60 ]` compares inside quotes
 		const counted = [...text.matchAll(/\b([A-Za-z_]\w*)=\$\(\(\s*\$?\{?([A-Za-z_]\w*)\}?\s*[-+]|\(\(\s*\$?([A-Za-z_]\w*)\s*(?:\+\+|--|[-+]=)|\(\(\s*(?:\+\+|--)\s*([A-Za-z_]\w*)|\blet\s+"?([A-Za-z_]\w*)\s*(?:\+\+|--|[-+]=)|\$\(\(\s*([A-Za-z_]\w*)\s*(?:\+\+|--|[-+]=)/g)]
 			.map((m) => (m[1] && m[1] === m[2] ? m[1] : m[3] ?? m[4] ?? m[5] ?? m[6]))
@@ -165,20 +178,31 @@ function blindLoop(cmd: string, code: string): string | null {
 	return null;
 }
 
+/** A Python counter the poll changes (`n += 1`) and compares (`if n > 30: break`), the bash rule's counted deadline. */
+function pyCounted(body: string): boolean {
+	return [...body.matchAll(/^\s*([A-Za-z_]\w*)\s*[-+]=\s*\d/gm)].some(([, v]) =>
+		new RegExp(String.raw`\b${v}\s*(?:[<>]=?|==|!=)|(?:[<>]=?|==|!=)\s*${v}\b`).test(body));
+}
+
 /** A heredoc script the command runs (fed to an interpreter, or written to a file the command then names) that polls
- * with `while True:` and `sleep(` and reads no clock or deadline. shortcut: Python only, the shape seen (`hold.py`). */
+ * with `while True:` and `sleep(`, reads no clock or deadline, compares no counter, and is not sent to the background.
+ * shortcut: Python only, the shape seen (`hold.py`). */
 function blindPoll(cmd: string): string | null {
 	for (const m of cmd.matchAll(HEREDOC)) {
 		const bodyStart = m.index + m[0].length;
 		const end = new RegExp(`^${m[1] ? "\\t*" : ""}${escapeRe(m[3])}[ \\t]*$`, "m").exec(cmd.slice(bodyStart));
 		const body = cmd.slice(bodyStart, end ? bodyStart + end.index : cmd.length);
-		if (!PY_POLL.test(body) || !/\bsleep\(/.test(body) || PY_DEADLINE.test(body)) continue;
+		if (!PY_POLL.test(body) || !/\bsleep\(/.test(body) || PY_DEADLINE.test(body) || pyCounted(body)) continue;
 		const before = cmd.slice(cmd.lastIndexOf("\n", m.index - 1) + 1, m.index);
+		if (RUNS_SCRIPT.test(before)) { // fed to an interpreter; a `> f` after the tag redirects its output
+			if (!backgrounded(mask(m[4]), 0)) return "a heredoc script";
+			continue;
+		}
 		const file = (before.match(/>\s*([^\s;&|<>]+)\s*$/) ?? m[4].match(/^[^;&|]*?>\s*([^\s;&|<>]+)/))?.[1];
-		const after = end ? cmd.slice(bodyStart + end.index + end[0].length) : "";
+		const after = end ? mask(cmd.slice(bodyStart + end.index + end[0].length)) : "";
 		const name = file?.split("/").at(-1);
-		if (RUNS_SCRIPT.test(before) && !file) return "a heredoc script";
-		if (name && new RegExp(String.raw`(?:\b(?:python3?|node|ruby|perl|bash|sh|zsh)(?:\s+-\S+)*\s+|(?:^|[\s;&|(])\./)(?:\S*/)?${escapeRe(name)}(?=[\s;&|)]|$)`, "m").test(after)) return file!; // allow-python: "the interpreters a written script runs under"
+		const run = name && new RegExp(String.raw`(?:\b(?:python3?|node|ruby|perl|bash|sh|zsh)(?:\s+-\S+)*\s+|(?:^|[\s;&|(])\./)(?:\S*/)?${escapeRe(name)}(?=[\s;&|)]|$)`, "m").exec(after); // allow-python: "the interpreters a written script runs under"
+		if (run && !backgrounded(after, run.index + run[0].length)) return file!; // allow-python: "`python3 srv.py &` holds nothing, as `done &`"
 	}
 	return null;
 }
@@ -321,6 +345,7 @@ export const CASES: { block: [Finding["rule"], string][]; allow: string[] } = {
 		["stop", "kill -s STOP $P\necho \"code $(curl -s -o /dev/null -w '%{http_code}' $API/x)\"\nkill -s CONT $P"],
 		["stop", "c() { echo \"$1 $(curl -s $API$2)\"; }\nc ok /a\nkill -STOP $P\nc down /b\nkill -CONT $P"], // a function called while stopped
 		["stop", "ALLOW_SLEEP='the fake server is stopped on purpose' kill -STOP $P; curl -s x; kill -CONT $P"], // no override
+		["stop", "kill -STOP $P; timeout 60 bash -c 'echo up'; curl -s x; kill -CONT $P"], // the timeout wraps another command
 		// poll loops with no deadline (retro 2026-12-12 and the 30-day corpus)
 		["loop", 'until [ "$(date -u +%H%M)" -ge 0900 ]; do sleep 50; done; date -u'],
 		["loop", "while [ $(date -u +%s) -lt $T ]; do sleep 30; done"], // a clock alone is a blind wait
@@ -333,9 +358,13 @@ export const CASES: { block: [Finding["rule"], string][]; allow: string[] } = {
 		["loop", "i=0; while ! grep -q ok x.log; do i=$((i+1)); sleep 2; done"], // counted, never compared
 		["loop", "bash -c 'until grep -q ok x.log; do sleep 2; done'"],
 		["loop", "ALLOW_SLEEP=tbd; until grep -q ok x.log; do sleep 2; done"],
+		["loop", "timeout 60 docker exec db sh -c 'pg_isready'; until grep -q ok x.log; do sleep 2; done"], // the timeout wraps another command
 		// a while True poll in a heredoc script the command runs (retro 2026-12-12: hold.py)
 		["poll", "cat > $D/hold.py <<'PY'\nimport time, urllib.request\nwhile True:\n    if urllib.request.urlopen(U, timeout=2).read(): break\n    time.sleep(0.005)\nPY\npython3 $D/hold.py 12 $PID > /tmp/h.txt"],
 		["poll", "python3 - <<'EOF'\nimport os, time\nwhile True:\n    if os.path.exists('/tmp/done'): break\n    time.sleep(1)\nEOF"], // allow-python: "test data, a heredoc script"
+		["poll", "python3 - <<'PY' > h.txt\nimport time\nwhile True:\n    time.sleep(1)\nPY"], // allow-python: "test data, its output redirected, not the script written"
+		["poll", "cat > s.py <<'PY'\nwhile True:\n    time.sleep(1)\nPY\npython3 s.py 2>&1 | tee s.log"], // allow-python: "test data, a redirect's & is no background"
+		["poll", "python3 - <<'PY'\nimport time\nn = 0\nwhile True:\n    n += 1\n    print(n)\n    time.sleep(1)\nPY"], // allow-python: "test data, counted but never compared"
 	],
 	allow: [
 		"sleep 5",
@@ -354,6 +383,10 @@ export const CASES: { block: [Finding["rule"], string][]; allow: string[] } = {
 		"kill -STOP $P; curl -s -m 3 localhost:9/x; kill -CONT $P",
 		"kill -STOP $P; curl -sSm5 localhost:9/x; curl --max-time=5 x; grpcurl -max-time 20 -plaintext h:1 s/M; kill -CONT $P",
 		"kill -STOP $P; timeout 10 curl -s x; kill -CONT $P",
+		"kill -STOP $P; timeout 60 bash -c 'curl -s x'; kill -CONT $P", // review 1: a timeout around the shell that runs the curl
+		"kill -STOP $P; timeout -k 5 10 curl -s x; kill -CONT $P",
+		"kill -STOP $P; curl -s x 2>&1 -m 5; kill -CONT $P", // a redirect's & does not end the call
+		'kill -STOP $P; curl -m "$T" x; curl -sm $T y; curl -m \'5\' z; kill -CONT $P', // review 1: a quoted or variable max time
 		"kill -STOP 46657; node focus.mjs light 1440; kill -CONT 46657; curl -s -m 3 http://127.0.0.1:19710/bot && echo alive",
 		"curl -s $API/before; kill -STOP $P; node probe.mjs; kill -CONT $P; curl -s $API/after",
 		"c() { curl -s $API$1; }; c /a; kill -STOP $P; node x.mjs; kill -CONT $P; c /b", // the function runs only while resumed
@@ -366,6 +399,9 @@ export const CASES: { block: [Finding["rule"], string][]; allow: string[] } = {
 		"END=$(( $(date +%s) + 300 )); until grep -q ok x.log || [ $(date +%s) -gt $END ]; do sleep 5; done",
 		"until grep -q ok x.log; do [ $SECONDS -gt 300 ] && break; sleep 5; done",
 		"timeout 300 bash -c 'until curl -sf localhost:8080/health; do sleep 5; done'",
+		"timeout 60 docker exec db sh -c 'until pg_isready; do sleep 1; done'", // review 1: a timeout around the command that holds the loop
+		"timeout -k 5 30 bash -c 'until curl -sf x; do sleep 2; done'",
+		"timeout --signal=KILL 30 bash -c 'until curl -sf x; do sleep 2; done' 2>&1 | tail -3",
 		"while read -r f; do adb pull $f; sleep 1; done < files.txt",
 		"ls | while IFS= read -r f; do echo $f; sleep 0.2; done",
 		"( while [ ! -f /tmp/stop ]; do uptime >> load.log; sleep 30; done ) & echo started",
@@ -377,6 +413,12 @@ export const CASES: { block: [Finding["rule"], string][]; allow: string[] } = {
 		"python3 - $PID <<'PY'\nimport os, time\nt = time.time()\nwhile True:\n    if time.time() - t > 40: break\n    time.sleep(0.05)\nPY", // allow-python: "test data, a heredoc script"
 		"python3 - <<'EOF'\ndef b36(n):\n    while True:\n        n //= 36\nEOF", // allow-python: "test data, a heredoc script"
 		"cat > notes.py <<'EOF'\nwhile True:\n    time.sleep(1)\nEOF\nwc -l notes.py",
+		// review 1: a script run in the background, as bash `done &` passes
+		"cat > srv.py <<'PY'\nwhile True:\n    time.sleep(1)\nPY\npython3 srv.py &\nsleep 2; curl -s -m 3 localhost:9", // allow-python: "test data, a written script run in the background"
+		"cat > srv.py <<'PY'\nwhile True:\n    time.sleep(1)\nPY\nnohup python3 srv.py > srv.log 2>&1 & echo $!", // allow-python: "test data, a written script run in the background"
+		"python3 - <<'PY' > s.log 2>&1 &\nwhile True:\n    time.sleep(1)\nPY", // allow-python: "test data, a heredoc script in the background"
+		// review 1: a Python counter compared against a limit, as the bash rule takes one
+		"python3 - <<'PY'\nimport time\nn = 0\nwhile True:\n    n += 1\n    if n > 30: break\n    time.sleep(1)\nPY", // allow-python: "test data, a counted poll"
 	],
 };
 
@@ -397,10 +439,11 @@ function selftest(): number {
 	if (performance.now() - t0 > 300) fail(`long inputs took ${Math.round(performance.now() - t0)} ms: a pattern backtracks`);
 	const m = message({ rule: "sleep", seconds: 300 }, "ALLOW_SLEEP=1 sleep 300");
 	if (!(m.includes("waitfor.sh") && m.includes("is not a reason") && m.includes('ALLOW_SLEEP="<reason>"'))) fail(`message: ${m}`);
-	for (const c of [CASES.block[18][1], CASES.block[25][1], CASES.block.at(-1)![1]]) {
+	const first = (rule: Finding["rule"]) => CASES.block.find(([r]) => r === rule)![1];
+	for (const c of [first("stop"), first("loop"), first("poll")]) {
 		if (!check(c)?.includes("waitfor.sh")) fail(`every refusal names waitfor.sh: ${check(c)}`);
 	}
-	if (!check(CASES.block[18][1])!.includes("curl -s")) fail("the stop refusal names the call");
+	if (!check(first("stop"))!.includes("curl -s")) fail("the stop refusal names the call");
 	// f"{x:g}" as Python prints it, ties half to even
 	for (const [x, want] of [[90, "90"], [1700, "1700"], [60.5, "60.5"], [66.00000000000001, "66"], [1e6, "1e+06"], [1234565, "1.23456e+06"], [1234575, "1.23458e+06"], [123456.5, "123456"], [99999950, "1e+08"], [Infinity, "inf"]] as const) {
 		if (pyG(x) !== want) fail(`pyG(${x}) = ${pyG(x)}, want ${want}`);
