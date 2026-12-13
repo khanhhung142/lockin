@@ -22,7 +22,10 @@
 #   grind.sh recheck  [--fresh] <ticket-file> <dir> [<cmd>...]  rerun the implementer's commands in <dir> (the integration
 #                                            worktree, after the merge); appends to evidence/<NN>/recheck.log, ends "recheck: pass|fail";
 #                                            with no <cmd>, the lines of evidence/<NN>/tests.sh (blank and # lines skipped);
-#                                            skips journeys.sh commands (journeys run once, at the final gates' last step)
+#                                            skips journeys.sh commands (journeys run once, at the final gates' last step);
+#                                            a red command's Playwright traces are copied to evidence/<NN>/red-<n>/ before
+#                                            anything reruns, and set done refuses a red-then-green at one commit until
+#                                            FLAKY.md names that dir
 #   grind.sh recheck  --bg <log> <dir> <ticket-file>...  the same for several tickets in order (each its tests.sh), in the
 #                                            background; <log> ends "RECHECK DONE: <n> pass, <n> fail (<ids>)"
 #   grind.sh new      <feature-dir> <slug>   file a ticket at the next free number, atomically (another session may file
@@ -481,6 +484,12 @@ set_refusal(){
     echo "After the merge, rerun the implementer's tests yourself: grind.sh recheck <ticket-file> <integration worktree> '<cmd>' ..." >&2
     return 1
   fi
+  local fk; fk=$(echo "$st" | grep -qi done && flaky_unnamed "$rl" "$(feature_of "$f")" || true)
+  if [ -n "$fk" ]; then
+    echo "$(basename "$f"): not done, a red run went green on the rerun at the same commit and FLAKY.md names none of its traces: $(printf '%s\n' "$fk" | paste -sd' ' -)" >&2
+    echo "$FLAKY_FIX" >&2
+    return 1
+  fi
   local dropped; dropped=$(echo "$st" | grep -qi done && recheck_dropped "$rl" "$f" || true)
   if [ -n "$dropped" ]; then
     echo "$(basename "$f"): not done, the last recheck left out commands an earlier one ran:" >&2
@@ -748,14 +757,35 @@ cmd_recheck(){
     local g; if ! g=$(node "$guard" --check "$c"); then echo "recheck: refused" >> "$log"; echo "${g:-test guard refused: $c}" >&2; return 1; fi
     echo "\$ $c" >> "$log"
     # set -e must not stop the loop on a failing command
-    code=0; (cd "$dir" && bash -c "$c") >> "$log" 2>&1 || code=$?
+    local stamp rd; stamp=$(mktemp); code=0; (cd "$dir" && bash -c "$c") >> "$log" 2>&1 || code=$?
     echo "exit=$code" >> "$log"
-    if [ "$code" != 0 ]; then verdict=fail; echo "FAIL ($code): $c" >&2; fi  # on stderr, so the Event log keeps the reason
+    if [ "$code" != 0 ]; then verdict=fail; echo "FAIL ($code): $c" >&2  # on stderr, so the Event log keeps the reason
+      rd=$(keep_traces "$dir" "$stamp" "$ev"); [ -z "$rd" ] || { echo "red traces: $rd" >> "$log"; echo "red traces kept in $rd: a rerun that goes green at this commit needs a FLAKY.md line naming it" >&2; }; fi
+    rm -f "$stamp"
   done
   echo "recheck: $verdict" >> "$log"
   echo "recheck: $verdict ($log)"
   [ "$verdict" = pass ]
 }
+
+# Playwright empties test-results/ when it runs again, so a red run's traces went with its rerun: one red was written off
+# as host load, another as a load timeout its trace later showed was a race (a 12-ticket round). Copies each
+# error-context.md and trace.zip written under a test-results/ dir of <dir> since <stamp> into <evidence>/red-<n>/,
+# paths kept, and prints evidence/<NN>/red-<n>; nothing when the command left none.
+keep_traces(){ local dir=$1 stamp=$2 ev=$3 n=1 fs f
+  fs=$(cd "$dir" && find . \( -name node_modules -o -name .git \) -prune -o -type f \( -name error-context.md -o -name trace.zip \) \
+    -path '*/test-results/*' -newer "$stamp" -print 2>/dev/null) || true
+  [ -n "$fs" ] || return 0
+  while [ -e "$ev/red-$n" ]; do n=$((n + 1)); done
+  while IFS= read -r f; do f=${f#./}; mkdir -p "$ev/red-$n/$(dirname "$f")" && cp "$dir/$f" "$ev/red-$n/$f"; done <<< "$fs"
+  echo "evidence/$(basename "$ev")/red-$n"; }
+# The red traces of a recheck log's runs that a later green run at the same commit followed (a flake), which FLAKY.md
+# does not name yet (<feature-dir>/FLAKY.md), one per line. A red at another commit was a fix round's, not a flake.
+flaky_unnamed(){ local d
+  awk '/^# recheck /{ n++; at[n] = $4 } /^red traces: /{ red[n] = red[n] " " substr($0, 13) } /^recheck: pass$/{ pass[n] = 1 }
+    END { for (i = 1; i < n; i++) if (red[i] != "" && pass[n] && at[i] == at[n]) print substr(red[i], 2) }' "$1" 2>/dev/null \
+    | tr ' ' '\n' | while read -r d; do [ -z "$d" ] || grep -qE "$d([^0-9]|\$)" "$2/FLAKY.md" 2>/dev/null || echo "$d"; done; }
+FLAKY_FIX='Read each trace (npx playwright show-trace <dir>/.../trace.zip, and its error-context.md), then write one FLAKY.md line per red: "- T:<feature>#<NN> - <spec>:<line> - red once, green on the rerun; evidence/<NN>/red-<n>: <what the trace shows: what the step waited for and what the page held>". A trace showing a race or a wait the page satisfied too early is a bug: a fix round, not a flake.'
 
 # The ticket's own code change as "<repo>\t<base>\t<tip>\t<earlier>": its branch (the worktree's, or <feature>-<NN>[-*])
 # against the integration branch, or, once merged, against the first parent of its latest merge commit; <earlier> holds
@@ -2025,6 +2055,31 @@ false red-e2e
   out=$("$self" recheck "$tk" "$iw" 2>&1) && has "recheck: pass" && has "filed as known bugs: POLISH 1" \
     && grep -q '^1\. Ticket 08\. Stale test e2e/a.spec.ts:1 asserts "Agents and their keys"' "$fd/POLISH.md" \
     && ok "S deadline pace: recheck files a stale test of a ticket past its first round in POLISH.md and runs" || bad "S deadline: $out"
+
+  # X. a red run's Playwright traces are kept before the rerun empties test-results/ (a 12-ticket round wrote one red off
+  # as host load and lost the trace, another "load" red was a race); a red then green at one commit is a flake FLAKY.md
+  # explains from that trace before set done
+  p=$t/xr; git init -q -b main "$p"; git -C "$p" commit -q --allow-empty -m init; printf '.scratch/\ntest-results/\n' > "$p/.git/info/exclude"
+  fd=$p/.scratch/feat; tk=$(ticket "$fd" 01); mkdir -p "$fd/evidence/01"
+  printf '%s\n' "mkdir -p test-results/a-zh && echo ctx > test-results/a-zh/error-context.md && echo zip > test-results/a-zh/trace.zip && { [ -e $t/xr-green ] || { touch $t/xr-green; exit 1; }; }" > "$fd/evidence/01/tests.sh"
+  out=$("$self" recheck "$tk" "$p" 2>&1)
+  [ "$(cat "$fd/evidence/01/red-1/test-results/a-zh/trace.zip" "$fd/evidence/01/red-1/test-results/a-zh/error-context.md" 2>&1)" = "$(printf 'zip\nctx')" ] \
+    && grep -qx 'red traces: evidence/01/red-1' "$fd/evidence/01/recheck.log" && has "red traces kept in evidence/01/red-1" \
+    && ok "X a red recheck copies the run's trace.zip and error-context.md to evidence/<NN>/red-<n>/ and logs the dir" || bad "X keep: $out / $(ls -R "$fd/evidence/01")"
+  "$self" recheck "$tk" "$p" >/dev/null 2>&1; "$self" tick "$tk" 1 selftest >/dev/null
+  out=$("$self" set "$tk" done 2>&1) && bad "X set done after a red then green at one commit must wait for FLAKY.md" \
+    || { has "a red run went green on the rerun at the same commit and FLAKY.md names none of its traces: evidence/01/red-1" && has "show-trace" \
+      && printf 'grind.sh set 01 done: %s\n' "$(tail -1 "$(events_of "$fd")" | cut -f5)" | node -e 'process.exit(/grind\.sh set \S+ done[^:]*: .*red run[^\n]*FLAKY\.md/.test(require("fs").readFileSync(0, "utf8")) ? 0 : 1)' \
+      && ok "X set done refuses a flake FLAKY.md does not explain, naming the traces dir, and the Event log line fits the class Signature" || bad "X refuse: $out"; }
+  printf -- '- T:feat#01 - a.spec.ts:3 - red once, green on the rerun; evidence/01/red-10: other\n' > "$fd/FLAKY.md"
+  out=$("$self" set "$tk" done 2>&1) && bad "X a FLAKY.md line naming red-10 must not count for red-1" || ok "X a line naming red-10 is no line for red-1"
+  printf -- '- T:feat#01 - a.spec.ts:3 - red once, green on the rerun; evidence/01/red-1: the select waited on a dialog still closing\n' >> "$fd/FLAKY.md"
+  out=$("$self" set "$tk" done 2>&1) && ok "X with its FLAKY.md line, set done passes" || bad "X named: $out"
+  # red, then a fix round moved the commit, then green: a bug fixed, not a flake
+  rm -f "$t/xr-green"; tk=$(ticket "$fd" 02); mkdir -p "$fd/evidence/02"; cp "$fd/evidence/01/tests.sh" "$fd/evidence/02/tests.sh"
+  "$self" recheck "$tk" "$p" >/dev/null 2>&1; git -C "$p" commit -q --allow-empty -m "fix round"; "$self" recheck "$tk" "$p" >/dev/null 2>&1
+  "$self" tick "$tk" 1 selftest >/dev/null; out=$("$self" set "$tk" done 2>&1) && [ -d "$fd/evidence/02/red-1" ] \
+    && ok "X a red at an earlier commit (a fix round's) needs no FLAKY.md line" || bad "X fix round: $out"
 
   # C. only grind.sh merge writes an integration branch: a test fix the orchestrator committed there itself (a 12-ticket
   # round) stops merge, recheck, gate and finish, naming it; merges, .scratch/ records and the base's commits a
