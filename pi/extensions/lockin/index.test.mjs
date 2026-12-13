@@ -58,13 +58,14 @@ async function withEnv(name, value, fn) {
 }
 
 function harness() {
-	const h = { handlers: {}, tools: {}, commands: {}, entries: [], sent: [], status: {}, notes: [], widgets: {} };
+	const h = { handlers: {}, tools: {}, commands: {}, entries: [], sent: [], messages: [], status: {}, notes: [], widgets: {} };
 	ext.default({
 		on: (name, fn) => (h.handlers[name] = fn),
 		registerTool: (tool) => (h.tools[tool.name] = tool),
 		registerCommand: (name, cmd) => (h.commands[name] = cmd),
 		appendEntry: (customType, data) => h.entries.push({ type: "custom", customType, data }),
 		sendUserMessage: (text, opts) => h.sent.push({ text, opts }),
+		sendMessage: (message, opts) => h.messages.push({ message, opts }),
 	});
 	h.ctx = (extra = {}) => ({
 		hasUI: true,
@@ -408,6 +409,98 @@ test("turn_end: a final reply claiming an unloaded playbook gets one nudge per n
 	assert.equal(out.entries[0].customType, "lockin-unloaded-playbook");
 	assert.match(out.entries[0].content, /genre\.sh show prod-triage/);
 	assert.equal(h.handlers.turn_end(done, ctx), undefined, "one nudge per name");
+});
+
+test("turn_end: a run that queried Grafana and ends on a reply with no Grafana link gets one nudge, whatever the route (replay 2026-12-13, session 01a25eda)", () => {
+	const h = harness();
+	const session = fs.readFileSync(path.join(here, "fixtures", "grafana-no-link.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+	const run = session.slice(0, session.findIndex((e, i) => i > 0 && e.message?.role === "user"));
+	const done = { outcome: "completed", toolResults: [], entries: [] };
+	assert.equal(h.handlers.turn_end({ ...done, toolResults: [{}] }, h.ctx({ branch: run })), undefined, "mid-run turns are skipped");
+	const out = h.handlers.turn_end(done, h.ctx({ branch: run }));
+	assert.equal(out?.continue, true, "the `lockin · direct` reply with no link is nudged");
+	assert.deepEqual(out.entries.map((e) => e.customType), ["lockin-grafana-link"]);
+	assert.match(out.entries[0].content, /no Grafana link/);
+	assert.equal(h.handlers.turn_end(done, h.ctx({ branch: [...run, out.entries[0]] })), undefined, "one nudge per run");
+	assert.equal(harness().handlers.turn_end(done, h.ctx({ branch: session })), undefined, "a reply with Explore links passes");
+});
+
+// ---------------------------------------------------------------- background subagents and the stall watchdog (`until` is below, with the Board's)
+
+test("subagent background: returns at once; each child's answer arrives as its own turn-starting message when it finishes; aborting the call does not stop them", async () => {
+	const h = harness();
+	const repo = setupProject();
+	const call = new AbortController();
+	const original = process.argv[1];
+	process.argv[1] = path.join(here, "fixtures", "fake-pi.mjs");
+	try {
+		const res = await h.tools.subagent.execute("call-1", { tasks: [{ task: "SLOW" }, { task: "quick" }], background: true }, call.signal, () => {}, h.ctx({ cwd: repo }));
+		assert.equal(h.messages.length, 0, "nothing has finished when the call returns");
+		assert.match(res.content[0].text, /^Started 2 subagents in the background as bg1\./);
+		assert.deepEqual([res.details.background, res.details.handle], [true, "bg1"]);
+		call.abort(); // the user interrupts the parent's run: background children go on
+		await until("both results", () => h.messages.length === 2, 10_000);
+		const [first, second] = h.messages;
+		assert.match(first.message.content, /^Background subagent bg1, task 2 of 2, \(default\) in .*, finished:\n\n\{"task":"quick"/, "the quick child does not wait for the slow one");
+		assert.match(second.message.content, /^Background subagent bg1, task 1 of 2, \(default\) in .*, finished:\n\n\{"task":"SLOW"/);
+		assert.deepEqual(first.opts, { triggerTurn: true, deliverAs: "followUp" });
+		assert.deepEqual([first.message.customType, first.message.display, first.message.details.usage.totalTokens], ["lockin-subagent-result", true, 12]);
+		const second2 = await h.tools.subagent.execute("call-2", { task: "x", background: true }, undefined, () => {}, h.ctx({ cwd: repo }));
+		assert.match(second2.content[0].text, /as bg2\./, "each call gets its own handle");
+		await until("bg2's result", () => h.messages.length === 3);
+		assert.match(h.messages[2].message.content, /^Background subagent bg2, \(default\) in /);
+		await withEnv("LOCKIN_SUBAGENT_DEPTH", "1", () => assert.rejects(h.tools.subagent.execute("c", { task: "x", background: true }, undefined, () => {}, h.ctx({ cwd: repo })), /background needs an interactive parent/));
+	} finally {
+		process.argv[1] = original;
+	}
+});
+
+test("stall watchdog: a child silent past the limit posts one stalled message naming its last tool call and pings `notify.ts say grind`; shutdown stops it", async () => {
+	const h = harness();
+	const repo = setupProject();
+	const original = { spawn: childProcess.spawn, argv: process.argv[1] };
+	const pings = [];
+	childProcess.spawn = (cmd, args, opts) => {
+		if (!String(args?.[0]).endsWith("notify.ts")) return original.spawn(cmd, args, opts);
+		const p = { args, text: "" };
+		pings.push(p);
+		return { on() {}, unref() {}, stdin: { end: (t) => (p.text = t) } };
+	};
+	syncBuiltinESMExports();
+	process.argv[1] = path.join(here, "fixtures", "fake-pi.mjs");
+	const pidFile = path.join(fakeDir, "silent-pid");
+	fs.rmSync(pidFile, { force: true });
+	try {
+		const call = withEnv("LOCKIN_STALL_MS", "800", () => h.tools.subagent.execute("call-s", { task: "SILENT", background: true }, undefined, () => {}, h.ctx({ cwd: repo })));
+		assert.ok(await Promise.race([call, new Promise((r) => setTimeout(r, 3000))]), "a background call returns at once, before its silent child ends");
+		const stall = await until("the stalled message", () => h.messages.find((m) => m.message.customType === "lockin-subagent-stalled"));
+		assert.match(stall.message.content, /^Subagent bg\d+, \(default\) in .*, has had no tool call and no message for \ds\. Its last tool call, \ds ago: `bash: curl -s http:\/\/127\.0\.0\.1:9\/hang`\./);
+		assert.deepEqual(stall.opts, { triggerTurn: true, deliverAs: "followUp" });
+		assert.equal(pings.length, 1);
+		assert.deepEqual(pings[0].args.slice(1), ["say", "grind"]);
+		assert.equal(pings[0].text, stall.message.content);
+		await new Promise((r) => setTimeout(r, 1200));
+		assert.equal(h.messages.length, 1, "once per silence, and no result yet");
+		const pid = Number(fs.readFileSync(pidFile, "utf8"));
+		h.handlers.session_shutdown({ reason: "quit" }, h.ctx({ cwd: repo }));
+		await until("the silent child to stop", () => {
+			try {
+				process.kill(pid, 0);
+				return false;
+			} catch {
+				return true;
+			}
+		});
+		await new Promise((r) => setTimeout(r, 200));
+		assert.equal(h.messages.length, 1, "a child stopped by shutdown sends no result into a closed session");
+	} finally {
+		try {
+			process.kill(Number(fs.readFileSync(pidFile, "utf8")), "SIGKILL"); // a failed run must not leave the silent child holding the suite open
+		} catch {}
+		childProcess.spawn = original.spawn;
+		syncBuiltinESMExports();
+		process.argv[1] = original.argv;
+	}
 });
 
 // ---------------------------------------------------------------------------

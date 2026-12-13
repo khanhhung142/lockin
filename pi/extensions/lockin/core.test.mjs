@@ -335,6 +335,60 @@ test("unloadedPlaybook: a status line naming a playbook that genre.sh show never
 	assert.match(core.unloadedPlaybookText("prod-triage"), /genre\.sh show prod-triage/);
 });
 
+test("grafanaUnproven: a run that queried Grafana and ends on a reply with no Grafana link, whatever the route (replay 2026-12-13, session 01a25eda)", () => {
+	// trimmed from the real session: `lockin · direct`, 13 mcp__grafana__ calls, a final reply with no link, then the user asks for one
+	const session = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "fixtures", "grafana-no-link.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+	const ask = session.findIndex((e, i) => i > 0 && e.message?.role === "user");
+	const run = session.slice(0, ask);
+	assert.equal(core.grafanaUnproven(run), run[0].id ?? 0, "the run's start keys its one nudge");
+	assert.equal(core.grafanaUnproven(session), undefined, "the reply that carries Explore links passes");
+
+	const user = (text) => ({ type: "message", message: { role: "user", content: [{ type: "text", text }] } });
+	const call = (name) => ({ type: "message", message: { role: "assistant", content: [{ type: "toolCall", name, arguments: {} }] } });
+	const reply = (text) => ({ type: "message", message: { role: "assistant", content: [{ type: "text", text }] } });
+	const grafana = call("mcp__grafana__Grafana_query_prometheus");
+	assert.equal(core.grafanaUnproven([user("q"), grafana, reply("see https://grafana.example.com/d/abc12/api-latency?orgId=1")]), undefined, "a dashboard link counts");
+	assert.equal(core.grafanaUnproven([user("q"), grafana, reply("see [Explore](https://grafana.example.com/explore?left=x)")]), undefined, "a markdown Explore link counts");
+	assert.equal(core.grafanaUnproven([user("q"), grafana, reply("short link https://grafana.example.com/goto/aB3?orgId=1")]), undefined, "a short link counts");
+	assert.equal(core.grafanaUnproven([user("q"), grafana, reply("lockin · genre/prod-triage\n\nsee https://github.com/x/y")]), 0, "any other URL does not");
+	assert.equal(core.grafanaUnproven([user("q"), call("bash"), reply("no grafana here")]), undefined, "a run with no Grafana call");
+	assert.equal(core.grafanaUnproven([user("a"), grafana, reply("x"), user("b"), call("read"), reply("y")]), undefined, "an earlier run's calls do not count");
+	const nudge = { type: "custom_message", customType: "lockin-grafana-link", content: "add a link" };
+	assert.equal(core.grafanaUnproven([user("a"), grafana, reply("x"), nudge, reply("still none")]), 0, "a nudge does not start a run, so the key stays the same");
+	const result = { type: "custom_message", id: "r1", customType: "lockin-subagent-result", content: "done" };
+	assert.equal(core.grafanaUnproven([user("a"), grafana, reply("x"), result, grafana, reply("y")]), "r1", "a background result starts a run");
+	assert.equal(core.grafanaUnproven([]), undefined);
+	assert.match(core.grafanaLinkText(), /generate_deeplink/);
+});
+
+test("stall watchdog: only a tool call or a message moves a child's clock; a silent child is reported once per silence", () => {
+	const r = { agent: "implementer", cwd: "/w/feat-03", exitCode: 0, turns: 0, usage: core.emptyUsage(), stderr: "", startedAt: 0 };
+	const min = 60_000;
+	assert.equal(core.stalled(r, 19 * min, 20 * min), false);
+	assert.equal(core.stalled(r, 20 * min, 20 * min), true, "silent since start");
+	assert.equal(core.stalled(r, 25 * min, 20 * min), false, "reported once");
+	core.applyEventLine(r, JSON.stringify({ type: "tool_execution_start", toolName: "bash", args: { command: "curl -s http://127.0.0.1:8080/health" } }), 30 * min);
+	core.applyEventLine(r, JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Waiting." }] } }), 31 * min);
+	for (const noise of [{ type: "usage", kind: "cache_warm" }, { type: "cache_warm" }, { type: "message_update", message: { role: "assistant" } }, { type: "tool_execution_update" }]) core.applyEventLine(r, JSON.stringify(noise), 45 * min);
+	assert.equal(core.stalled(r, 50 * min, 20 * min), false, "usage, cache_warm and streaming events do not count as activity, the message at 31 min does");
+	assert.equal(core.stalled(r, 51 * min, 20 * min), true, "a new silence is reported again");
+	assert.equal(
+		core.stalledText(r, "bg2", 51 * min),
+		"Subagent bg2, implementer in /w/feat-03, has had no tool call and no message for 20m 0s. Its last tool call, 21m 0s ago: `bash: curl -s http://127.0.0.1:8080/health`. It may wait on a process with no timeout: check it (`grind.sh live`), then stop or resume what it waits on.",
+	);
+	r.endedAt = 52 * min;
+	assert.equal(core.stalled(r, 90 * min, 20 * min), false, "an ended child is never stalled");
+	assert.match(core.stalledText({ agent: "x", cwd: "/c", startedAt: 0 }, "", 20 * min), /x in \/c, has had no tool call and no message for 20m 0s\. It made no tool call yet\./);
+});
+
+test("background result: one message per child, naming the handle, the task's place, the agent and its worktree", () => {
+	const ok = { agent: "implementer", cwd: "/w/feat-03", exitCode: 0, text: "- ticket: 03\n- result: done" };
+	assert.equal(core.backgroundResultText("bg1", ok, 2, 3), "Background subagent bg1, task 3 of 3, implementer in /w/feat-03, finished:\n\n- ticket: 03\n- result: done");
+	assert.equal(core.backgroundResultText("bg1", { ...ok, exitCode: 1, text: undefined, errorMessage: "boom" }, 0, 1), "Background subagent bg1, implementer in /w/feat-03, FAILED:\n\nboom");
+	const s = core.cacheStats([{ type: "custom_message", customType: core.BACKGROUND_RESULT, details: { usage: { input: 0, cacheRead: 90, cacheWrite: 10, cost: { total: 1.5 } } } }]);
+	assert.deepEqual([s.subagents, s.subUsd, s.subReads], [1, 1.5, 90], "a background child's dollars count like a foreground one's");
+});
+
 // ---------------------------------------------------------------------------
 // Board
 // ---------------------------------------------------------------------------

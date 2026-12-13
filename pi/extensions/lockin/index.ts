@@ -8,12 +8,17 @@
  *   and chain (`{previous}`) modes. Agents are markdown files from <repo>/agents,
  *   ~/.pi/agent/agents and the nearest project .pi/agents (later wins).
  *   Claude Code model aliases map through ~/.agents/lockin/models.json.
+ *   `background: true` returns at once; each child's final answer arrives later as its own message that starts a turn
+ *   (parallel: each as it finishes), and session_shutdown stops the children. Stall watchdog: a child with no tool call
+ *   and no message for 20 min posts one stalled message naming its last tool call and pings `notify.ts say grind`.
  *   Live view like Claude Code's Task tool: per child the current activity plus
  *   `N tool uses · Xk tokens · elapsed`, ticking every second; ctrl+o expands final output.
  * - `/lockin [task]` / `/lockin off`: sticky mode that injects a routing reminder
  *   into every user-started run (before_agent_start) and shows a footer status.
  * - Unloaded playbook (turn_end): a final reply whose status line says `lockin · genre/<name>` while no
  *   `genre.sh show <name>` ran in the session gets one nudge per name to load it and redo the reply.
+ * - Grafana proof (turn_end): the last reply of a run that called an `mcp__grafana__*` tool with no Grafana Explore,
+ *   dashboard or short link gets one nudge per run, whatever its status line says (core.grafanaUnproven).
  * - Stopped grind runs: a turn that ends on an error or abort in a session whose grind run has tickets in progress sends
  *   `notify.ts say grind` with the resume command; each session start shows a banner per such run whose last session
  *   is gone (core.grindRuns over ~/.agents/lockin/event-logs.txt, live marks in ~/.agents/lockin/live/).
@@ -30,8 +35,8 @@
  *   with cache warming, then its subagents' hit share and dollars (core.cacheStats), per turn and before each warming refresh.
  * - Plan limits (footer, after_provider_response): a subscription's 5 hour and weekly usage with their reset times, from
  *   Anthropic's unified rate limit headers, logged on change to ~/.agents/lockin/limits/<YYYY-MM>.tsv.
- * - Keep awake (macOS): one `caffeinate -i -w <pi pid>` while an agent run of this process is active or
- *   ended under 2 min ago; on battery only above 30% (core.holdAwake).
+ * - Keep awake (macOS): one `caffeinate -i -w <pi pid>` while an agent run or a background subagent of this process is
+ *   active or ended under 2 min ago; on battery only above 30% (core.holdAwake).
  *
  * Guards (test_guard, mr_guard) live in ../guards/index.ts, not here.
  */
@@ -87,6 +92,7 @@ const SubagentParams = Type.Object({
 	chain: Type.Optional(Type.Array(TaskSchema)),
 	agentScope: Type.Optional(Type.Union([Type.Literal("user"), Type.Literal("project"), Type.Literal("all")], { description: "default all; project overrides user" })),
 	confirmProjectAgents: Type.Optional(Type.Boolean({ description: "default true; false only for trusted repos without UI" })),
+	background: Type.Optional(Type.Boolean({ description: "return at once; each child's final answer arrives later as its own message that starts a turn (parallel: each as it finishes)" })),
 });
 
 type ChildResult = {
@@ -145,6 +151,7 @@ async function runChild(
 	parentSessionId: string | undefined,
 	signal: AbortSignal | undefined,
 	onProgress: (result: ChildResult) => void,
+	onStall: (result: ChildResult) => void,
 ): Promise<ChildResult> {
 	const cwd = task.cwd ? path.resolve(parentCwd, task.cwd) : parentCwd;
 	const result: ChildResult = {
@@ -204,6 +211,10 @@ async function runChild(
 			let aborted = false;
 			let stoppedAfterSettle = false;
 			let settleTimer: ReturnType<typeof setTimeout> | undefined;
+			// A child stuck on a call with no timeout looks busy forever; the env shortens the 20 min for tests.
+			const stallMs = Number(process.env.LOCKIN_STALL_MS) || core.STALL_MS;
+			const watchdog = setInterval(() => core.stalled(result, Date.now(), stallMs) && onStall(result), Math.min(60_000, stallMs / 4));
+			watchdog.unref();
 			child.stdout.on("data", (chunk) => {
 				buffer += chunk.toString();
 				const lines = buffer.split("\n");
@@ -230,6 +241,7 @@ async function runChild(
 				// pi warns that each new --session-id is new; that is the point, so keep it out of failure text.
 				result.stderr = result.stderr.replace(/^Warning: No project session found with id .*\n?/m, "");
 				if (settleTimer) clearTimeout(settleTimer);
+				clearInterval(watchdog);
 				result.exitCode = stoppedAfterSettle ? 0 : (code ?? 1);
 				result.endedAt = Date.now();
 				if (aborted) result.stopReason = "aborted";
@@ -253,6 +265,14 @@ async function runChild(
 function summary(result: ChildResult) {
 	const { agent, source, cwd, model, exitCode, turns, usage, stopReason, errorMessage, startedAt, endedAt, toolUses, contextTokens, activity } = result;
 	return { agent, source, cwd, model, exitCode, turns, usage, stopReason, errorMessage, startedAt, endedAt, toolUses, contextTokens, activity, failed: core.isFailure(result), stderrTail: result.stderr.slice(-2000) };
+}
+
+/** `notify.ts say grind <text>`: a push to the user's phone; never blocks or fails the caller. */
+function notifyGrind(text: string, cwd: string) {
+	const child = spawn("node", [path.join(REPO_ROOT, "hooks", "notify.ts"), "say", "grind"], { cwd, stdio: ["pipe", "ignore", "ignore"] });
+	child.on("error", () => {});
+	child.stdin?.end(text);
+	child.unref();
 }
 
 /**
@@ -400,6 +420,10 @@ export default function (pi: ExtensionAPI) {
 		if (!results) boardArmQuiet();
 	};
 
+	// Background subagent calls by handle (`bg<n>`); shutdown stops their children.
+	const background = new Map<string, AbortController>();
+	let backgroundSeq = 0;
+
 	pi.on("tool_execution_start", (event, ctx) => {
 		if (event.toolName !== "bash" || !ctx.hasUI) return;
 		const dir = core.grindDir((event.args as any)?.command, ctx.cwd, os.homedir(), board.vars);
@@ -412,6 +436,7 @@ export default function (pi: ExtensionAPI) {
 		label: "Subagent",
 		description: [
 			"Delegate isolated work to child pi processes; only each final answer comes back. Children do not see this conversation: write self-contained tasks.",
+			"background: true returns at once; each final answer arrives later as its own message that starts a turn (parallel: each child's as it finishes), so you stay free for the user meanwhile. A child silent for 20 min gets a stalled message.",
 			`Exactly one mode: single {agent?, task}, parallel {tasks} (max ${core.MAX_PARALLEL_TASKS}, ${core.MAX_CONCURRENCY} at once), chain {chain} ({previous} = prior output); a top-level agent, model or cwd is the default for every task.`,
 			agentCatalog(),
 		].join("\n"),
@@ -419,6 +444,8 @@ export default function (pi: ExtensionAPI) {
 		async execute(id, params, signal, onUpdate, ctx) {
 			const depth = Number(process.env[DEPTH_ENV] ?? 0);
 			if (depth >= MAX_DEPTH) throw new Error(`Subagent nesting limit (${MAX_DEPTH}) reached; do the work directly.`);
+			// A child runs in print mode and is stopped once its run settles, so its own background children's answers would be lost.
+			if (params.background && depth > 0) throw new Error("background needs an interactive parent: a subagent's run ends before its children could answer; run them in the foreground.");
 			const { mode, tasks } = core.normalizeRequest(params);
 			const scope = params.agentScope ?? "all";
 			const projectDir = core.findProjectAgentsDir(ctx.cwd);
@@ -445,66 +472,97 @@ export default function (pi: ExtensionAPI) {
 
 			const aliases = loadAliases(ctx);
 			const parent = parentModel(ctx);
+			// Background children outlive this call: their own controller, not the call's signal, so an interrupt of the parent's
+			// run (the user's feedback) does not lose them; session_shutdown stops them.
+			const bg = params.background ? { handle: `bg${++backgroundSeq}`, controller: new AbortController() } : undefined;
+			const say = (customType: string, content: string, details?: unknown) =>
+				pi.sendMessage({ customType, content, display: true, details }, { triggerTurn: true, deliverAs: "followUp" });
+			const announce = (r: ChildResult, index: number, details: unknown = summary(r)) => {
+				if (bg && !bg.controller.signal.aborted) say(core.BACKGROUND_RESULT, core.backgroundResultText(bg.handle, r, index, tasks.length), details);
+			};
+			const stall = (r: ChildResult) => {
+				const text = core.stalledText(r, bg?.handle ?? "", Date.now());
+				say(core.STALLED, text);
+				if (!depth) notifyGrind(text, ctx.cwd);
+			};
 			const start = (task: any, onProgress: (result: ChildResult) => void) => {
 				const agent = task.agent ? byName.get(task.agent) : undefined;
 				const model = core.resolveModel({ requested: task.model, agentModel: agent?.model, aliases, parentModel: parent });
-				return runChild(agent, task, model, ctx.cwd, ctx.sessionManager.getSessionId(), signal, onProgress);
+				return runChild(agent, task, model, ctx.cwd, ctx.sessionManager.getSessionId(), bg ? bg.controller.signal : signal, onProgress, stall);
 			};
+			const update = bg ? undefined : onUpdate; // a returned call's row no longer updates
 			let latest: (ChildResult | undefined)[] = [];
 			const progress = (results: (ChildResult | undefined)[]) => {
 				latest = results;
 				boardChildren(id, results);
-				onUpdate?.({
+				update?.({
 					content: [{ type: "text", text: results.map((r, i) => (r ? `${r.agent}: ${r.activity ?? "starting"} (${core.statsLine(r)})` : `task ${i + 1}: queued`)).join("\n") }],
 					details: { mode, running: true, total: tasks.length, results: Array.from({ length: tasks.length }, (_, i) => (results[i] ? summary(results[i]!) : undefined)) },
 				});
 			};
-			const ticker = onUpdate ? setInterval(() => latest.length && progress(latest), 1000) : undefined;
+			const ticker = update ? setInterval(() => latest.length && progress(latest), 1000) : undefined;
 			ticker?.unref?.();
-			try {
 			const usage = (results: ChildResult[]) => results.reduce((total, r) => core.addUsage(total, r.usage), core.emptyUsage());
 
-			if (mode === "chain") {
-				const live: ChildResult[] = [];
-				const { results, failedAt } = await core.runChain(tasks, (step: any, index: number) =>
-					start(step, (current) => {
-						live[index] = current;
-						progress(live);
-					}),
-				);
-				const details = { mode, results: results.map(summary) };
-				if (failedAt !== undefined) {
-					const failed = results[failedAt];
-					return { content: [{ type: "text", text: `Chain step ${failedAt + 1} (${failed.agent}) failed: ${core.finalText(failed)}` }], details, usage: usage(results), isError: true };
+			const work = async (): Promise<any> => {
+				if (mode === "chain") {
+					const live: ChildResult[] = [];
+					const { results, failedAt } = await core.runChain(tasks, (step: any, index: number) =>
+						start(step, (current) => {
+							live[index] = current;
+							progress(live);
+						}),
+					);
+					const details = { mode, results: results.map(summary) };
+					announce(results.at(-1)!, results.length - 1, { ...summary(results.at(-1)!), usage: usage(results) });
+					if (failedAt !== undefined) {
+						const failed = results[failedAt];
+						return { content: [{ type: "text", text: `Chain step ${failedAt + 1} (${failed.agent}) failed: ${core.finalText(failed)}` }], details, usage: usage(results), isError: true };
+					}
+					return { content: [{ type: "text", text: core.truncate(core.finalText(results.at(-1))) }], details, usage: usage(results) };
 				}
-				return { content: [{ type: "text", text: core.truncate(core.finalText(results.at(-1))) }], details, usage: usage(results) };
-			}
 
-			if (mode === "parallel") {
-				const live: (ChildResult | undefined)[] = new Array(tasks.length);
-				const results: ChildResult[] = await core.runLimited(tasks, core.MAX_CONCURRENCY, (task: any, index: number) =>
-					start(task, (current) => {
-						live[index] = current;
-						progress(live);
-					}),
-				);
-				const report = results
-					.map((r, i) => `### ${i + 1}. ${r.agent} ${core.isFailure(r) ? "FAILED" : "completed"}\n\n${core.finalText(r)}`)
-					.join("\n\n---\n\n");
-				const allFailed = results.every((r) => core.isFailure(r));
-				return { content: [{ type: "text", text: core.truncate(report) }], details: { mode, results: results.map(summary) }, usage: usage(results), isError: allFailed };
-			}
+				if (mode === "parallel") {
+					const live: (ChildResult | undefined)[] = new Array(tasks.length);
+					const results: ChildResult[] = await core.runLimited(tasks, core.MAX_CONCURRENCY, (task: any, index: number) =>
+						start(task, (current) => {
+							live[index] = current;
+							progress(live);
+						}).then((r) => (announce(r, index), r)),
+					);
+					const report = results
+						.map((r, i) => `### ${i + 1}. ${r.agent} ${core.isFailure(r) ? "FAILED" : "completed"}\n\n${core.finalText(r)}`)
+						.join("\n\n---\n\n");
+					const allFailed = results.every((r) => core.isFailure(r));
+					return { content: [{ type: "text", text: core.truncate(report) }], details: { mode, results: results.map(summary) }, usage: usage(results), isError: allFailed };
+				}
 
-			const result = await start(tasks[0], (current) => progress([current]));
-			const details = { mode, results: [summary(result)] };
-			if (core.isFailure(result)) {
-				return { content: [{ type: "text", text: `${result.agent} failed: ${core.finalText(result)}` }], details, usage: result.usage, isError: true };
-			}
-			return { content: [{ type: "text", text: core.truncate(core.finalText(result)) }], details, usage: result.usage };
-			} finally {
+				const result = await start(tasks[0], (current) => progress([current]));
+				announce(result, 0);
+				const details = { mode, results: [summary(result)] };
+				if (core.isFailure(result)) {
+					return { content: [{ type: "text", text: `${result.agent} failed: ${core.finalText(result)}` }], details, usage: result.usage, isError: true };
+				}
+				return { content: [{ type: "text", text: core.truncate(core.finalText(result)) }], details, usage: result.usage };
+			};
+			const done = () => {
 				if (ticker) clearInterval(ticker);
 				boardChildren(id);
-			}
+			};
+			if (!bg) return await work().finally(done);
+			background.set(bg.handle, bg.controller);
+			void work()
+				.catch((error) => bg.controller.signal.aborted || say(core.BACKGROUND_RESULT, `Background subagent ${bg.handle} failed: ${error?.message ?? error}`))
+				.finally(() => {
+					background.delete(bg.handle);
+					awake.lastBusyAt = Date.now(); // the Mac stays awake 2 min past the last child, as past a run
+					done();
+				});
+			const n = tasks.length;
+			return {
+				content: [{ type: "text", text: `Started ${n} subagent${n === 1 ? "" : "s"} in the background as ${bg.handle}. Each final answer arrives as its own message${mode === "parallel" ? ", each as soon as its child finishes" : ""}; do not wait or poll for it.` }],
+				details: { mode, background: true, handle: bg.handle, total: n },
+			};
 		},
 
 		// Every row is one terminal line at any width, cut like the Board (core.liveLines); only the expanded output wraps.
@@ -533,16 +591,17 @@ export default function (pi: ExtensionAPI) {
 	// ------------------------------------------------------------- keep awake
 	// The Mac idle-slept mid-run, even on AC, and long runs lost hours (retro 2026-12-07).
 	// Subagents run inside the parent's agent run (a tool call), so the parent's hold covers them; children skip it.
+	// Background children outlive the run, so they hold it too.
 	const awake: { running: boolean; lastBusyAt?: number; power?: { ac: boolean; percent?: number }; powerAt: number; child?: ChildProcess; timer?: ReturnType<typeof setInterval> } = { running: false, powerAt: 0 };
 	const awakeTick = () => {
 		const now = Date.now();
-		const busy = core.holdAwake({ running: awake.running, lastBusyAt: awake.lastBusyAt, now, power: { ac: true } });
+		const busy = core.holdAwake({ running: awake.running || background.size > 0, lastBusyAt: awake.lastBusyAt, now, power: { ac: true } });
 		if (busy && now - awake.powerAt >= core.POWER_RECHECK_MS) {
 			const r = spawnSync("pmset", ["-g", "batt"], { encoding: "utf8", timeout: 5_000 });
 			awake.power = core.parsePower(r.error ? "" : r.stdout);
 			awake.powerAt = now;
 		}
-		const hold = core.holdAwake({ running: awake.running, lastBusyAt: awake.lastBusyAt, now, power: awake.power ?? { ac: true } });
+		const hold = core.holdAwake({ running: awake.running || background.size > 0, lastBusyAt: awake.lastBusyAt, now, power: awake.power ?? { ac: true } });
 		if (hold && !awake.child) {
 			const child = spawn("caffeinate", ["-i", "-w", String(process.pid)], { stdio: "ignore" });
 			const gone = () => awake.child === child && (awake.child = undefined);
@@ -644,13 +703,7 @@ export default function (pi: ExtensionAPI) {
 	let grindStop: string | undefined; // why this session's last turn ended early, until the run settles
 	const pingStoppedGrind = (ctx: ExtensionContext, why: string) => {
 		const id = ctx.sessionManager.getSessionId();
-		for (const r of readGrindRuns()) {
-			if (!r.inProgress.length || !r.sessions.has(id)) continue;
-			const child = spawn("node", [path.join(REPO_ROOT, "hooks", "notify.ts"), "say", "grind"], { cwd: ctx.cwd, stdio: ["pipe", "ignore", "ignore"] });
-			child.on("error", () => {});
-			child.stdin?.end(core.grindStopText(r, why, id));
-			child.unref();
-		}
+		for (const r of readGrindRuns()) if (r.inProgress.length && r.sessions.has(id)) notifyGrind(core.grindStopText(r, why, id), ctx.cwd);
 	};
 
 	pi.on("agent_settled", (event, ctx) => {
@@ -663,6 +716,8 @@ export default function (pi: ExtensionAPI) {
 		awake.lastBusyAt = Date.now();
 	});
 	pi.on("session_shutdown", () => {
+		for (const controller of background.values()) controller.abort();
+		background.clear();
 		unmarkLive();
 		boardStop();
 		awake.running = false;
@@ -742,17 +797,28 @@ export default function (pi: ExtensionAPI) {
 		return { message: { customType: "lockin-reminder", content: text, display: false } };
 	});
 
-	// A final reply whose status line names a playbook that was never loaded gets one nudge per name to load it and redo the reply.
+	// A final reply whose status line names a playbook that was never loaded gets one nudge per name to load it and redo the reply;
+	// one that ends a run which queried Grafana, with no Grafana link in it, gets one nudge per run (core.grafanaUnproven).
 	const nudged = new Set<string>();
+	const grafanaNudged = new Set<string | number>();
 	pi.on("turn_end", (event, ctx) => {
 		showCache(ctx);
 		grindStop = event.outcome === "completed" ? undefined : event.outcome === "aborted" ? "aborted" : (event.message as any)?.errorMessage || "error";
 		if (event.outcome !== "completed" || event.toolResults.length > 0) return undefined;
 		const known = fs.readdirSync(path.join(REPO_ROOT, "skills", "genre", "playbooks")).filter((f) => f.endsWith(".md")).map((f) => f.slice(0, -3));
-		const name = core.unloadedPlaybook(ctx.sessionManager.getBranch(), known);
-		if (!name || nudged.has(name)) return undefined;
-		nudged.add(name);
-		return { entries: [...event.entries, { type: "custom_message", customType: "lockin-unloaded-playbook", content: core.unloadedPlaybookText(name), display: true }], continue: true };
+		const branch = ctx.sessionManager.getBranch();
+		const nudges = [];
+		const name = core.unloadedPlaybook(branch, known);
+		if (name && !nudged.has(name)) {
+			nudged.add(name);
+			nudges.push({ type: "custom_message" as const, customType: "lockin-unloaded-playbook", content: core.unloadedPlaybookText(name), display: true });
+		}
+		const run = core.grafanaUnproven(branch);
+		if (run !== undefined && !grafanaNudged.has(run)) {
+			grafanaNudged.add(run);
+			nudges.push({ type: "custom_message" as const, customType: "lockin-grafana-link", content: core.grafanaLinkText(), display: true });
+		}
+		return nudges.length ? { entries: [...event.entries, ...nudges], continue: true } : undefined;
 	});
 
 	pi.registerCommand("lockin", {

@@ -11,7 +11,16 @@ const me = path.join(dir, `running-${process.pid}`);
 fs.writeFileSync(me, "");
 const running = fs.readdirSync(dir).filter((f) => f.startsWith("running-")).length;
 fs.appendFileSync(path.join(dir, "peaks"), `${running}\n`);
-await new Promise((r) => setTimeout(r, 150));
+// SILENT: one tool call, then nothing (a bash call waiting on a curl with no timeout); SLOW finishes after the others.
+if (task === "SILENT") {
+	fs.rmSync(me); // out of the concurrency count: it outlives its test until session_shutdown
+	fs.writeFileSync(path.join(dir, "silent-pid"), String(process.pid));
+	console.log(JSON.stringify({ type: "tool_execution_start", toolCallId: "c0", toolName: "bash", args: { command: "curl -s http://127.0.0.1:9/hang" } }));
+	console.log(JSON.stringify({ type: "usage", kind: "cache_warm" }));
+	setInterval(() => {}, 1000);
+	await new Promise(() => {});
+}
+await new Promise((r) => setTimeout(r, task === "SLOW" ? 1200 : 150));
 fs.rmSync(me);
 
 const prompt = flag("--append-system-prompt");
