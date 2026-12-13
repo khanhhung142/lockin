@@ -110,6 +110,9 @@ Do NOT close or modify any parent issue.
 
 </local-ticket-template>
 
+A ticket that waits on another team adds `**Waits on:** <team> - <the ask, one line>`.
+That line and the reply to the user are where the ask lives; never write a separate file of paste-ready messages for other teams (the user, 2026-12-13).
+
 <issue-template>
 
 ```markdown
