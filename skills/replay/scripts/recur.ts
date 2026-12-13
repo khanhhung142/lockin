@@ -7,7 +7,8 @@ recur.ts - did each mistake class in the replay log come back after its fix?
 
 The log is ~/.agents/lockin/retro/log.md: a `## YYYY-MM-DD ...` heading gives the fix date of the `- Class:` bullets
 under it, and a class carries an indented `Signature: <regex>` line (backticks around the regex are optional) or, when
-no regex can see its mistake, `no-regex: <reason>`; the classes with neither are listed after the scores.
+no regex can see its mistake, `no-regex: <reason>`; the classes with neither are listed after the scores, and so
+are the unanchored ones: a Signature but no fix commit named, so they score from their section's date.
 A Signature is a JavaScript regex; a leading `(?i)`, `(?m)` or `(?s)` sets that flag.
 For each class with a signature it scans the entries after its fix: the earliest `backups/<YYYYMMDD-HHMMSS>` the
 section names on its own date (backups are taken just before the edit), else the end of the heading's day; times are
@@ -459,8 +460,11 @@ function landedAt(repo: string, sha: string): string | null {
 
 /** When the fix of a class went live: the latest landing (landedAt) of the commits its text names (7 to 40 hex
  * characters, a session id excepted) in the repos the log names, or null when it names none that landed. */
+/** The commit words a class's text names: 7 to 40 hex characters with a digit and a letter, a session id excepted. */
+const commitWords = (text: string) => [...new Set(text.match(/(?<![\w./-])(?<!sessions? )(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![\w-])/g) ?? [])];
+
 function fixLive(text: string, repos: string[]): string | null {
-	const words = [...new Set(text.match(/(?<![\w./-])(?<!sessions? )(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![\w-])/g) ?? [])];
+	const words = commitWords(text);
 	if (!words.length) return null;
 	let live: string | null = null;
 	for (const repo of repos) {
@@ -586,6 +590,10 @@ function run(log: string, homeArg: string, registry: string): string {
 	const unscored = classes.length - scored.length;
 	out.push(`no Signature: ${unscored} of ${classes.length} classes, ${unscored - bare.length} with no-regex, ${bare.length} with neither${bare.length ? ":" : ""}`);
 	for (const c of bare) out.push(`  L${String(c.line).padEnd(3)} ${c.date}  ${c.name}`);
+	// a Signature without its fix commit scores from its section's date: calls made before the fix went live count
+	const loose = scored.filter((c) => !commitWords(c.text).length);
+	out.push(`unanchored: ${loose.length} of ${scored.length} classes with a Signature name no fix commit (\`commit <sha>\`), so they score from their section's date${loose.length ? ":" : ""}`);
+	for (const c of loose) out.push(`  L${String(c.line).padEnd(3)} ${c.date}  ${c.name}`);
 
 	out.push("", "UNMERGED replay/retro branches (tip in no other branch)");
 	let found = false;
@@ -935,6 +943,9 @@ Backup of every edited file: ~/.agents/lockin/retro/backups/20260130-101114.
 		[/BAD-REGEX .*broken/, "a bad regex is reported"],
 		[/RECURRED +2026-01-30 10:11 +L\d+ +fixed mid-morning\n {2}--p--\/a\.jsonl:2\d {2}bash: echo backup-marker\n(?! {2})/, "the section's backup time is the fix time"],
 		[/no Signature: 2 of 30 classes, 1 with no-regex, 1 with neither:\n {2}L\d+ +2026-01-10 {2}prose only, no signature\n(?! {2})/, "a class with neither Signature nor no-regex is listed, a no-regex one is not"],
+		[/unanchored: 25 of 28 classes with a Signature name no fix commit \(`commit <sha>`\), so they score from their section's date:\n {2}L\d+ +2026-01-10 {2}override by habit\n/,
+			"a class with a Signature and no commit word is listed as unanchored"],
+		[/^(?![\s\S]*unanchored:[\s\S]*fixed by a commit that reached main later)/, "a class naming its fix commit is not listed as unanchored"],
 		[/BLOCKED-5 +2026-01-10 .*done with open boxes/, "Event log refusals after the fix block, in every log a session names: not before the fix, not accepted, not unnamed"],
 		[/RECURRED +2026-01-10 .*set done by hand\n(?: {2}--p--\/pipe\.jsonl:\d+ {2}bash: grind\.sh set \.scratch\/(?:feat\/issues\/08-x\.md done \| tail -1|feat\/issues\/12-x\.md done \| cat|other\/issues\/07-x\.md done 2>&1 \| tail -1)\n){3}(?! {2})/,
 			"a session's grind call the Event log refused (same feature, command, ticket, a time in its run) is a block, piped or chained; one accepted, refused at another time or of another feature ran"],
