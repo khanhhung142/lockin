@@ -36,17 +36,27 @@
 #   grind.sh wave     <feature-dir> <NN>...  append "## Wave <n>" to WAVES.md with its ticket list and four items as TODO,
 #                                            add each ticket's worktree <feature>-<NN>-<slug> (slug from its file name) off its
 #                                            repo's integration branch, create evidence/<NN>/, set each in-progress, print the
-#                                            tests.sh rules; refuses before any of it what set in-progress refuses
+#                                            tests.sh rules; refuses before any of it a finished ticket and what set
+#                                            in-progress refuses; writes the heading last, none when the newest unreviewed
+#                                            wave lists the same tickets (a rerun)
 #   grind.sh merge    <ticket-file>          merge the ticket worktree's branch --no-ff into the worktree holding its repo's
-#                                            integration branch; refuses a conflict (aborted), an index.lock, uncommitted changes,
-#                                            a branch already merged; a failing git (a hook) exits with its code; prints the SHA
+#                                            integration branch; refuses a conflict (aborted, a failed abort said), an index.lock,
+#                                            uncommitted changes in either worktree (untracked ones in the ticket's), a merge
+#                                            already in progress, a branch already merged, a fix round the pace refuses;
+#                                            a failing git (a hook) exits with its code; prints the SHA
 #   grind.sh tips     <feature-dir>          "<repo> <integration branch> <tip>" per repo, the SHAs reports cite; read-only
 #   grind.sh ask      <feature-dir> <n>...   send each open QUESTIONS.md item through notify.ts say grind, then stamp it
 #                                            "asked <UTC>"; check and set in-progress refuse while a question of the run
 #                                            (past RUN's floor) is unanswered and unsent, or last sent over 12 h ago
 #   grind.sh pace     <feature-dir> night|deadline|ask  the user's fix-round pace for this run (default ask), which status
-#                                            and live show; set in-progress on a 2nd or later "## Fix round": night runs
-#                                            it, deadline refuses, ask wants an answered Q: cited in the round
+#                                            and live show; night lasts until 08:00 local time, then reads as ask;
+#                                            set in-progress, merge and recheck on a 2nd or later "## Fix round": night runs
+#                                            it (marking the round "Pace: night"), deadline refuses, ask wants an answered Q:
+#                                            cited in the round; under deadline, recheck files a stale test of a ticket past
+#                                            its first round in POLISH.md and goes on
+#   grind.sh plan     <feature-dir> <NN>...  add tickets of a batch the user approved mid-run (a second /to-tickets) to the
+#                                            run's planned tickets (RUN), so they start without an **Origin:** line; refuses
+#                                            a needs-triage ticket
 #   grind.sh stale    <ticket-file>          tests and journeys still asserting text the ticket removed (stale.ts), each
 #                                            covered by tests.sh, its evidence dir or a DECISIONS.md follow-up or not;
 #                                            exit 1 on one not covered (recheck refuses then); read-only
@@ -90,7 +100,8 @@
 #                                            `precedent.ts deps` reports for that question that existed before it
 # set ... done also removes the ticket's worktree <project>/.worktrees/[<repo>/]<feature>-<NN>[-*] once it is clean and its
 # commits are on another branch (the branch stays); every side effect lands before stdout is written.
-# recheck's run header carries the hash of tests.sh, and set done compares only runs of the same one; tick --from-evidence
+# recheck's run header carries the hash of tests.sh, and set done compares only runs of the same one, but refuses a new
+# tests.sh dropping a command red in the last run of the old one (or before --fresh) its latest fix round does not name; tick --from-evidence
 # fills a corpus box's "<N> of <M>" and "<n>" from its row.
 # Multi-repo projects (project folder is not a git repo): each ticket has a
 # "**Repo:** <dir>" line naming a child git repo of the project folder.
@@ -237,7 +248,7 @@ tickets(){ [ -d "${2:-}" ] || { echo "usage: grind.sh status [--json] <feature-d
 # --json before or after the dir: written after it, the table once came back with exit 0
 cmd_status(){ local m=table; [ "${1:-}" != --json ] || { m=json; shift; }; [ "${2:-}" != --json ] || { m=json; set -- "$1"; }
   [ $# = 1 ] || set -- ""; tickets "$m" "$1" || return $?
-  [ "$m" = json ] || [ -z "$1" ] || { echo "pace: $(pace_of "$1") ($(pace_says "$(pace_of "$1")"); grind.sh pace sets it)"; user_asks "$1"; }; }
+  [ "$m" = json ] || [ -z "$1" ] || { echo "pace: $(pace_shown "$1") ($(pace_says "$(pace_of "$1")"); grind.sh pace sets it)"; user_asks "$1"; }; }
 # The user's messages in the run's sessions (the Event log's) since its first line: a resumed orchestrator never saw two
 # asks made in the session before (retro 2026-12-10). Best effort: no Event log or no Node prints nothing.
 user_asks(){ local ev ids out
@@ -283,6 +294,25 @@ ensure_run(){ local fd=$1 f ev st late x n ts="" q
   mkdir -p "$(dirname "$f")"
   printf 'started\t%s\ntickets\t%s\nquestions\t%s\n' "${st:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" "$ts" "$q" > "$f.$$" && mv "$f.$$" "$f"; }
 
+# A second /to-tickets batch the user approved mid-run (a phase 2, a spec change) joins the run's planned tickets, so its
+# tickets need no **Origin:** line; a needs-triage ticket is a finding awaiting the user's pick and stays out.
+ORIGIN_TODO='**Origin:** <T:<feature>#<NN> (a split) | Q:<feature>#<n> (an answer or the user'"'"'s pick) | gate <name>>'
+cmd_plan(){
+  local fd=${1:-} n f x add=""; shift 2>/dev/null || true
+  [ -d "$fd" ] && [ $# -ge 1 ] || { echo "usage: grind.sh plan <feature-dir> <NN>..." >&2; return 1; }
+  for n in "$@"; do
+    [[ $n =~ ^[0-9]+$ ]] || { echo "plan refused: '$n' is no ticket number" >&2; return 1; }
+    f=""; for x in "$(issues_dir "$fd")"/[0-9]*.md; do [ -e "$x" ] && [ $((10#$(num_of "$x"))) = $((10#$n)) ] && f=$x; done
+    [ -n "$f" ] || { echo "plan refused: no ticket $n in $fd" >&2; return 1; }
+    ! grep -qiE '^\**Status:\**[[:space:]]*needs-triage' "$f" \
+      || { echo "plan refused: ticket $n is needs-triage, a finding that waits for the user's pick (SKILL.md, Scope), not part of an approved batch" >&2; return 1; }
+    add="$add $(num_of "$f")"; done
+  ensure_run "$fd"
+  local r; r=$(run_of "$fd"); x=$(printf '%s\n' $(run_field "$fd" tickets) $add | awk '!s[$0]++' | paste -sd' ' -)
+  awk -F'\t' -v t="$x" 'BEGIN{OFS="\t"} $1 == "tickets" {$2 = t} {print}' "$r" > "$r.$$" && mv "$r.$$" "$r"
+  for n in $add; do for f in "$(issues_dir "$fd")/$n"-*.md; do grep -vxF "$ORIGIN_TODO" "$f" > "$f.$$" || true; cat "$f.$$" > "$f"; rm -f "$f.$$"; done; done
+  echo "planned in this run:$add"; }
+
 # Questions of the run (numbered above RUN's floor) unanswered and never sent, or sent over 12 h ago (questions.ts open).
 unsent(){ [ -f "$(run_of "$1")" ] || return 0; checker_report "$(dirname "$0")/questions.ts" open "$1" "$(run_field "$1" questions)"; }
 UNSENT_FIX='Send each with grind.sh ask <feature-dir> <n>... (Telegram, then its "asked <time>" stamp), and keep building what it does not block; send one again the same way when it is 12 h old with no answer.'
@@ -307,27 +337,52 @@ origin_refusal(){ local f=$1 fd feat n o q
 # The fix-round pace is the user's call per run (Q:replay-20261213#4): `night` runs every round, `deadline` none past the
 # first, `ask` (the default) a second or later round only with the user's answer cited in it. About ten second rounds
 # in one run were each asked by hand, some while the user slept.
-pace_of(){ local f; f="$(ledger_dir "$1")/PACE"; if [ -s "$f" ]; then cut -f1 "$f" | head -1; else echo ask; fi; }
+# PACE: "<pace>\t<set UTC>[\t<until epoch>]". `night` lasts until the next 08:00 local time (the user: "at night let it run
+# on its own until morning"), then reads as `ask`; a PACE without its end (none written so) reads as `ask` too.
+pace_file(){ echo "$(ledger_dir "$1")/PACE"; }
+pace_of(){ local f p u; f=$(pace_file "$1"); [ -s "$f" ] || { echo ask; return; }
+  IFS=$'\t' read -r p _ u < "$f" || true
+  if [ "$p" = night ] && ! [ "${u:-0}" -gt "$(date +%s)" ] 2>/dev/null; then echo ask; else echo "${p:-ask}"; fi; }
+# "night until <local time>" while a night pace runs, else the pace alone
+pace_shown(){ local p u; p=$(pace_of "$1"); [ "$p" = night ] || { echo "$p"; return; }
+  u=$(cut -f3 "$(pace_file "$1")"); echo "night until $(date -r "$u" '+%Y-%m-%d %H:%M' 2>/dev/null || date -d "@$u" '+%Y-%m-%d %H:%M')"; }
 pace_says(){ case $1 in
-  night) echo "a fix round past the first starts without asking" ;;
-  deadline) echo "no fix round past the first: its finding goes to POLISH.md or a needs-triage ticket" ;;
+  night) echo "a fix round past the first starts without asking, until 08:00" ;;
+  deadline) echo "no fix round past the first: its finding goes to POLISH.md or a needs-triage ticket; a stale test of a ticket past its first round goes to POLISH.md by itself" ;;
   *) echo "a fix round past the first starts only with the user's answer, its Q: cited in the round" ;; esac; }
+# the next 08:00 local time, as an epoch second
+next_morning(){ local t; t=$(date -j -v8H -v0M -v0S +%s 2>/dev/null || date -d 'today 08:00' +%s)
+  [ "$t" -gt "$(date +%s)" ] || t=$((t + 86400)); echo "$t"; }
 cmd_pace(){
   [ -d "${1:-}" ] && [ $# = 2 ] && [[ $2 =~ ^(night|deadline|ask)$ ]] || { echo "usage: grind.sh pace <feature-dir> night|deadline|ask" >&2; return 1; }
-  local f; f="$(ledger_dir "$1")/PACE"; mkdir -p "$(dirname "$f")"
-  printf '%s\t%s\n' "$2" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$f"; echo "pace: $2 ($(pace_says "$2"))"; }
-fixround_refusal(){ local f=$1 k fd feat q
-  k=$(grep -cE '^## Fix round' "$f" || true); [ "$k" -ge 2 ] || return 0
+  local f; f=$(pace_file "$1"); mkdir -p "$(dirname "$f")"
+  printf '%s\t%s%s\n' "$2" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$([ "$2" != night ] || printf '\t%s' "$(next_morning)")" > "$f"
+  echo "pace: $(pace_shown "$1") ($(pace_says "$2"))"; }
+# A fix round heading: "## Fix round" or "## Fix round <n>...", never "## Fix rounds".
+FIXROUND='^## Fix round([^[:alnum:]]|$)'
+# The last fix round's section of a ticket file.
+last_round(){ awk '/^## /{x=0} /^## Fix round([^[:alnum:]]|$)/{x=1; s=""} x{s=s $0 "\n"} END{printf "%s", s}' "$1"; }
+# Why a ticket's second or later fix round may not run under this run's pace, on stderr, exit 1; <what> starts the
+# message ("not started", "merge refused", "recheck refused"). Every fix round passes set in-progress, merge and recheck
+# (a red recheck's round relaunched an in-progress ticket with no set call). A round that passed under `night` is marked
+# "Pace: night" in its section, so the morning's `ask` does not stop its merge; PACE_MARK=0 checks without marking.
+fixround_refusal(){ local f=$1 what=${2:-not started} k fd feat q
+  k=$(grep -cE "$FIXROUND" "$f" || true); [ "$k" -ge 2 ] || return 0
+  last_round "$f" | grep -q '^Pace: night (' && return 0
   fd=$(feature_of "$f"); feat=$(basename "$(cd "$fd" && pwd -P)")
   case $(pace_of "$fd") in
-    night) return 0 ;;
-    deadline) echo "$(basename "$f"): not started, fix round $k and this run's pace is deadline: $(pace_says deadline)." >&2
+    night) [ "${PACE_MARK:-1}" = 1 ] || return 0  # wave's checks before any side effect mark nothing
+      awk -v m="Pace: night ($(date -u +%Y-%m-%dT%H:%MZ)): this round ran without asking." '
+        { l[NR] = $0 } /^## /{ e = 0 } /^## Fix round([^[:alnum:]]|$)/{ e = NR } e { last = NR }
+        END { while (last > 0 && l[last] == "") last--; for (i = 1; i <= NR; i++) { print l[i]; if (i == last) print "\n" m } }' "$f" > "$f.pace" \
+        && cat "$f.pace" > "$f"; rm -f "$f.pace"; return 0 ;;
+    deadline) echo "$(basename "$f"): $what, fix round $k and this run's pace is deadline: no fix round past the first." >&2
       echo "Route the finding: a POLISH.md item, or a needs-triage ticket (grind.sh new); then set this ticket done on its last green recheck, or needs-human with what is left." >&2
       return 1 ;;
   esac
-  for q in $(awk '/^## /{x=0} /^## Fix round/{x=1; s=""} x{s=s $0 "\n"} END{printf "%s", s}' "$f" | grep -oE "Q:$feat#[0-9]+" | grep -oE '[0-9]+$' || true); do
+  for q in $(last_round "$f" | grep -oE "Q:$feat#[0-9]+" | grep -oE '[0-9]+$' || true); do
     node "$(dirname "$0")/questions.ts" answered "$fd" "$q" && return 0; done
-  echo "$(basename "$f"): not started, fix round $k needs the user's go (this run's pace is ask): its section cites no answered Q:$feat#<n>." >&2
+  echo "$(basename "$f"): $what, fix round $k needs the user's go (this run's pace is ask): its section cites no answered Q:$feat#<n>." >&2
   echo "Ask (grind.sh ask), then cite the answer in the round (\"Asked for by the user (Q:$feat#<n>).\"); or the user sets the pace (grind.sh pace <feature-dir> night|deadline)." >&2
   return 1; }
 
@@ -391,11 +446,11 @@ set_refusal(){
     echo "After the merge, rerun the implementer's tests yourself: grind.sh recheck <ticket-file> <integration worktree> '<cmd>' ..." >&2
     return 1
   fi
-  local dropped; dropped=$(echo "$st" | grep -qi done && recheck_dropped "$rl" || true)
+  local dropped; dropped=$(echo "$st" | grep -qi done && recheck_dropped "$rl" "$f" || true)
   if [ -n "$dropped" ]; then
     echo "$(basename "$f"): not done, the last recheck left out commands an earlier one ran:" >&2
     echo "$dropped" >&2
-    echo "Rerun the whole set (grind.sh recheck), or start over with --fresh only after a fix round changed the tests." >&2
+    echo "Rerun the whole set (grind.sh recheck), or start over with --fresh only after a fix round changed the tests; a red command a fix round drops on purpose is named in that round, with why." >&2
     return 1
   fi
   if echo "$st" | grep -qi done && bare=$(unproven "$f") && [ -n "$bare" ]; then
@@ -468,6 +523,13 @@ cmd_merge(){
   [ -n "$ws" ] || { echo "merge refused: no worktree for ticket $n (<feature>-$n-<slug> under .worktrees/)" >&2; return 1; }
   [ "$(printf '%s\n' "$ws" | wc -l | tr -d ' ')" = 1 ] || { echo "merge refused: ticket $n has several worktrees; merge the right branch by hand:" >&2; echo "$ws" >&2; return 1; }
   tb=$(git -C "$ws" symbolic-ref -q --short HEAD) || { echo "merge refused: $ws has a detached HEAD, no branch to merge" >&2; return 1; }
+  # files the implementer left out of its commit would be merged without them (and the SHA printed as if whole)
+  dirty=$(git -C "$ws" status --porcelain)
+  [ -z "$dirty" ] || { echo "merge refused: uncommitted or untracked files in the ticket worktree $ws (commit them in the ticket's commit, or remove them):" >&2; echo "$dirty" >&2; return 1; }
+  fixround_refusal "$f" "merge refused" || return 1
+  # a merge someone else started there: aborting it would lose their work
+  ! git -C "$iw" rev-parse -q --verify MERGE_HEAD >/dev/null \
+    || { echo "merge refused: a merge is already in progress in $iw (not started by grind.sh merge); finish or abort it there first" >&2; return 1; }
   lock=$(git -C "$iw" rev-parse --path-format=absolute --git-path index.lock)
   [ ! -e "$lock" ] || { echo "merge refused: $lock exists (another git process runs in $iw, or one died); merge once it is gone" >&2; return 1; }
   # A feature dir tracked inside the integration worktree carries the run's own uncommitted ticket edits; they never block.
@@ -479,10 +541,12 @@ cmd_merge(){
   ! git -C "$iw" merge-base --is-ancestor "$tb" HEAD || { echo "merge refused: $tb is already in $br ($iw)" >&2; return 1; }
   code=0; out=$(git -C "$iw" merge --no-ff -m "Merge ticket $n ($tb)" "$tb" 2>&1) || code=$?
   if [ "$code" != 0 ]; then
+    local ab="merge aborted, $iw is as it was" ae
     conf=$(git -C "$iw" diff --name-only --diff-filter=U | paste -sd' ' -)
-    ! git -C "$iw" rev-parse -q --verify MERGE_HEAD >/dev/null || git -C "$iw" merge --abort >/dev/null 2>&1 || true
-    if [ -n "$conf" ]; then echo "merge refused: conflict in $conf; merge aborted, $iw is as it was (resolve by hand with the resolving-merge-conflicts skill)" >&2
-    else echo "merge refused: git merge exit $code in $iw, merge aborted; its output:" >&2; fi
+    if git -C "$iw" rev-parse -q --verify MERGE_HEAD >/dev/null && ! ae=$(git -C "$iw" merge --abort 2>&1); then
+      ab="merge --abort failed ($(oneline "$ae")): $iw is mid-merge, abort it by hand (git -C $iw merge --abort)"; fi
+    if [ -n "$conf" ]; then echo "merge refused: conflict in $conf; $ab (resolve by hand with the resolving-merge-conflicts skill)" >&2
+    else echo "merge refused: git merge exit $code in $iw; $ab; its output:" >&2; fi
     echo "$out" >&2; return "$code"
   fi
   git -C "$iw" rev-parse --short HEAD
@@ -504,7 +568,7 @@ cmd_new(){
   f="$dir/$(printf '%02d' "$n")-$slug.md"
   printf '# %02d: %s\n\n**Status:** needs-triage\n' "$n" "$slug" > "$f"
   # filed mid-run: set in-progress refuses it until this names where it came from (origin_refusal)
-  [ ! -f "$(run_of "$1")" ] || printf '**Origin:** <T:<feature>#<NN> (a split) | Q:<feature>#<n> (an answer or the user'"'"'s pick) | gate <name>>\n' >> "$f"
+  [ ! -f "$(run_of "$1")" ] || printf '%s\n' "$ORIGIN_TODO" >> "$f"
   rmdir "$lock"
   [ "$n" != 1 ] || opt_in "$1"  # with the ticket filed, so a decision line without its ID keeps an older dir out
   echo "$f"
@@ -533,9 +597,16 @@ tick_from_evidence(){
   # A corpus box from the template keeps "<N> of <M>" and "residual <pattern>: <n>" open; its row has the counts
   # ("238 of 238", "residual <pattern>: 0"), so they go into the box instead of set done refusing it (six times in one run).
   # "<n>\t<N of M>\t<residual>" per corpus row, "bad\t<n>" for a row missing a count its box leaves open.
-  local fills; fills=$(B="$BOX" awk -F'\t' 'NR == FNR { if ($0 ~ ENVIRON["B"]) box[++i] = $0; next }
+  # "<N> of <M>" takes the row's count followed by the word after <M> in the box ("238 of 238 handled"), else the row's
+  # only count; a row with several and none so followed lacks it (the first one once filled a box with the wrong count).
+  local fills; fills=$(B="$BOX" awk -F'\t' 'function nof(row, box,   w, r, s) {
+      w = ""; if (match(box, /<N> of <M>[[:space:]]+[[:alpha:]]+/)) { w = substr(box, RSTART + 10, RLENGTH - 10); gsub(/^[[:space:]]+/, "", w) }
+      if (w != "" && match(row, "[0-9]+ of [0-9]+[[:space:]]+" w)) { s = substr(row, RSTART, RLENGTH); match(s, /[0-9]+ of [0-9]+/); return substr(s, RSTART, RLENGTH) }
+      r = row; if (gsub(/[0-9]+ of [0-9]+/, "&", r) != 1) return "-"
+      match(row, /[0-9]+ of [0-9]+/); return substr(row, RSTART, RLENGTH) }
+    NR == FNR { if ($0 ~ ENVIRON["B"]) box[++i] = $0; next }
     NF { b = box[$1]; nm = b ~ /<N> of <M>/; r = b ~ /: <n>/; if (b !~ /Corpus:/ || !(nm || r)) next
-      nm = !nm ? "" : match($2, /[0-9]+ of [0-9]+/) ? substr($2, RSTART, RLENGTH) : "-"
+      nm = !nm ? "" : nof($2, b)
       r = !r ? "" : match($2, /residual [^:]*: [0-9]+/) ? substr($2, RSTART, RLENGTH) : "-"; sub(/.*: /, "", r)
       if (nm == "-" || r == "-") print "bad\t" $1; else print $1 "\t" nm "\t" r }' "$f" "$tsv")
   bad=$(printf '%s\n' "$fills" | awk -F'\t' '$1 == "bad" {print $2}' | paste -sd' ' -)
@@ -606,14 +677,22 @@ cmd_recheck(){
     if echo "$c" | grep -qE '\.worktrees/[^/[:space:]]+/[^/[:space:]]*-[0-9]{2,}-'; then
       echo "recheck: refused, a command names a ticket worktree; write it relative to the repo root, recheck runs it in $dir: $c" >&2; echo "$TESTS_RULES" >&2; return 1; fi
   done
+  fixround_refusal "$f" "recheck refused" || return 1
   # Tests still asserting text the ticket removed run in its set, or the full suite finds them red at the end.
   local cf sr sc=0; cf=$(mktemp); printf '%s\n' "$@" > "$cf"; sr=$(stale_report "$f" "$cf" 2>&1) || sc=$?; rm -f "$cf"
+  # Under the deadline pace a ticket past its first fix round gets no other: its stale tests become known bugs in
+  # POLISH.md and the recheck goes on (the user accepts some bugs to finish fast).
+  if [ "$sc" = 1 ] && [ "$(pace_of "$(feature_of "$f")")" = deadline ] && grep -qE "$FIXROUND" "$f"; then
+    local pl; pl=$(printf '%s\n' "$sr" | grep -- ' - MISSING' | sed 's/^ *//' \
+      | node "$(dirname "$0")/findings.ts" polish "$(feature_of "$f")" "$(num_of "$f")") || return 1
+    echo "recheck: deadline pace, ticket $(num_of "$f") is past its first fix round; stale tests not in its set filed as known bugs: $pl" >&2; sc=0; fi
   if [ "$sc" != 0 ]; then
     echo "recheck: refused, a test still asserting text this ticket removed is not in its targeted set (grind.sh stale $f):" >&2; echo "$sr" >&2
     echo "Send it back as a fix round: the implementer runs each such test (updating a stale one to the new text) and writes it into tests.sh; a journey is proven in evidence/<NN>/, another repo's test gets a DECISIONS.md follow-up line." >&2
     return 1; fi
   # Reruns append, so a later run that drops a command is caught by set done; --fresh starts over after a fix round.
-  [ "$fresh" = 1 ] && : > "$log"
+  if [ "$fresh" = 1 ]; then local reds; reds=$({ recheck_reds "$log"; [ ! -f "$log" ] || recheck_dropped "$log" "$f" | sed -n "s/ (red .*)\$//p"; } | sort -u); : > "$log"
+    [ -z "$reds" ] || printf '%s\n' "$reds" | sed "s/^/$RED_FRESH/" >> "$log"; fi
   local r; r=$(repo_of "$f")
   # The verify skill's runners read the ticket's repo from its integration worktree, not the main checkout.
   [ -n "$r" ] && export "VERIFY_$(echo "$r" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Z0-9\n' '_')_DIR=$(cd "$dir" && pwd)"
@@ -641,9 +720,11 @@ cmd_recheck(){
   [ "$verdict" = pass ]
 }
 
-# The ticket's own code change as "<repo>\t<base>\t<tip>": its branch (the worktree's, or <feature>-<NN>[-*]) against the
-# integration branch, or, once merged, against the first parent of its merge commit. Nothing when either branch is missing.
-ticket_range(){ local f=$1 repo feat n br w tb tip
+# The ticket's own code change as "<repo>\t<base>\t<tip>\t<earlier>": its branch (the worktree's, or <feature>-<NN>[-*])
+# against the integration branch, or, once merged, against the first parent of its latest merge commit; <earlier> holds
+# "<first parent> <second parent>" of each earlier merge of the branch (a fix round re-merged: its range alone missed the
+# text the first merge removed), space-separated pairs joined by ",". Nothing when either branch is missing.
+ticket_range(){ local f=$1 repo feat n br w tb tip ms
   repo=$(ticket_repo "$f"); feat=$(basename "$(cd "$(feature_of "$f")" && pwd -P)"); n=$(num_of "$f")
   br=$(integration_branch "$repo" "$feat" 2>/dev/null) || return 0
   w=$(ticket_worktrees "$f" | head -1)
@@ -651,13 +732,18 @@ ticket_range(){ local f=$1 repo feat n br w tb tip
   else tb=$(git -C "$repo" for-each-ref --format='%(refname:short)' "refs/heads/$feat-$n" "refs/heads/$feat-$n-*" | head -1); fi
   [ -n "$tb" ] && tip=$(git -C "$repo" rev-parse -q --verify "refs/heads/$tb") || return 0
   if git -C "$repo" merge-base --is-ancestor "$tip" "$br"; then
-    br=$(git -C "$repo" rev-list --first-parent --merges --parents "$br" | awk -v t="$tip" '$3 == t {print $2; exit}')
-    [ -n "$br" ] || return 0; fi
-  printf '%s\t%s\t%s\n' "$repo" "$br" "$tip"; }
+    # the integration branch's merges whose second parent lies on the ticket branch's own first-parent line, newest first
+    ms=$(git -C "$repo" rev-list --first-parent --merges --parents "$br" \
+      | awk 'NR == FNR { s[$1] = 1; next } ($3 in s) { print $2 " " $3 }' <(git -C "$repo" rev-list --first-parent "$tip") -)
+    [ -n "$ms" ] || return 0
+    br=$(printf '%s\n' "$ms" | head -1 | cut -d' ' -f1); ms=$(printf '%s\n' "$ms" | sed 1d | paste -sd, -)
+  fi
+  printf '%s\t%s\t%s\t%s\n' "$repo" "$br" "$tip" "${ms:-}"; }
 # stale.ts over the ticket's range: <tests-file> (default its tests.sh) and its evidence dir cover its own repo's tests,
 # DECISIONS.md follow-ups the other repos' (at their integration branches). Exit 1 with the report when one is not covered.
-stale_report(){ local f=$1 fd feat n repo base tip x b others=()
-  IFS=$'\t' read -r repo base tip <<< "$(ticket_range "$f")" || true
+stale_report(){ local f=$1 fd feat n repo base tip x b others=() earlier
+  IFS=$'\t' read -r repo base tip earlier <<< "$(ticket_range "$f")" || true
+  [ -z "${earlier:-}" ] || while read -r x b; do others+=(--range "$x" "$b"); done <<< "${earlier//,/$'\n'}"
   [ -n "${tip:-}" ] || { [ -z "${2:-}" ] || return 0; echo "no ticket branch or integration branch to compare: nothing to check"; return 0; }
   fd=$(feature_of "$f"); feat=$(basename "$(cd "$fd" && pwd -P)"); n=$(num_of "$f")
   while IFS= read -r x; do [ "$x" = "$repo" ] || ! b=$(integration_branch "$x" "$feat") || others+=(--other "$x=$b"); done < <(repo_dirs "$fd")
@@ -672,11 +758,29 @@ cmd_stale(){
 # in the header): a fix round that rewrote tests.sh made this refuse 8 times in one run, each cleared by a --fresh rerun.
 # Commands given on the command line count under the tests.sh of that moment, so a subset of it is still caught; runs
 # from before the hash (no tests.sh= field) compare among themselves.
+# A new tests.sh still may not drop a command that was red in the last run under the earlier one (or before --fresh,
+# which carries those as "# red before --fresh: <cmd>" lines), unless the ticket's latest fix round (<ticket-file>)
+# names it: dropping the red line was a way past set done.
+RED_FRESH='# red before --fresh: '
 recheck_dropped(){
-  awk '/^# recheck /{n++; h[n] = match($0, / tests\.sh=[^ ]+$/) ? substr($0, RSTART + 10) : ""}
-    /^\$ / && !/journeys\.sh/{c=substr($0,3); seen[c]=1; ran[n SUBSEP c]=1}
-    END{for (c in seen) if (!((n SUBSEP c) in ran)) for (i = 1; i < n; i++) if (h[i] == h[n] && ((i SUBSEP c) in ran)) { print c; break }}' "$1"
+  R=$(last_round "$2" 2>/dev/null || true) P="$RED_FRESH" awk '
+    index($0, ENVIRON["P"]) == 1 { red0[substr($0, length(ENVIRON["P"]) + 1)] = 1; next }
+    /^# recheck /{n++; h[n] = match($0, / tests\.sh=[^ ]+$/) ? substr($0, RSTART + 10) : ""; cur = ""}
+    /^\$ / && !/journeys\.sh/{c=substr($0,3); seen[c]=1; ran[n SUBSEP c]=1; cur=c}
+    /^exit=/ && cur != "" { if ($0 != "exit=0") red[n SUBSEP cur] = 1; cur = "" }
+    function named(c) { return index(ENVIRON["R"], c) > 0 }
+    END{for (c in seen) if (!((n SUBSEP c) in ran)) for (i = 1; i < n; i++) if (h[i] == h[n] && ((i SUBSEP c) in ran)) { print c; out[c] = 1; break }
+      for (p = n - 1; p >= 1 && h[p] == h[n]; p--) ;
+      for (k in red) { split(k, a, SUBSEP); c = a[2]
+        if (p >= 1 && a[1] == p && !((n SUBSEP c) in ran) && !(c in out) && !named(c)) { print c " (red in the last run of the earlier tests.sh)"; out[c] = 1 } }
+      for (c in red0) if (!((n SUBSEP c) in ran) && !(c in out) && !named(c)) print c " (red before --fresh)"}' "$1"
 }
+# The commands red in a recheck log's last run, and those it carried from before a --fresh and did not run again
+# (--fresh carries these and the red ones recheck_dropped names).
+recheck_reds(){ [ -f "$1" ] || return 0
+  P="$RED_FRESH" awk 'index($0, ENVIRON["P"]) == 1 { red0[substr($0, length(ENVIRON["P"]) + 1)] = 1; next }
+    /^# recheck /{n++; cur = ""} /^\$ /{cur = substr($0, 3); ran[n SUBSEP cur] = 1} /^exit=/ && cur != "" { if ($0 != "exit=0") red[n SUBSEP cur] = 1; cur = "" }
+    END { for (k in red) { split(k, a, SUBSEP); if (a[1] == n) print a[2] } for (c in red0) if (!((n SUBSEP c) in ran)) print c }' "$1" | sort -u; }
 
 cmd_reviewed(){
   local fd=${1:-} h=${2:-} r=${3:-} l
@@ -706,16 +810,21 @@ cmd_tips(){
 }
 
 # The wave checkpoint by hand was 30 `cat >> WAVES.md` and 33 `worktree add` loops in one run, the worktree names
-# drifting between -NN-slug and -NN. Refuses before any side effect when a ticket is missing, has no integration branch
-# to start from, or may not start (set_refusal).
+# drifting between -NN-slug and -NN. Refuses before any side effect when a ticket is missing, finished (done, wontfix,
+# cancelled), has no integration branch to start from, or may not start (set_refusal). The heading goes in last, and a
+# rerun of the newest wave while it has no review (git failed partway, a retry) adds none: a second heading for the same
+# tickets made every set done refuse until that phantom wave had a review.
 cmd_wave(){
-  local fd=${1:-} n f fs=() rs=() ws=() bs=() r br w x list="" num last; shift 2>/dev/null || true
+  local fd=${1:-} n f fs=() rs=() ws=() bs=() r br w x list="" num last st; shift 2>/dev/null || true
   [ -d "$fd" ] && [ $# -ge 1 ] || { echo "usage: grind.sh wave <feature-dir> <NN>..." >&2; return 1; }
   for n in "$@"; do
     [[ $n =~ ^[0-9]+$ ]] || { echo "wave refused: '$n' is no ticket number" >&2; return 1; }
     f=""; for x in "$(issues_dir "$fd")"/[0-9]*.md; do [ -e "$x" ] && [ $((10#$(num_of "$x"))) = $((10#$n)) ] && f=$x; done
     [ -n "$f" ] || { echo "wave refused: no ticket $n in $fd" >&2; return 1; }
-    set_refusal "$f" in-progress || return 1
+    st=$(grep -iE '^\**Status:' "$f" | head -1 | sed -E 's/^\**Status:\**[[:space:]]*//' || true)
+    ! printf '%s' "$st" | grep -qiE '(^|[^a-z])(done|wontfix|cancell?ed)([^a-z]|$)' \
+      || { echo "wave refused: ticket $n is $st already; a fix round reopens it with set <ticket> in-progress, not a wave" >&2; return 1; }
+    PACE_MARK=0 set_refusal "$f" in-progress || return 1
     r=$(ticket_repo "$f"); br=$(integration_branch "$r" "$(basename "$fd")" 2>/dev/null) \
       || { echo "wave refused: ticket $n: $r has no feature/$(basename "$fd") branch to start from" >&2; return 1; }
     num=$(num_of "$f"); x=$(basename "$f" .md); w=$(ticket_worktrees "$f" | head -1)
@@ -723,24 +832,34 @@ cmd_wave(){
     fs+=("$f"); rs+=("$r"); bs+=("$br"); ws+=("$w")
     list="$list${list:+, }$num$([ "$r" = "$(home_of "$fd")" ] || echo " ($(repo_of "$f"))")"
   done
-  last=$(grep -oE '^## Wave [0-9]+' "$fd/WAVES.md" 2>/dev/null | grep -oE '[0-9]+$' | sort -n | tail -1 || true)
-  [ -f "$fd/WAVES.md" ] || printf '# Waves: %s\n' "$(basename "$fd")" > "$fd/WAVES.md"
-  printf '\n## Wave %s\n\nTickets: %s.\n\n1. **Blocking first steps**: TODO\n2. **Independent workstreams**: TODO\n3. **Shared mutable state**: TODO\n4. **Smallest safe decomposition**: TODO\n' \
-    $((${last:-0} + 1)) "$list" >> "$fd/WAVES.md"
-  echo "## Wave $((${last:-0} + 1)) appended to $fd/WAVES.md: replace each TODO (SKILL.md step 3) before launching"
   for x in "${!fs[@]}"; do
     f=${fs[$x]} w=${ws[$x]} num=$(num_of "${fs[$x]}")
     if [ -e "$w/.git" ]; then echo "$num: kept worktree $w ($(git -C "$w" branch --show-current))"
     else mkdir -p "$(dirname "$w")"
       if git -C "${rs[$x]}" rev-parse -q --verify "refs/heads/$(basename "$w")" >/dev/null; then git -C "${rs[$x]}" worktree add -q "$w" "$(basename "$w")"
-      else git -C "${rs[$x]}" worktree add -q -b "$(basename "$w")" "$w" "${bs[$x]}"; fi
-      echo "$num: worktree $w (branch $(basename "$w") off ${bs[$x]} $(git -C "$w" rev-parse --short HEAD))"; fi
+        # an existing branch is reused where it points: say where that is against the integration tip
+        echo "$num: worktree $w (existing branch $(basename "$w") at $(git -C "$w" rev-parse --short HEAD), $(git -C "$w" rev-list --left-right --count "${bs[$x]}...HEAD" | awk '{print $2 " ahead of, " $1 " behind"}') ${bs[$x]})"
+      else git -C "${rs[$x]}" worktree add -q -b "$(basename "$w")" "$w" "${bs[$x]}"
+        echo "$num: worktree $w (branch $(basename "$w") off ${bs[$x]} $(git -C "$w" rev-parse --short HEAD))"; fi; fi
     mkdir -p "$(feature_of "$f")/evidence/$num"
     "$0" set "$f" in-progress >/dev/null || return 1  # through the dispatcher, so the Event log times each ticket
   done
   echo "set in-progress: $(for f in "${fs[@]}"; do num_of "$f"; done | paste -sd' ' -)"
+  last=$(grep -oE '^## Wave [0-9]+' "$fd/WAVES.md" 2>/dev/null | grep -oE '[0-9]+$' | sort -n | tail -1 || true)
+  local lt; lt=$( [ -z "$last" ] || awk -v h="## Wave $last" '$0 ~ "^" h "([^0-9]|$)" {x = 1; next} /^## /{x = 0} x && /^Tickets:/ {print; exit}' "$fd/WAVES.md")
+  if [ -n "$last" ] && [ -n "$(unreviewed_heading "$fd" "$last")" ] \
+    && [ -z "$(for f in "${fs[@]}"; do num=$(num_of "$f"); printf '%s' "$lt" | grep -qE "(^|[^0-9])0*$((10#$num))([^0-9]|\$)" || echo "$num"; done)" ]; then
+    echo "## Wave $last already lists these tickets and has no review yet: no new heading"
+  else
+    [ -f "$fd/WAVES.md" ] || printf '# Waves: %s\n' "$(basename "$fd")" > "$fd/WAVES.md"
+    printf '\n## Wave %s\n\nTickets: %s.\n\n1. **Blocking first steps**: TODO\n2. **Independent workstreams**: TODO\n3. **Shared mutable state**: TODO\n4. **Smallest safe decomposition**: TODO\n' \
+      $((${last:-0} + 1)) "$list" >> "$fd/WAVES.md"
+    echo "## Wave $((${last:-0} + 1)) appended to $fd/WAVES.md: replace each TODO (SKILL.md step 3) before launching"; fi
   echo "$TESTS_RULES"
 }
+# Nothing when wave <n>'s heading has a review on the ledger, else the heading.
+unreviewed_heading(){ local h; h=$(grep -E "^## Wave $2([^0-9]|\$)" "$1/WAVES.md" | head -1)
+  awk -F'\t' -v h="$h" '$1 == h {r = 1} END {if (!r) print h}' "$(ledger_of "$1")" 2>/dev/null || echo "$h"; }
 
 # A question goes to the user's phone, then gets its stamp: "asked" written by hand meant the user saw some 11 to 16 h
 # later, and blocking questionnaires timed out twice while they slept (an 86-ticket run, retro 2026-12-13).
@@ -853,7 +972,7 @@ cmd_live(){
   local dir f; dir=$(issues_dir "$fd")
   for f in "$dir"/[0-9]*.md; do [ -e "$f" ] && status_of "$f"; done | sort | uniq -c | sort -rn
   for f in "$dir"/[0-9]*.md; do [ -e "$f" ] && status_of "$f" | grep -qi human && echo "needs-human: $(basename "$f")"; done || true
-  echo "pace: $(pace_of "$fd") ($(pace_says "$(pace_of "$fd")"))"
+  echo "pace: $(pace_shown "$fd") ($(pace_says "$(pace_of "$fd")"))"
   node "$(dirname "$0")/status.ts" eta "$fd"   # one ETA rule with status --json, which the pi Board shows
 }
 
@@ -1119,9 +1238,9 @@ cmd_selftest(){
   finish_ticket "$tk" "$p"; out=$("$self" set "$tk" done 2>&1)
   has "kept worktree $p/.worktrees/feat-02-x: its HEAD is on no other branch" && ok "B normal layout: an unmerged ticket worktree stays" || bad "B unmerged: $out"
   # `set done | head -1` closed the pipe and SIGPIPE (exit 141) killed set after the status write, before the worktree
-  # removal: 14 calls in one run; `| true` closes it before the first line
+  # removal: 14 calls in one run; `| head -c1` reads one byte and closes it (`| true` might never open it)
   tk=$(ticket "$fd" 51); ticket_wt "$p" "$p/.worktrees/feat-51-x" main "$p"; finish_ticket "$tk" "$p"
-  "$self" set "$tk" done 2>&1 | true
+  "$self" set "$tk" done 2>&1 | head -c1 >/dev/null
   [ ! -d "$p/.worktrees/feat-51-x" ] && grep -q 'Status:\*\* done' "$tk" && [ "$(tail -1 "$(events_of "$fd")" | cut -f2-4)" = "$(printf 'set done\t51\t0')" ] \
     && ok "B set done into a closed pipe still writes the status, removes the worktree and logs exit 0" || bad "B closed pipe: $(ls "$p/.worktrees") / $(tail -1 "$(events_of "$fd")")"
   # <feature>-<NN> worktrees (no slug) were never removed: 21 cleaned by hand in one run
@@ -1228,6 +1347,33 @@ cmd_selftest(){
     || { has "left out commands" && has "echo slow e2e" && ok "H set done refuses a rerun that drops a command of the same tests.sh" || bad "H same tests.sh: $out"; }
   printf 'true\n' > "$fd/evidence/34/tests.sh"; "$self" recheck "$rh" "$t/normal" >/dev/null 2>&1
   out=$("$self" set "$rh" done 2>&1) && ok "H a fix round's rewritten tests.sh starts the comparison over" || bad "H new tests.sh: $out"
+  # ...but not past a red command: a fix round that drops the line it failed on passed set done
+  local rr; rr=$(ticket "$fd" 36); "$self" tick "$rr" 1 selftest >/dev/null; mkdir -p "$fd/evidence/36"
+  printf 'true
+false red-e2e
+' > "$fd/evidence/36/tests.sh"; "$self" recheck "$rr" "$t/normal" >/dev/null 2>&1
+  printf 'true
+' > "$fd/evidence/36/tests.sh"; "$self" recheck "$rr" "$t/normal" >/dev/null 2>&1
+  out=$("$self" set "$rr" done 2>&1) && bad "H a new tests.sh dropping a red command must not pass" \
+    || { has "false red-e2e (red in the last run of the earlier tests.sh)" && ok "H set done refuses a new tests.sh that drops a command red under the old one" || bad "H red dropped: $out"; }
+  "$self" recheck --fresh "$rr" "$t/normal" >/dev/null 2>&1
+  out=$("$self" set "$rr" done 2>&1) && bad "H --fresh must not clear a red command" \
+    || { has "false red-e2e (red before --fresh)" && ok "H recheck --fresh carries the red commands, set done still refuses" || bad "H red fresh: $out"; }
+  printf '
+## Fix round
+
+- [x] dropped `false red-e2e`: it tested the removed export
+  Proof: selftest
+' >> "$rr"
+  out=$("$self" set "$rr" done 2>&1) && ok "H a red command the latest fix round names may go" || bad "H red named: $out"
+  # "<N> of <M>" takes the row's count its box names, not the first count in the row
+  local cn; cn=$(ticket "$fd" 37); mkdir -p "$fd/evidence/37"
+  sed -i '' 's/it works/Corpus: the dictionary, <N> of <M> handled, residual dup: <n>/' "$cn"
+  printf '1	12 of 40 skipped as variants, 238 of 238 handled; residual dup: 0
+' > "$fd/evidence/37/acceptance.tsv"
+  out=$("$self" tick "$cn" --from-evidence 2>&1); grep -qF -- '- [x] Corpus: the dictionary, 238 of 238 handled, residual dup: 0' "$cn" \
+    && ok "H tick --from-evidence takes the count its box names (\"handled\"), not the row's first" || bad "H N of M: $out / $(grep Corpus "$cn")"
+  rm -rf "$cn" "$fd/evidence/37"
   # an implementer set VERIFY_<REPO>_DIR inline and nobody told it the rules (an 86-ticket run)
   printf 'VERIFY_SHOP_ADMIN_DIR=/x .agents/skills/verify-shop/scripts/journeys.sh journeys/a.md\n' > "$fd/evidence/34/tests.sh"
   out=$("$self" recheck "$rh" "$t/normal" 2>&1) && bad "H a VERIFY_<REPO>_DIR prefix must be refused" \
@@ -1669,6 +1815,17 @@ cmd_selftest(){
     && [ -d "$p/.worktrees/feat-04-beta" ] && grep -q 'Status:\*\* in-progress' "$fd/issues/03-alpha-box.md" && grep -q 'Status:\*\* in-progress' "$fd/issues/04-beta.md" \
     && [ -d "$fd/evidence/04" ] && has "no VERIFY_<REPO>_DIR= prefix" && has "$w" \
     && ok "Y wave appends ## Wave 3 with its four items as TODO, adds <feature>-<NN>-<slug> worktrees off the integration branch, sets each in-progress" || bad "Y wave: $out / $(cat "$fd/WAVES.md")"
+  cp "$fd/WAVES.md" "$t/waves3.md"; out=$("$self" wave "$fd" 03 04 2>&1)
+  cmp -s "$fd/WAVES.md" "$t/waves3.md" && has "already lists these tickets" && has "kept worktree $w" \
+    && ok "Y wave rerun on the newest unreviewed wave adds no second heading" || bad "Y rerun: $out / $(grep '^## Wave' "$fd/WAVES.md")"
+  sed -i '' 's/in-progress/done/' "$fd/issues/04-beta.md"; out=$("$self" wave "$fd" 03 04 2>&1) && bad "Y a wave naming a done ticket must fail" \
+    || { has "ticket 04 is done already" && cmp -s "$fd/WAVES.md" "$t/waves3.md" && grep -q 'Status:\*\* done' "$fd/issues/04-beta.md" \
+      && ok "Y wave refuses a done ticket before any side effect" || bad "Y done: $out"; }
+  # an existing ticket branch is reused where it points: wave says where that is
+  printf '**Status:** ready\n**Origin:** gate review\n**Blocked by:** None\n\n- [ ] a\n' > "$fd/issues/05-gamma.md"; git -C "$p" branch feat-05-gamma main
+  git -C "$p" update-ref refs/heads/feature/feat "$(git -C "$p" commit-tree -p feature/feat -m ahead "$(git -C "$p" rev-parse 'feature/feat^{tree}')")"
+  out=$("$self" wave "$fd" 05 2>&1); has "existing branch feat-05-gamma at $(git -C "$p" rev-parse --short main), 0 ahead of, 1 behind feature/feat" \
+    && ok "Y wave reusing an existing ticket branch prints where it points against the integration branch" || bad "Y existing branch: $out"
   out=$("$self" reviewed "$fd" 2 "skip: selftest" 2>&1) && grep -q $'^## Wave 2 (fix round)\tskip: selftest' "$(ledger_of "$fd")" \
     && ok "Y reviewed takes a plain wave number and records its whole heading" || bad "Y reviewed 2: $out"
   out=$("$self" reviewed "$fd" 7 "skip: selftest" 2>&1) && bad "Y reviewed with no such wave must fail" || { has "no heading" && ok "Y reviewed refuses a wave number with no heading" || bad "Y reviewed 7: $out"; }
@@ -1687,6 +1844,13 @@ cmd_selftest(){
   touch "$(git -C "$iw" rev-parse --git-path index.lock)"; out=$("$self" merge "$tk" 2>"$t/err")
   [ $? = 1 ] && [ -z "$out" ] && grep -q 'index.lock' "$t/err" && [ "$(git -C "$iw" rev-parse HEAD)" = "$head" ] \
     && ok "M merge refuses on an index.lock and prints no SHA" || bad "M lock: $out $(cat "$t/err")"; rm -f "$(git -C "$iw" rev-parse --git-path index.lock)"
+  touch "$p/.worktrees/feat-08-y/forgot.txt"; out=$("$self" merge "$tk" 2>&1) && bad "M a ticket worktree with an untracked file must fail" \
+    || { has "untracked files in the ticket worktree" && has "forgot.txt" && [ "$(git -C "$iw" rev-parse HEAD)" = "$head" ] && ok "M merge refuses a ticket worktree with files left out of its commit" || bad "M ticket dirty: $out"; }
+  rm "$p/.worktrees/feat-08-y/forgot.txt"
+  git -C "$p" worktree add -q -b other "$t/other" feature/feat; echo o > "$t/other/o.txt"; git -C "$t/other" add -A; git -C "$t/other" commit -qm o
+  git -C "$iw" merge -q --no-ff --no-commit other >/dev/null 2>&1; out=$("$self" merge "$tk" 2>&1) && bad "M a merge someone else started must not be aborted" \
+    || { has "a merge is already in progress" && git -C "$iw" rev-parse -q --verify MERGE_HEAD >/dev/null && ok "M merge refuses while another merge is in progress, and leaves it" || bad "M in progress: $out"; }
+  git -C "$iw" merge --abort
   echo dirty >> "$iw/c.txt"; out=$("$self" merge "$tk" 2>&1) && bad "M a dirty integration tree must fail" \
     || { has "uncommitted" && [ "$(git -C "$iw" rev-parse HEAD)" = "$head" ] && ok "M merge refuses a dirty integration tree" || bad "M dirty: $out"; }; git -C "$iw" checkout -q c.txt
   # a red check in a hook (one run committed a merge with a red Vitest: `| tail` swallowed the exit code)
@@ -1697,6 +1861,10 @@ cmd_selftest(){
   rm "$p/.git/hooks/pre-merge-commit"
   printf 'ticket\n' > "$p/.worktrees/feat-08-y/c.txt"; git -C "$p/.worktrees/feat-08-y" commit -qam conflict
   printf 'int\n' > "$iw/c.txt"; git -C "$iw" commit -qam int; head=$(git -C "$iw" rev-parse HEAD)
+  mkdir -p "$t/gshim"; printf '#!/bin/sh\n[ "$3 $4" = "merge --abort" ] && { echo "abort broke" >&2; exit 1; }\nexec %s "$@"\n' "$(command -v git)" > "$t/gshim/git"; chmod +x "$t/gshim/git"
+  out=$(PATH=$t/gshim:$PATH "$self" merge "$tk" 2>&1) && bad "M a conflict must fail" \
+    || { has "merge --abort failed (abort broke)" && has "is mid-merge" && ! has "as it was" && ok "M a failed abort is reported, not \"as it was\"" || bad "M abort failed: $out"; }
+  git -C "$iw" merge --abort
   out=$("$self" merge "$tk" 2>&1) && bad "M a conflict must fail" \
     || { has "conflict" && has "c.txt" && [ "$(git -C "$iw" rev-parse HEAD)" = "$head" ] && [ -z "$(git -C "$iw" status --porcelain)" ] \
       && ok "M merge refuses a conflict, naming the file, and aborts it" || bad "M conflict: $out / $(git -C "$iw" status --short)"; }
@@ -1756,6 +1924,12 @@ cmd_selftest(){
   out=$("$self" set "$tk" in-progress 2>&1) && bad "O an older defect without the user's pick must not start" \
     || { has "older than this run" && has "answered Q:feat#<n>" && ok "O set in-progress refuses an older-than-this-run ticket whose Origin cites no answer" || bad "O older: $out"; }
   sed -i '' 's/^\*\*Origin:\*\* .*/**Origin:** Q:feat#1/' "$tk"; out=$("$self" set "$tk" in-progress 2>&1) && ok "O the user's pick (an answered Q:) lets it start" || bad "O picked: $out"
+  # a second /to-tickets batch the user approved (a phase 2) joins the run's planned tickets; a needs-triage one does not
+  local pb; pb=$("$self" new "$fd" phase-two 2>&1); out=$("$self" plan "$fd" "$(num_of "$pb")" 2>&1) && bad "O plan must refuse a needs-triage ticket" \
+    || { has "is needs-triage" && ok "O plan refuses a needs-triage ticket" || bad "O plan triage: $out"; }
+  sed -i '' 's/needs-triage/ready-for-agent/' "$pb"; out=$("$self" plan "$fd" "$(num_of "$pb")" 2>&1) && ! grep -q '^\*\*Origin:' "$pb" \
+    && [[ " $(run_field "$fd" tickets) " == *" $(num_of "$pb") "* ]] && "$self" set "$pb" in-progress >/dev/null 2>&1 \
+    && ok "O plan adds an approved batch's ticket to the run, its Origin placeholder gone, and it starts" || bad "O plan: $out / $(cat "$pb")"
 
   # P. the fix-round pace is the user's per run: ask (default) wants the answer cited, deadline refuses, night runs it
   tk=$(ticket "$fd" 06); printf '**Origin:** gate review\n\n## Fix round\n\n- [ ] a\n\n## Fix round 2\n\n- [ ] b\n' >> "$tk"
@@ -1766,9 +1940,19 @@ cmd_selftest(){
   out=$("$self" pace "$fd" deadline 2>&1) || true; out=$("$self" set "$tk" in-progress 2>&1) && bad "P pace deadline must refuse a second fix round" \
     || { has "pace is deadline" && has "POLISH.md" && has "needs-triage" && ok "P pace deadline: set in-progress refuses a second fix round, routing the finding" || bad "P deadline: $out"; }
   sed -i "" "/Asked for by the user/d" "$tk"; "$self" pace "$fd" night >/dev/null 2>&1 || true; out=$("$self" set "$tk" in-progress 2>&1) \
-    && grep -q "^pace: night (" <<< "$("$self" status "$fd" 2>&1)" && grep -q "^pace: night" <<< "$("$self" live "$fd" 2>&1)" \
-    && [ "$(grep -c $'\tpace\t' "$(events_of "$fd")")" = 2 ] \
-    && ok "P pace night: a second fix round starts unasked; status and live show the pace, the Event log each change" || bad "P night: $out"
+    && grep -q "^pace: night until 20[0-9-]* 08:00 (" <<< "$("$self" status "$fd" 2>&1)" && grep -q "^pace: night" <<< "$("$self" live "$fd" 2>&1)" \
+    && [ "$(grep -c $'\tpace\t' "$(events_of "$fd")")" = 2 ] && grep -q '^Pace: night (' "$tk" \
+    && ok "P pace night: a second fix round starts unasked, marked; status shows until when, live the pace, the Event log each change" || bad "P night: $out"
+  # night lasts until 08:00: past it, or with no end written, it reads as ask
+  printf 'night\t2026-01-01T00:00:00Z\t1\n' > "$(pace_file "$fd")"; out=$("$self" status "$fd" 2>&1)
+  has "pace: ask (" && printf 'night\t2026-01-01T00:00:00Z\n' > "$(pace_file "$fd")" && grep -q "^pace: ask (" <<< "$("$self" status "$fd" 2>&1)" \
+    && ok "P a night pace past its 08:00, or with no end, reads as ask" || bad "P night expiry: $out"
+  out=$("$self" set "$tk" in-progress 2>&1) && ok "P a round that started under night keeps going under the morning's ask" || bad "P marked round: $out"
+  # the gate sits where every fix round passes: a red recheck's round relaunches an in-progress ticket with no set call
+  printf '\n## Fix round 3\n\n- [ ] c\n' >> "$tk"
+  out=$("$self" recheck "$tk" "$t" true 2>&1) && bad "P recheck of a third round without the user's go must refuse" \
+    || { has "recheck refused, fix round 3 needs the user's go" && ok "P pace ask: recheck refuses a later fix round citing no answer" || bad "P recheck gate: $out"; }
+  printf '\nAsked for by the user (Q:feat#1).\n' >> "$tk"; out=$("$self" recheck "$tk" "$t" true 2>&1) && ok "P the answer cited, recheck runs the round" || bad "P recheck cited: $out"
   out=$("$self" pace "$fd" fast 2>&1) && bad "P an unknown pace must fail" || { has "usage: grind.sh pace" && ok "P an unknown pace prints the usage" || bad "P unknown: $out"; }
 
   # G. an answer naming a prerequisite has its ticket before any final gate (one waited for the MR step: 3 h of conflicts)
@@ -1793,6 +1977,15 @@ cmd_selftest(){
       && ok "S recheck after the merge refuses, naming the test, and runs nothing" || bad "S recheck: $out"; }
   echo 'echo e2e/a.spec.ts' > "$fd/evidence/08/tests.sh"; out=$("$self" recheck "$tk" "$iw" 2>&1) && has "recheck: pass" \
     && ok "S the test in tests.sh: recheck runs" || bad "S covered: $out"
+  # a fix round merged again: the first merge's removed text is still checked
+  echo "export const x = 1" > "$w/src/x.ts"; git -C "$w" add -A; git -C "$w" commit -qm fix; "$self" merge "$tk" >/dev/null 2>&1
+  echo true > "$fd/evidence/08/tests.sh"; out=$("$self" stale "$tk" 2>&1) && bad "S stale after a second merge must still check the first" \
+    || { has 'e2e/a.spec.ts:1 asserts "Agents and their keys" - MISSING' && ok "S stale after a fix round's second merge still checks the text the first merge removed" || bad "S re-merge: $out"; }
+  # deadline: a ticket past its first round gets no other, its stale test becomes a known bug and the recheck goes on
+  printf '\n## Fix round\n\n- [ ] x\n' >> "$tk"; "$self" pace "$fd" deadline >/dev/null 2>&1
+  out=$("$self" recheck "$tk" "$iw" 2>&1) && has "recheck: pass" && has "filed as known bugs: POLISH 1" \
+    && grep -q '^1\. Ticket 08\. Stale test e2e/a.spec.ts:1 asserts "Agents and their keys"' "$fd/POLISH.md" \
+    && ok "S deadline pace: recheck files a stale test of a ticket past its first round in POLISH.md and runs" || bad "S deadline: $out"
 
   rm -rf "$t"
   [ "$fails" = 0 ] && echo "selftest ok" || { echo "selftest: $fails failed"; return 1; }
@@ -1807,7 +2000,7 @@ cmd_findings(){
 # shortcut: --all <project> merges nothing, its feature dirs merge with their next state command.
 cmd_metrics(){ local a; for a in "$@"; do [ ! -d "$a" ] || ! is_feature "$a" || ledger_dir "$a" >/dev/null; done
   node "$(dirname "$0")/metrics.ts" "$@"; }
-usage(){ echo "usage: grind.sh {selftest|status <dir>|reread <dir>|metrics <dir>...|metrics --all <project>|live <dir>|finish <dir> [branch]|frontier <dir>|init <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|recheck --bg <log> <dir> <ticket-file>...|evidence <dir> <dest> <file>...|findings <dir> <report>|gate <dir> [<gate> <artifact|skip: why>]|repos <dir>|check <dir>|wave <dir> <NN>...|merge <ticket-file>|tips <dir>|ask <dir> <n>...|pace <dir> <pace>|stale <ticket-file>}"; }
+usage(){ echo "usage: grind.sh {selftest|status <dir>|reread <dir>|metrics <dir>...|metrics --all <project>|live <dir>|finish <dir> [branch]|frontier <dir>|init <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|recheck --bg <log> <dir> <ticket-file>...|evidence <dir> <dest> <file>...|findings <dir> <report>|gate <dir> [<gate> <artifact|skip: why>]|repos <dir>|check <dir>|wave <dir> <NN>...|merge <ticket-file>|tips <dir>|ask <dir> <n>...|pace <dir> <pace>|plan <dir> <NN>...|stale <ticket-file>}"; }
 
 # Read-only commands run as they are; any other cmd_<name> is a state command and goes through `logged`, so a command
 # added later is logged unless someone puts it here (the selftest checks the usage line against both).

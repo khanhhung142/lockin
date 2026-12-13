@@ -79,6 +79,7 @@ Publish the approved tickets.
 - **Local files** → write one file per ticket under `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, numbered from `01` in dependency order (blockers first).
   Create a missing feature dir first with `~/.claude/skills/grind/grind.sh init .scratch/<feature-slug>`: `grind.sh new` refuses a dir that does not exist.
   Create each file with `~/.claude/skills/grind/grind.sh new .scratch/<feature-slug> <slug>` (in dependency order it numbers them the same), then write the ticket into the path it prints: the first one opts the feature dir into Link IDs when its records already pass the link check (grind `SKILL.md`, "Link IDs").
+  When a grind run is already under way in the dir (`grind.sh new` printed a ticket with an `**Origin:**` placeholder), run `~/.claude/skills/grind/grind.sh plan .scratch/<feature-slug> <NN>...` on the approved tickets once written, so the run starts them.
   Each file's "Blocked by" lists the numbers/titles it depends on.
   Use the per-ticket file template below: one ticket per file, never a single combined file.
 - **A real issue tracker (GitHub, Linear, …)** → publish one issue per ticket in dependency order (blockers first) so each ticket's blocking edges can reference real identifiers.

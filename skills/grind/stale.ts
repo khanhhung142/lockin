@@ -5,14 +5,22 @@
 // journeys red on the old rule, two extra waves (an 86-ticket run, retro 2026-12-13; the same class on 2026-12-05). The
 // implementer's prose rule ("grep the tests for the old value") had failed, so grind.sh stale and recheck run this.
 //
-//   stale.ts <repo> <base> <tip> --tests <file> --evidence <dir> --decisions <file> [--other <repo dir>=<ref>]...
+//   stale.ts <repo> <base> <tip> [--range <base> <tip>]... --tests <file> --evidence <dir> --decisions <file>
+//            [--other <repo dir>=<ref>]...
 //
 // Old text: string literals ("...", '...', `...` without ${}), text between tags (>text<) and locale keys on the lines
-// the ticket removed (<base>...<tip>, test, doc, lock and generated files aside), plus each run of two or more words a
-// changed literal lost against its paired new line; kept only when it is gone from the repo's code at <tip> (test and
-// Markdown files aside), since text still shipped keeps its tests right.
-// A test file of the repo at <tip> holding one outside a comment line is covered when the targeted commands (--tests) name its path, its file
-// name or its directory; a journey (journeys/) also when the ticket's evidence dir names it, since recheck skips journeys.
+// the ticket removed (<base>...<tip>, and each --range: a ticket merged twice, a fix round after its first merge, is
+// checked over both; test, doc, lock and generated files aside), plus each run of two or more words a changed literal
+// lost against its paired new line.
+// A test line asserts a text when it holds it whole: a one-word text as a whole literal (quotes, tag or regex slashes
+// around it), a longer one at word boundaries ("Later" is no hit in "Later system.").
+// A hit counts only when its text is gone from the code (test and Markdown files aside) of the ticket's repo at <tip>
+// and of the repo the test lives in, also as the output of a template or format string (`weights[${i}].weight`,
+// "weights[%d].weight"), since text still shipped keeps its tests right.
+// A test file of the repo at <tip> holding one outside a comment line is covered when a targeted command (--tests) that
+// is no journeys.sh line names its repo-relative path or its directory; a journey (journeys/), which recheck skips, only
+// when an evidence file other than tests.sh and recheck.log names its path (the run's command and log, or the
+// acceptance.tsv row proving it).
 // A test file of another repo (its integration branch) is covered by a DECISIONS.md follow-up line naming its file.
 // Prints each test file with its first hit and whether it is covered; exit 1 when one is not, 0 otherwise.
 import { spawnSync } from "node:child_process";
@@ -100,6 +108,17 @@ export function oldText(diff: string): Set<string> {
 
 type Hit = { repo: string; own: boolean; path: string; line: string; text: string };
 
+// Whether a test line holds the text whole (see the header); a substring inside a longer word or literal is no hit.
+export function holds(line: string, t: string): boolean {
+  const w = /[\p{L}\p{N}_]/u, lit = /["'`>\/]/, end = /["'`<\/]/;
+  const multi = /\s/.test(t);
+  for (let i = line.indexOf(t); i >= 0; i = line.indexOf(t, i + 1)) {
+    const a = line[i - 1] ?? "", b = line[i + t.length] ?? "";
+    if (multi ? !w.test(a) && !w.test(b) : lit.test(a) && end.test(b)) return true;
+  }
+  return false;
+}
+
 // Test lines at <ref> holding any of the texts: one git grep -F over every text.
 function testHits(repo: string, ref: string, texts: string[], tmp: string): { path: string; line: string; content: string }[] {
   if (!texts.length) return [];
@@ -112,41 +131,72 @@ function testHits(repo: string, ref: string, texts: string[], tmp: string): { pa
   }).filter((h) => !/^\s*(\/\/|\/\*|\*|#)/.test(h.content)); // a comment asserts nothing
 }
 
-function shipped(repo: string, ref: string, text: string): boolean {
-  const ex = [...TESTS.map((p) => p.replace(":(glob)", ":(exclude,glob)")), ":(exclude,glob)**/*.md", ":(exclude,glob)**/*.mdx"];
-  return spawnSync("git", ["-C", repo, "grep", "-q", "-F", "-I", "-e", text, ref, "--", ".", ...ex]).status === 0;
+const CODE = [".", ...TESTS.map((p) => p.replace(":(glob)", ":(exclude,glob)")), ":(exclude,glob)**/*.md", ":(exclude,glob)**/*.mdx"];
+// A template or format string's output as a pattern: `weights[${i}].weight` and "weights[%d].weight" both give
+// /^weights\[.+?\]\.weight$/; null for a plain literal.
+export function templateRe(lit: string): RegExp | null {
+  const hole = /\$\{[^}]*\}|%[-+#0]*\d*(?:\.\d+)?[sdvqxXfgeEcbtTuoUp]/g;
+  if (!hole.test(lit)) return null;
+  const parts = lit.replace(/%%/g, "\u0000").split(hole).map((p) => escapeRe(p.replace(/\u0000/g, "%")));
+  return new RegExp(`^${parts.join(".+?")}$`, "s");
+}
+
+export function shipped(repo: string, ref: string, text: string): boolean {
+  if (spawnSync("git", ["-C", repo, "grep", "-q", "-F", "-I", "-e", text, ref, "--", ...CODE]).status === 0) return true;
+  // the code may build it from a template: its literals on lines holding the text's longest run of letters
+  const anchor = (text.match(/\p{L}{3,}/gu) ?? []).sort((a, b) => b.length - a.length)[0];
+  if (!anchor) return false;
+  const r = spawnSync("git", ["-C", repo, "grep", "-h", "-F", "-I", "-e", anchor, ref, "--", ...CODE], { encoding: "utf8", maxBuffer: 1 << 28 });
+  for (const l of (r.stdout ?? "").split("\n")) {
+    if (!l.includes("${") && !l.includes("%")) continue;
+    for (const m of l.matchAll(/`([^`]*)`|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'/g)) {
+      const re = templateRe((m[1] ?? m[2] ?? m[3]).replace(/\\(.)/g, "$1"));
+      if (re?.test(text)) return true;
+    }
+  }
+  return false;
 }
 
 function readAll(p: string): string {
   if (!existsSync(p)) return "";
-  if (!statSync(p).isDirectory()) return readFileSync(p, "utf8");
+  if (!statSync(p).isDirectory()) return /\.(png|jpe?g|gif|webp|mp4|webm|zip|gz|apk|aab|pdf)$/i.test(p) ? "" : readFileSync(p, "utf8");
   return readdirSync(p).map((n) => readAll(join(p, n))).join("\n");
 }
 
+// tests: the targeted commands, one per line; evidence: the text of the evidence files that prove a journey (tests.sh
+// and recheck.log left out: recheck skips a journeys.sh line, so naming one there proves nothing).
 export function covered(h: Hit, tests: string, evidence: string, decisions: string): boolean {
   const name = basename(h.path), dir = dirname(h.path);
   if (!h.own) return decisions.split("\n").some((l) => /follow-up for/i.test(l) && l.includes(name));
+  // the repo-relative path, after a repo or ./ prefix at most: a bare file name (index.test.tsx) is in many folders
+  const p = new RegExp(`(^|[\\s'"=(]|${h.path.includes("/") ? "/" : "\\./"})${escapeRe(h.path)}(?=[\\s'":),]|$)`, "m");
+  if (/(^|\/)journeys\//.test(h.path)) return p.test(evidence);
   // a one-segment directory only as ./dir: a bare word such as e2e is a script name ("pnpm e2e") as often as a path
   const d = dir.includes("/") ? `(?:\\./)?${escapeRe(dir)}` : `\\./${escapeRe(dir)}`;
-  const named = (t: string) => t.includes(h.path) || t.includes(name)
-    || (dir !== "." && new RegExp(`(^|[\\s'"=])${d}(/\\.\\.\\.)?/?(?=[\\s'"]|$)`, "m").test(t));
-  return named(tests) || (/(^|\/)journeys\//.test(h.path) && named(evidence));
+  const inDir = new RegExp(`(^|[\\s'"=])${d}(/\\.\\.\\.)?/?(?=[\\s'"]|$)`, "m");
+  return tests.split("\n").some((c) => !/journeys\.sh/.test(c) && (p.test(c) || (dir !== "." && inDir.test(c))));
 }
 
 export function run(a: string[]): { out: string; code: number } {
   const [repo, base, tip] = a;
   const opt = (k: string) => a.flatMap((x, i) => (x === k && a[i + 1] !== undefined ? [a[i + 1]] : []));
+  const ranges = [[base, tip], ...a.flatMap((x, i) => (x === "--range" && a[i + 2] !== undefined ? [[a[i + 1], a[i + 2]]] : []))];
   const tmp = mkdtempSync(join(tmpdir(), "stale-"));
   try {
-    const texts = [...oldText(git(repo, ["diff", "--no-color", "--no-ext-diff", "--no-renames", "-U0", `${base}...${tip}`]))];
+    const texts = [...new Set(ranges.flatMap(([b, t]) => [...oldText(git(repo, ["diff", "--no-color", "--no-ext-diff", "--no-renames", "-U0", `${b}...${t}`]))]))];
     const live = new Map<string, boolean>();
-    const gone = (t: string) => (live.has(t) ? !live.get(t) : (live.set(t, shipped(repo, tip, t)), !live.get(t)));
+    const ships = (r: string, ref: string, t: string) => {
+      const k = `${r}\0${ref}\0${t}`;
+      if (!live.has(k)) live.set(k, shipped(r, ref, t));
+      return live.get(k)!;
+    };
     const hits: Hit[] = [];
     const scan = (r: string, ref: string, own: boolean) => {
       const seen = new Set<string>();
+      const gone = (t: string) => !ships(repo, tip, t) && (own || !ships(r, ref, t));
       for (const l of testHits(r, ref, texts, tmp)) {
         if (seen.has(l.path)) continue;
-        const t = texts.filter((x) => l.content.includes(x)).sort((x, y) => y.length - x.length).find(gone);
+        const t = texts.filter((x) => holds(l.content, x)).sort((x, y) => y.length - x.length).find(gone);
         if (t) { seen.add(l.path); hits.push({ repo: basename(r), own, path: l.path, line: l.line, text: t }); }
       }
     };
@@ -156,7 +206,10 @@ export function run(a: string[]): { out: string; code: number } {
       scan(o.slice(0, i), o.slice(i + 1), false);
     }
     if (!hits.length) return { out: "", code: 0 };
-    const tests = readAll(opt("--tests")[0] ?? ""), ev = readAll(opt("--evidence")[0] ?? ""), dec = readAll(opt("--decisions")[0] ?? "");
+    const evDir = opt("--evidence")[0] ?? "";
+    const ev = existsSync(evDir) && statSync(evDir).isDirectory()
+      ? readdirSync(evDir).filter((n) => n !== "tests.sh" && n !== "recheck.log").map((n) => readAll(join(evDir, n))).join("\n") : "";
+    const tests = readAll(opt("--tests")[0] ?? ""), dec = readAll(opt("--decisions")[0] ?? "");
     let bad = 0;
     const lines = hits.map((h) => {
       const c = covered(h, tests, ev, dec);
@@ -215,6 +268,58 @@ function selftest(): number {
   writeFileSync(join(t, "ev/journeys.log"), "journeys.sh journeys/j.spec.ts: 1 passed\n");
   x = run([t, "main", "ticket", "--tests", join(t, "tests.sh"), "--evidence", join(t, "ev"), "--decisions", join(t, "D.md")]);
   ok("the journey proven in the evidence dir: exit 0", x.code === 0 && /2 test file/.test(x.out), x);
+  // naming a journey in tests.sh or recheck.log proves nothing: recheck skips journeys.sh lines (review of an 86-ticket run)
+  rmSync(join(t, "ev/journeys.log"));
+  writeFileSync(join(t, "ev/tests.sh"), ".agents/skills/verify/scripts/journeys.sh journeys/j.spec.ts\n");
+  writeFileSync(join(t, "ev/recheck.log"), "skipped, journeys run at the final gates: journeys.sh journeys/j.spec.ts\n");
+  writeFileSync(join(t, "tests.sh"), "pnpm e2e e2e/a.spec.ts\n.agents/skills/verify/scripts/journeys.sh journeys/j.spec.ts\n");
+  x = run([t, "main", "ticket", "--tests", join(t, "tests.sh"), "--evidence", join(t, "ev"), "--decisions", join(t, "D.md")]);
+  ok("a journey named only in tests.sh, the evidence dir's tests.sh or recheck.log is not covered", x.code === 1 && /journeys\/j\.spec\.ts:1 .* - MISSING: run it/.test(x.out), x);
+  writeFileSync(join(t, "ev/acceptance.tsv"), "1\tjourneys.sh app/journeys/j.spec.ts GREEN on int 1a2b3c4\n");
+  x = run([t, "main", "ticket", "--tests", join(t, "tests.sh"), "--evidence", join(t, "ev"), "--decisions", join(t, "D.md")]);
+  ok("a journey proven by an acceptance.tsv row naming its path: covered", x.code === 0, x);
+  // a bare file name is in many folders: src/features/b/index.test.tsx runs nothing of src/features/a/index.test.tsx
+  ok("covered matches the repo-relative path, not a file name another folder shares",
+    !covered({ repo: "a", own: true, path: "src/features/a/index.test.tsx", line: "1", text: "x" }, "pnpm vitest run src/features/b/index.test.tsx", "", "")
+    && covered({ repo: "a", own: true, path: "src/features/a/index.test.tsx", line: "1", text: "x" }, "pnpm vitest run src/features/a/index.test.tsx", "", "")
+    && !covered({ repo: "a", own: true, path: "src/a.test.ts", line: "1", text: "x" }, "journeys.sh src/a.test.ts", "", ""));
+
+  // a one-word text is a hit only as a whole literal: admin ticket 07 removed the label "Later", and a server test's
+  // "Later system." was flagged; a text the code still builds from a template is no hit (39r3: `weights[${i}].weight`,
+  // fmt.Sprintf("weights[%d].weight", i)); another repo's test is a hit only when that repo's code lost the text too
+  const o = mkdtempSync(join(tmpdir(), "stale-other-"));
+  const go = (...y: string[]) => git(o, y);
+  go("init", "-q", "-b", "main");
+  for (const [k, v] of Object.entries({ "user.name": "t", "user.email": "t@t", "commit.gpgsign": "false" })) go("config", k, v);
+  mkdirSync(join(o, "internal"));
+  writeFileSync(join(o, "internal/a_test.go"), 'msg := "Later system."\nwant := "weights[0].weight"\nif got != "Agents and their keys" {}\nif got != "Shown by the server too" {}\n');
+  writeFileSync(join(o, "internal/keys.go"), 'field(fmt.Sprintf("weights[%d].weight", i))\nconst s = "Shown by the server too"\n');
+  go("add", "-A");
+  go("commit", "-qm", "o");
+  g("checkout", "-q", "main");
+  writeFileSync(join(t, "src/f.ts"), "export const f = { later: 'Later', w: 'weights[0].weight', s: 'Shown by the server too' }\n");
+  writeFileSync(join(t, "e2e/f.spec.ts"), "expect(x).toEqual(['weights[0].weight'])\nexpect(b).toHaveText('Later')\n");
+  g("add", "-A");
+  g("commit", "-qm", "f");
+  g("checkout", "-qb", "t2");
+  writeFileSync(join(t, "src/f.ts"), "export const f = { w: (i: number) => `weights[${i}].weight` }\n");
+  g("commit", "-qam", "t2");
+  x = run([t, "main", "t2", "--tests", join(t, "none.sh"), "--evidence", join(t, "none"), "--decisions", join(t, "D.md"), "--other", `${o}=main`]);
+  ok("one word only as a whole literal; a text a template still builds, here or in the other repo, is no hit; another repo's test only when its code lost the text too",
+    x.code === 1 && /e2e\/f\.spec\.ts:2 asserts "Later"/.test(x.out) && !/a_test\.go/.test(x.out) && !/weights/.test(x.out) && (x.out.match(/^  /gm) ?? []).length === 1, x);
+  // a fix round merged after the first merge: the range of the first merge still counts (its removed text stays checked)
+  g("checkout", "-q", "main");
+  g("merge", "-q", "--no-ff", "-m", "merge t2", "t2");
+  const m1 = g("rev-parse", "HEAD").trim();
+  g("checkout", "-q", "t2");
+  writeFileSync(join(t, "src/g.ts"), "export const g = 1\n");
+  g("add", "-A");
+  g("commit", "-qm", "fix round");
+  x = run([t, m1, "t2", "--tests", join(t, "none.sh"), "--evidence", join(t, "none"), "--decisions", join(t, "D.md")]);
+  const y = run([t, m1, "t2", "--range", `${m1}^1`, `${m1}^2`, "--tests", join(t, "none.sh"), "--evidence", join(t, "none"), "--decisions", join(t, "D.md")]);
+  ok("--range adds an earlier merge's diff: the fix round alone finds nothing, with the first merge's range the old text is back",
+    x.code === 0 && y.code === 1 && /"Later"/.test(y.out), [x, y]);
+  rmSync(o, { recursive: true, force: true });
   rmSync(t, { recursive: true, force: true });
   console.log(bad ? `selftest: ${bad} failed` : "selftest ok");
   return bad ? 1 : 0;
