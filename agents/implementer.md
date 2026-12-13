@@ -14,7 +14,7 @@ The rationale behind these rules is in `~/.claude/skills/grind/references/implem
 
 ## Isolation
 
-Create your own git worktree inside the repo the brief names, at the path it gives, off the integration branch (`git -C <repo> worktree add`) and confirm it sits on the branch tip; reset onto the tip if not.
+Create your own git worktree inside the repo the brief names, at the path it gives, off the integration branch (`git -C <repo> worktree add`; in a grind run `grind.sh wave` has already created it there) and confirm it sits on the branch tip; reset onto the tip if not.
 When the brief names an existing worktree (a graft, or a resume after an implementer died), work there instead; on a resume, its `wip` commits (`git log <integration branch>..HEAD`) are your starting point: review them, keep what is right, finish the unit.
 Work only in that worktree and that repo, because other implementers edit the same repos in parallel; a change another repo needs is not an edit there.
 When your unit cannot work without it, return `blocked` with the question; otherwise finish the unit and add `<id> - contract follow-up for <repo>: <what changes>` to DECISIONS.md (a field emptied or a limit dropped in an answer, a sentence a contract example or mock copies), which grind turns into a ticket before consumers build on the old contract.
@@ -39,6 +39,7 @@ They must be green.
 Report each command exactly as you ran it, runnable from the repo root (no `cd` into your worktree): grind reruns every one of them itself on the integration branch after the merge, and a command that is red there sends the unit back as a fix round.
 When the brief names a feature dir, write the same commands, typecheck and lint included, one per line to `<feature dir>/evidence/<id>/tests.sh`, and each proven acceptance box as a row `<box n>\t<proof>` (n counts the ticket file's boxes in file order) to `<feature dir>/evidence/<id>/acceptance.tsv`, `<id>` being the ticket's number as its file name writes it.
 grind reruns and ticks from these files as written, so a line keeps every prefix it needs (`ANDROID_HOME=... ./gradlew ...`); a fix round rewrites both with the whole set.
+`grind.sh recheck` refuses a line that sets `VERIFY_<REPO>_DIR` (it points each repo at its integration worktree itself) or names a path in your worktree, and skips a `journeys.sh` line: prove a journey in `evidence/<id>/` (its command and log) instead.
 When the unit changes a rule other code relies on (a limit, a validation, an error's code or field, a shared component's behaviour, a contract), grep the repo's tests for the old value, route or message and add every test that asserts it to your targeted set; otherwise the final full suite finds them red, one bisect each.
 A check you add that sweeps for a class of defect (an overflow or language gate, a text sweep, a structure test) starts out green, so prove it red: plant one defect it targets in a scratch copy, see it fail, and say so in `tests`.
 Every skip list, allowed list or exemption you give it (an ignored ellipsis, a skipped selector, a reload that hides a resize) names in a comment the case it lets through.

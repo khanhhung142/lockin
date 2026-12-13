@@ -354,7 +354,7 @@ function shellWords(line: string): string[][] {
 
 // The commands whose first argument is a ticket file, as grind.sh's usage lists them: the Event log keeps the file's
 // number; for the others (a feature dir first) it keeps the next argument: a gate, a wave heading, a slug, a branch.
-const FILE_VERBS = new Set(["set", "tick", "recheck"]);
+const FILE_VERBS = new Set(["set", "tick", "recheck", "merge"]);
 
 /** How the session's grind.sh call fits the Event log line `r`: 2 writing its ticket literally, 1 through a variable, 0 not. */
 function fit(call: Call, r: Refusal): number {
