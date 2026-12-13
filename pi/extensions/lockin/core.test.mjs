@@ -335,6 +335,123 @@ test("unloadedPlaybook: a status line naming a playbook that genre.sh show never
 	assert.match(core.unloadedPlaybookText("prod-triage"), /genre\.sh show prod-triage/);
 });
 
+test("grafanaUnproven: a run that queried Grafana and ends on a reply with no Grafana link, whatever the route (replay 2026-12-13, session 01a25eda)", () => {
+	// trimmed from the real session: `lockin · direct`, 13 mcp__grafana__ calls, a final reply with no link, then the user asks for one
+	const session = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "fixtures", "grafana-no-link.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+	const ask = session.findIndex((e, i) => i > 0 && e.message?.role === "user");
+	const run = session.slice(0, ask);
+	assert.equal(core.grafanaUnproven(run), run[0].id ?? 0, "the run's start keys its one nudge");
+	assert.equal(core.grafanaUnproven(session), undefined, "the reply that carries Explore links passes");
+
+	const user = (text) => ({ type: "message", message: { role: "user", content: [{ type: "text", text }] } });
+	const call = (name) => ({ type: "message", message: { role: "assistant", content: [{ type: "toolCall", name, arguments: {} }] } });
+	const reply = (text) => ({ type: "message", message: { role: "assistant", content: [{ type: "text", text }] } });
+	const grafana = call("mcp__grafana__Grafana_query_prometheus");
+	assert.equal(core.grafanaUnproven([user("q"), grafana, reply("see https://grafana.example.com/d/abc12/api-latency?orgId=1")]), undefined, "a dashboard link counts");
+	assert.equal(core.grafanaUnproven([user("q"), grafana, reply("see [Explore](https://grafana.example.com/explore?left=x)")]), undefined, "a markdown Explore link counts");
+	assert.equal(core.grafanaUnproven([user("q"), grafana, reply("short link https://grafana.example.com/goto/aB3?orgId=1")]), undefined, "a short link counts");
+	assert.equal(core.grafanaUnproven([user("q"), grafana, reply("lockin · genre/prod-triage\n\nsee https://github.com/x/y")]), 0, "any other URL does not");
+	assert.equal(core.grafanaUnproven([user("q"), call("bash"), reply("no grafana here")]), undefined, "a run with no Grafana call");
+	assert.equal(core.grafanaUnproven([user("a"), grafana, reply("x"), user("b"), call("read"), reply("y")]), undefined, "an earlier run's calls do not count");
+	const nudge = { type: "custom_message", customType: "lockin-grafana-link", content: "add a link" };
+	assert.equal(core.grafanaUnproven([user("a"), grafana, reply("x"), nudge, reply("still none")]), 0, "a nudge does not start a run, so the key stays the same");
+	const result = { type: "custom_message", id: "r1", customType: "lockin-subagent-result", content: "done" };
+	assert.equal(core.grafanaUnproven([user("a"), grafana, reply("x"), result, grafana, reply("y")]), "r1", "a background result starts a run");
+	assert.equal(core.grafanaUnproven([user("q"), call("mcp__grafana-prod__query_loki_logs"), reply("no link")]), 0, "a Grafana server under another name counts");
+	assert.equal(core.grafanaUnproven([user("q"), call("mcp__grafana_eu__search_dashboards"), reply("no link")]), 0);
+	assert.equal(core.grafanaUnproven([]), undefined);
+	assert.match(core.grafanaLinkText(), /generate_deeplink/);
+});
+
+test("stall watchdog: only a tool call or a message moves a child's clock; a silent child is reported once per silence", () => {
+	const r = { agent: "implementer", cwd: "/w/feat-03", exitCode: 0, turns: 0, usage: core.emptyUsage(), stderr: "", startedAt: 0 };
+	const min = 60_000;
+	assert.equal(core.stalled(r, 19 * min, 20 * min), false);
+	assert.equal(core.stalled(r, 20 * min, 20 * min), true, "silent since start");
+	assert.equal(core.stalled(r, 25 * min, 20 * min), false, "reported once");
+	core.applyEventLine(r, JSON.stringify({ type: "tool_execution_start", toolName: "bash", args: { command: "curl -s http://127.0.0.1:8080/health" } }), 30 * min);
+	core.applyEventLine(r, JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Waiting." }] } }), 31 * min);
+	for (const noise of [{ type: "usage", kind: "cache_warm" }, { type: "cache_warm" }, { type: "message_update", message: { role: "assistant" } }, { type: "tool_execution_update" }]) core.applyEventLine(r, JSON.stringify(noise), 45 * min);
+	assert.equal(core.stalled(r, 50 * min, 20 * min), false, "usage, cache_warm and streaming events do not count as activity, the message at 31 min does");
+	assert.equal(core.stalled(r, 51 * min, 20 * min), true, "a new silence is reported again");
+	assert.equal(
+		core.stalledText(r, "bg2", 51 * min),
+		"Subagent bg2, implementer in /w/feat-03, has had no tool call and no message for 20m 0s. Its last tool call, 21m 0s ago: `bash: curl -s http://127.0.0.1:8080/health`. It may wait on a process with no timeout: check it (`grind.sh live`), then stop or resume what it waits on.",
+	);
+	r.endedAt = 52 * min;
+	assert.equal(core.stalled(r, 90 * min, 20 * min), false, "an ended child is never stalled");
+	assert.match(core.stalledText({ agent: "x", cwd: "/c", startedAt: 0 }, "", 20 * min), /x in \/c, has had no tool call and no message for 20m 0s\. It made no tool call yet\./);
+});
+
+test("stall watchdog: a child waiting on its own foreground subagent lives as long as its grandchildren do (review 1, L3)", () => {
+	const r = { agent: "reviewer", cwd: "/w", exitCode: 0, turns: 0, usage: core.emptyUsage(), stderr: "", startedAt: 0 };
+	const min = 60_000;
+	const update = (toolName, lastEventAt) => JSON.stringify({ type: "tool_execution_update", toolName, args: {}, partialResult: { details: { running: true, results: [{ startedAt: min, lastEventAt }, undefined] } } });
+	core.applyEventLine(r, JSON.stringify({ type: "tool_execution_start", toolName: "subagent", args: { task: "review" } }), min);
+	core.applyEventLine(r, update("subagent", 25 * min), 25 * min);
+	assert.equal(r.lastEventAt, 25 * min, "a grandchild's tool call or message keeps its parent alive");
+	assert.equal(core.stalled(r, 30 * min, 20 * min), false);
+	core.applyEventLine(r, update("subagent", 25 * min), 50 * min);
+	assert.equal(core.stalled(r, 45 * min, 20 * min), true, "the 1 s ticker's updates alone do not: a stalled grandchild stalls its parent");
+	core.applyEventLine(r, JSON.stringify({ type: "tool_execution_update", toolName: "subagent", partialResult: { details: { results: [{ startedAt: 60 * min }] } } }), 60 * min);
+	assert.equal(r.lastEventAt, 60 * min, "a grandchild that just started counts from its start");
+	core.applyEventLine(r, update("bash", 90 * min), 90 * min);
+	assert.equal(r.lastEventAt, 60 * min, "another tool's streamed output is not life");
+});
+
+test("secrets are masked in a child's tool line, so a stalled message and its Telegram ping carry none (review 1, L3)", () => {
+	const cases = [
+		['curl -s -H "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig" https://api.x/v1', 'curl -s -H "Authorization: Bearer ***" https://api.x/v1'],
+		["curl -H 'X-Itoken: 7f3a9c' -H 'api-key: abc123' http://h/x", "curl -H 'X-Itoken: ***' -H 'api-key: ***' http://h/x"],
+		["curl 'https://h/x?token=s3cr3t&page=2'", "curl 'https://h/x?token=***&page=2'"],
+		["GITHUB_TOKEN=ghp_abc mysql -u root --password=hunter2 db", "GITHUB_TOKEN=*** mysql -u root --password=*** db"],
+		["curl -u admin:hunter2 http://h", "curl -u admin:*** http://h"],
+		['echo {"password": "hunter2"}', 'echo {"password": "***"}'],
+		['fetch(u, {headers: {"Authorization": "abc123"}})', 'fetch(u, {headers: {"Authorization": "***"}})'],
+		[`export K=${"sk-"}ant-api03-${"AbCdEf0123456789xYz".repeat(2)}`, "export K=***"], // built, so this file has no token shape
+	];
+	for (const [command, masked] of cases) assert.equal(core.describeTool("bash", { command }, 400), `bash: ${masked}`);
+	const kept = "git log 0123456789abcdef0123456789abcdef01234567 -- pi/extensions/lockin/index.ts && cat 5f0c2a1e-8d3b-4c6e-9a7f-1b2c3d4e5f60.jsonl";
+	assert.equal(core.describeTool("bash", { command: kept }, 400), `bash: ${kept}`, "commit SHAs, uuids and paths stay");
+	const r = { agent: "implementer", cwd: "/w", exitCode: 0, turns: 0, usage: core.emptyUsage(), stderr: "", startedAt: 0 };
+	core.applyEventLine(r, JSON.stringify({ type: "tool_execution_start", toolName: "bash", args: { command: 'curl -H "Authorization: Bearer tok_live_9f8e7d" http://127.0.0.1:9/hang' } }), 0);
+	assert.doesNotMatch(core.stalledText(r, "bg1", 20 * 60_000) + r.activity, /tok_live/);
+});
+
+test("limiter: at most n at once across callers, the rest queued in order", async () => {
+	const limit = core.limiter(2);
+	let running = 0, peak = 0;
+	const order = [];
+	const job = (name) => limit(async () => {
+		running++;
+		peak = Math.max(peak, running);
+		order.push(name);
+		await new Promise((r) => setTimeout(r, 10));
+		running--;
+		return name;
+	});
+	const a = Promise.all([job("a1"), job("a2"), job("a3")]);
+	const b = Promise.all([job("b1"), job("b2")]);
+	assert.deepEqual([await a, await b], [["a1", "a2", "a3"], ["b1", "b2"]]);
+	assert.equal(peak, 2);
+	assert.deepEqual(order, ["a1", "a2", "a3", "b1", "b2"]);
+	await assert.rejects(limit(async () => { throw new Error("x"); }), /x/);
+	assert.equal(await limit(async () => "next"), "next", "a failed job frees its slot");
+});
+
+test("background cut: a call stopped with its session names its handle and every unreported task", () => {
+	const text = core.backgroundCutText("bg3", "quit", [{ index: 1, agent: "implementer", cwd: "/w/feat-04", task: "Unit 04\nmore" }], 3);
+	assert.equal(text, "Background subagent bg3 was stopped when this session closed (quit), before it finished: task 2 of 3, implementer in /w/feat-04 (Unit 04). No result will arrive for it; check its worktree and rerun it.");
+});
+
+test("background result: one message per child, naming the handle, the task's place, the agent and its worktree", () => {
+	const ok = { agent: "implementer", cwd: "/w/feat-03", exitCode: 0, text: "- ticket: 03\n- result: done" };
+	assert.equal(core.backgroundResultText("bg1", ok, 2, 3), "Background subagent bg1, task 3 of 3, implementer in /w/feat-03, finished:\n\n- ticket: 03\n- result: done");
+	assert.equal(core.backgroundResultText("bg1", { ...ok, exitCode: 1, text: undefined, errorMessage: "boom" }, 0, 1), "Background subagent bg1, implementer in /w/feat-03, FAILED:\n\nboom");
+	const s = core.cacheStats([{ type: "custom_message", customType: core.BACKGROUND_RESULT, details: { usage: { input: 0, cacheRead: 90, cacheWrite: 10, cost: { total: 1.5 } } } }]);
+	assert.deepEqual([s.subagents, s.subUsd, s.subReads], [1, 1.5, 90], "a background child's dollars count like a foreground one's");
+});
+
 // ---------------------------------------------------------------------------
 // Board
 // ---------------------------------------------------------------------------
