@@ -516,7 +516,9 @@ export function addUsage(total, usage) {
 
 /**
  * Fold one `pi --mode json` stdout line into a child result. Ignores non-JSON noise.
- * A tool call or a finished message moves `lastEventAt` (the stall watchdog's clock); usage, cache_warm and streaming events do not.
+ * A tool call or a finished message moves `lastEventAt` (the stall watchdog's clock); usage, cache_warm and streaming events do not,
+ * except a running subagent call's updates, which carry its children's clocks: a child that waits on its grandchildren lives as
+ * long as they do, and stalls with them.
  */
 export function applyEventLine(result, line, now = Date.now()) {
 	if (!line.trim()) return false;
@@ -539,6 +541,11 @@ export function applyEventLine(result, line, now = Date.now()) {
 		result.lastEventAt = result.lastToolAt = now;
 		return true;
 	}
+	if (event?.type === "tool_execution_update" && event.toolName === "subagent") {
+		const clocks = (event.partialResult?.details?.results ?? []).map((r) => r?.lastEventAt ?? r?.startedAt).filter(Number.isFinite);
+		if (clocks.length) result.lastEventAt = Math.max(result.lastEventAt ?? 0, ...clocks);
+		return false;
+	}
 	if (event?.type === "message_end") result.lastEventAt = now;
 	if (event?.type !== "message_end" || event.message?.role !== "assistant") return false;
 	const message = event.message;
@@ -555,7 +562,7 @@ export function applyEventLine(result, line, now = Date.now()) {
 		.trim();
 	if (text) {
 		result.text = text;
-		result.activity = text.split("\n").find((line) => line.trim())?.trim().slice(0, 80);
+		result.activity = maskSecrets(text.split("\n").find((line) => line.trim())?.trim() ?? "").slice(0, 80);
 	}
 	return true;
 }
@@ -564,11 +571,25 @@ export function applyEventLine(result, line, now = Date.now()) {
 // Live progress display (Claude Code-style: activity + tool uses · tokens · time)
 // ---------------------------------------------------------------------------
 
-/** One-line summary of a tool call: `read src/a.ts`, `bash: go test ./x`. */
+// A secret's value after a name that says it holds one (header, flag, env var, query or JSON key), a bearer token, curl's
+// -u password, and a long token-like run (upper, lower and digit, so commit SHAs, uuids and paths stay).
+const SECRETS = [
+	[/([\w-]*(?:token|secret|passw(?:or)?d|api[-_]?key|access[-_]?key|private[-_]?key|credential|authorization)[\w-]*["']?\s*[:=]\s*["']?(?:(?:bearer|basic|token)\s+)?)[^\s'"&,;}]+/gi, "$1***"],
+	[/\b(bearer\s+)(?!\*\*\*)[^\s'"]+/gi, "$1***"],
+	[/((?:^|\s)(?:-u|--user)\s+["']?[^:\s'"]+:)[^\s'"]+/g, "$1***"],
+	[/(?<![\w-])(?=[\w-]*[A-Z])(?=[\w-]*[a-z])(?=[\w-]*\d)[\w-]{32,}(?![\w-])/g, "***"],
+];
+
+/** Text with secret values replaced by `***`: what a child runs reaches the live view, a stalled message and a Telegram ping. */
+export function maskSecrets(text) {
+	return SECRETS.reduce((out, [pattern, to]) => out.replace(pattern, to), text);
+}
+
+/** One-line summary of a tool call, secrets masked: `read src/a.ts`, `bash: go test ./x`. */
 export function describeTool(name, args, max = 80) {
 	const a = args ?? {};
 	const key = a.path ?? a.file_path ?? a.command ?? a.pattern ?? a.query ?? a.url ?? a.task;
-	const detail = typeof key === "string" ? key.replace(/\s+/g, " ").trim() : "";
+	const detail = typeof key === "string" ? maskSecrets(key.replace(/\s+/g, " ").trim()) : "";
 	const line = detail ? `${name}${a.command ? ":" : ""} ${detail}` : String(name);
 	return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
@@ -607,6 +628,7 @@ export function isFailure(result) {
 // waited behind a slow one, and a child stuck 5 h on a curl with no timeout went unnoticed (replay 2026-12-13).
 
 export const BACKGROUND_RESULT = "lockin-subagent-result";
+export const BACKGROUND_CUT = "lockin-subagent-cut";
 export const STALLED = "lockin-subagent-stalled";
 export const STALL_MS = 20 * 60_000;
 
@@ -628,6 +650,38 @@ export function stalledText(result, handle, now) {
 export function backgroundResultText(handle, result, index, total) {
 	const place = total > 1 ? `, task ${index + 1} of ${total}` : "";
 	return `Background subagent ${handle}${place}, ${result.agent} in ${result.cwd}, ${isFailure(result) ? "FAILED" : "finished"}:\n\n${truncate(finalText(result))}`;
+}
+
+/**
+ * The message a background call leaves in its session when the session closes (quit, /new, /resume, /fork) before every
+ * child reported; `open` lists those children ({index, agent, cwd, task}) of `total` tasks.
+ */
+export function backgroundCutText(handle, reason, open, total) {
+	const items = open.map((t) => {
+		const brief = maskSecrets(t.task.split("\n")[0].trim());
+		return `${total > 1 ? `task ${t.index + 1} of ${total}, ` : ""}${t.agent} in ${t.cwd} (${brief.length > 60 ? `${brief.slice(0, 59)}…` : brief})`;
+	});
+	return `Background subagent ${handle} was stopped when this session closed (${reason}), before it finished: ${items.join("; ")}. No result will arrive for it; check its worktree and rerun it.`;
+}
+
+/** `limit(fn)`: runs fn with at most `n` running across all callers, the rest queued in order. */
+export function limiter(n) {
+	let running = 0;
+	const queue = [];
+	const next = () => {
+		while (running < n && queue.length) {
+			const { fn, resolve, reject } = queue.shift();
+			running++;
+			Promise.resolve()
+				.then(fn)
+				.then(resolve, reject)
+				.finally(() => {
+					running--;
+					next();
+				});
+		}
+	};
+	return (fn) => new Promise((resolve, reject) => (queue.push({ fn, resolve, reject }), next()));
 }
 
 export function truncate(text, limit = MAX_RESULT_BYTES) {
@@ -682,6 +736,8 @@ export function unloadedPlaybookText(name) {
 const GRAFANA_LINK = /https?:\/\/[^\s)<>\]]+\/(?:explore|d|d-solo|goto|dashboards?)(?:[/?#]|$|[\s)<>\]])/i;
 // Messages that start a run besides the user's: the extension's own triggerTurn messages.
 const RUN_STARTS = new Set([BACKGROUND_RESULT, STALLED]);
+// mcp__<server>__<tool> of a server named grafana, grafana-prod, grafana_eu, ...
+const GRAFANA_TOOL = /^mcp__grafana[\w-]*?__/i;
 
 /**
  * The key of the current run (its starting entry's id, else its index) when that run called an `mcp__grafana__*` tool
@@ -696,7 +752,7 @@ export function grafanaUnproven(entries) {
 	}
 	if (start < 0) return undefined;
 	const replies = list.slice(start + 1).filter((e) => e?.type === "message" && e.message?.role === "assistant").map((e) => (Array.isArray(e.message.content) ? e.message.content : []));
-	if (!replies.flat().some((c) => c?.type === "toolCall" && String(c.name).startsWith("mcp__grafana__"))) return undefined;
+	if (!replies.flat().some((c) => c?.type === "toolCall" && GRAFANA_TOOL.test(String(c.name)))) return undefined;
 	const text = (replies.at(-1) ?? []).filter((c) => c?.type === "text").map((c) => c.text).join("\n");
 	return GRAFANA_LINK.test(text) ? undefined : (list[start].id ?? start);
 }

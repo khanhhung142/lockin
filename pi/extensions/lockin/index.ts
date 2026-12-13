@@ -9,8 +9,11 @@
  *   ~/.pi/agent/agents and the nearest project .pi/agents (later wins).
  *   Claude Code model aliases map through ~/.agents/lockin/models.json.
  *   `background: true` returns at once; each child's final answer arrives later as its own message that starts a turn
- *   (parallel: each as it finishes), and session_shutdown stops the children. Stall watchdog: a child with no tool call
- *   and no message for 20 min posts one stalled message naming its last tool call and pings `notify.ts say grind`.
+ *   (parallel: each as it finishes). At most 4 background children run at once across all calls, the rest queued. They
+ *   survive a /reload (their answers arrive through the reloaded extension); any other session close (quit, /new, /resume,
+ *   /fork) stops them and records in the closing session which tasks were cut. Stall watchdog: a child with no tool call
+ *   and no message for 20 min (a nested subagent's own children count) posts one stalled message naming its last tool
+ *   call, secrets masked, and pings `notify.ts say grind`.
  *   Live view like Claude Code's Task tool: per child the current activity plus
  *   `N tool uses · Xk tokens · elapsed`, ticking every second; ctrl+o expands final output.
  * - `/lockin [task]` / `/lockin off`: sticky mode that injects a routing reminder
@@ -114,7 +117,27 @@ type ChildResult = {
 	toolUses?: number;
 	contextTokens?: number;
 	activity?: string;
+	lastEventAt?: number;
 };
+
+type Post = { customType: string; content: string; display: boolean; details?: unknown };
+type BackgroundCall = { controller: AbortController; total: number; open: Map<number, { index: number; agent: string; cwd: string; task: string }> };
+/**
+ * Background calls outlive a /reload, which loads a new instance of this extension and makes the old one's pi and ctx throw:
+ * the calls, the handle counter, the 4-at-once cap across calls and the way into the session live on the process.
+ * `post` is the current instance's sendMessage, unset between a session's close and the next session_start; a message
+ * that finds none waits in `outbox`.
+ */
+const backgroundState: { seq: number; calls: Map<string, BackgroundCall>; limit: <T>(fn: () => Promise<T>) => Promise<T>; post?: (message: Post) => void; outbox: Post[]; lastBusyAt?: number } =
+	((globalThis as any)[Symbol.for("lockin.background")] ??= { seq: 0, calls: new Map(), limit: core.limiter(core.MAX_CONCURRENCY), outbox: [] });
+
+/** A background child's message into the session that started it: now, or at the next session_start after a reload. */
+function postBackground(message: Post) {
+	try {
+		if (backgroundState.post) return backgroundState.post(message);
+	} catch {} // the instance went stale mid-reload: the next one sends it
+	backgroundState.outbox.push(message);
+}
 
 function piInvocation(args: string[]): { command: string; args: string[] } {
 	const script = process.argv[1];
@@ -176,6 +199,10 @@ async function runChild(
 		result.errorMessage = `cwd does not exist: ${cwd}`;
 		return result;
 	}
+	if (signal?.aborted) {
+		Object.assign(result, { exitCode: 1, stopReason: "aborted", endedAt: Date.now() });
+		return result;
+	}
 
 	let tempDir: string | undefined;
 	try {
@@ -213,7 +240,8 @@ async function runChild(
 			let settleTimer: ReturnType<typeof setTimeout> | undefined;
 			// A child stuck on a call with no timeout looks busy forever; the env shortens the 20 min for tests.
 			const stallMs = Number(process.env.LOCKIN_STALL_MS) || core.STALL_MS;
-			const watchdog = setInterval(() => core.stalled(result, Date.now(), stallMs) && onStall(result), Math.min(60_000, stallMs / 4));
+			// stopped: the session may be closing, and a stopped child is no stall
+			const watchdog = setInterval(() => !aborted && core.stalled(result, Date.now(), stallMs) && onStall(result), Math.min(60_000, stallMs / 4));
 			watchdog.unref();
 			child.stdout.on("data", (chunk) => {
 				buffer += chunk.toString();
@@ -263,8 +291,8 @@ async function runChild(
 }
 
 function summary(result: ChildResult) {
-	const { agent, source, cwd, model, exitCode, turns, usage, stopReason, errorMessage, startedAt, endedAt, toolUses, contextTokens, activity } = result;
-	return { agent, source, cwd, model, exitCode, turns, usage, stopReason, errorMessage, startedAt, endedAt, toolUses, contextTokens, activity, failed: core.isFailure(result), stderrTail: result.stderr.slice(-2000) };
+	const { agent, source, cwd, model, exitCode, turns, usage, stopReason, errorMessage, startedAt, endedAt, toolUses, contextTokens, activity, lastEventAt } = result;
+	return { agent, source, cwd, model, exitCode, turns, usage, stopReason, errorMessage, startedAt, endedAt, toolUses, contextTokens, activity, lastEventAt, failed: core.isFailure(result), stderrTail: result.stderr.slice(-2000) };
 }
 
 /** `notify.ts say grind <text>`: a push to the user's phone; never blocks or fails the caller. */
@@ -420,10 +448,6 @@ export default function (pi: ExtensionAPI) {
 		if (!results) boardArmQuiet();
 	};
 
-	// Background subagent calls by handle (`bg<n>`); shutdown stops their children.
-	const background = new Map<string, AbortController>();
-	let backgroundSeq = 0;
-
 	pi.on("tool_execution_start", (event, ctx) => {
 		if (event.toolName !== "bash" || !ctx.hasUI) return;
 		const dir = core.grindDir((event.args as any)?.command, ctx.cwd, os.homedir(), board.vars);
@@ -436,7 +460,7 @@ export default function (pi: ExtensionAPI) {
 		label: "Subagent",
 		description: [
 			"Delegate isolated work to child pi processes; only each final answer comes back. Children do not see this conversation: write self-contained tasks.",
-			"background: true returns at once; each final answer arrives later as its own message that starts a turn (parallel: each child's as it finishes), so you stay free for the user meanwhile. A child silent for 20 min gets a stalled message.",
+			"background: true returns at once; each final answer arrives later as its own message that starts a turn (parallel: each child's as it finishes), so you stay free for the user meanwhile. At most 4 background children run at once across calls, the rest queued; they survive /reload, and any other session close stops them. A child silent for 20 min gets a stalled message.",
 			`Exactly one mode: single {agent?, task}, parallel {tasks} (max ${core.MAX_PARALLEL_TASKS}, ${core.MAX_CONCURRENCY} at once), chain {chain} ({previous} = prior output); a top-level agent, model or cwd is the default for every task.`,
 			agentCatalog(),
 		].join("\n"),
@@ -472,23 +496,40 @@ export default function (pi: ExtensionAPI) {
 
 			const aliases = loadAliases(ctx);
 			const parent = parentModel(ctx);
+			// read now: after a /reload a queued background child starts with this ctx stale
+			const cwd = ctx.cwd;
+			const sessionId = ctx.sessionManager.getSessionId();
 			// Background children outlive this call: their own controller, not the call's signal, so an interrupt of the parent's
-			// run (the user's feedback) does not lose them; session_shutdown stops them.
-			const bg = params.background ? { handle: `bg${++backgroundSeq}`, controller: new AbortController() } : undefined;
-			const say = (customType: string, content: string, details?: unknown) =>
-				pi.sendMessage({ customType, content, display: true, details }, { triggerTurn: true, deliverAs: "followUp" });
+			// run (the user's feedback) does not lose them; a session close other than /reload stops them.
+			const bg = params.background
+				? {
+						handle: `bg${++backgroundState.seq}`,
+						controller: new AbortController(),
+						total: tasks.length,
+						open: new Map(tasks.map((task: any, index: number) => [index, { index, agent: task.agent ?? "(default)", cwd: task.cwd ? path.resolve(cwd, task.cwd) : cwd, task: task.task }])),
+					}
+				: undefined;
 			const announce = (r: ChildResult, index: number, details: unknown = summary(r)) => {
-				if (bg && !bg.controller.signal.aborted) say(core.BACKGROUND_RESULT, core.backgroundResultText(bg.handle, r, index, tasks.length), details);
+				if (!bg || bg.controller.signal.aborted) return;
+				if (mode === "chain") bg.open.clear();
+				else bg.open.delete(index);
+				postBackground({ customType: core.BACKGROUND_RESULT, content: core.backgroundResultText(bg.handle, r, index, tasks.length), display: true, details });
 			};
 			const stall = (r: ChildResult) => {
-				const text = core.stalledText(r, bg?.handle ?? "", Date.now());
-				say(core.STALLED, text);
-				if (!depth) notifyGrind(text, ctx.cwd);
+				const message = { customType: core.STALLED, content: core.stalledText(r, bg?.handle ?? "", Date.now()), display: true };
+				if (bg) postBackground(message);
+				else {
+					try {
+						pi.sendMessage(message, { triggerTurn: true, deliverAs: "followUp" });
+					} catch {} // the session is closing; its abort stops this child
+				}
+				if (!depth) notifyGrind(message.content, cwd);
 			};
 			const start = (task: any, onProgress: (result: ChildResult) => void) => {
 				const agent = task.agent ? byName.get(task.agent) : undefined;
 				const model = core.resolveModel({ requested: task.model, agentModel: agent?.model, aliases, parentModel: parent });
-				return runChild(agent, task, model, ctx.cwd, ctx.sessionManager.getSessionId(), bg ? bg.controller.signal : signal, onProgress, stall);
+				const run = () => runChild(agent, task, model, cwd, sessionId, bg ? bg.controller.signal : signal, onProgress, stall);
+				return bg ? backgroundState.limit(run) : run();
 			};
 			const update = bg ? undefined : onUpdate; // a returned call's row no longer updates
 			let latest: (ChildResult | undefined)[] = [];
@@ -550,12 +591,16 @@ export default function (pi: ExtensionAPI) {
 				boardChildren(id);
 			};
 			if (!bg) return await work().finally(done);
-			background.set(bg.handle, bg.controller);
+			backgroundState.calls.set(bg.handle, bg);
 			void work()
-				.catch((error) => bg.controller.signal.aborted || say(core.BACKGROUND_RESULT, `Background subagent ${bg.handle} failed: ${error?.message ?? error}`))
+				.catch((error) => {
+					if (bg.controller.signal.aborted) return;
+					bg.open.clear();
+					postBackground({ customType: core.BACKGROUND_RESULT, content: `Background subagent ${bg.handle} failed: ${error?.message ?? error}`, display: true });
+				})
 				.finally(() => {
-					background.delete(bg.handle);
-					awake.lastBusyAt = Date.now(); // the Mac stays awake 2 min past the last child, as past a run
+					backgroundState.calls.delete(bg.handle);
+					backgroundState.lastBusyAt = Date.now(); // the Mac stays awake 2 min past the last child, as past a run
 					done();
 				});
 			const n = tasks.length;
@@ -595,13 +640,15 @@ export default function (pi: ExtensionAPI) {
 	const awake: { running: boolean; lastBusyAt?: number; power?: { ac: boolean; percent?: number }; powerAt: number; child?: ChildProcess; timer?: ReturnType<typeof setInterval> } = { running: false, powerAt: 0 };
 	const awakeTick = () => {
 		const now = Date.now();
-		const busy = core.holdAwake({ running: awake.running || background.size > 0, lastBusyAt: awake.lastBusyAt, now, power: { ac: true } });
+		const running = awake.running || backgroundState.calls.size > 0;
+		const lastBusyAt = Math.max(awake.lastBusyAt ?? 0, backgroundState.lastBusyAt ?? 0) || undefined;
+		const busy = core.holdAwake({ running, lastBusyAt, now, power: { ac: true } });
 		if (busy && now - awake.powerAt >= core.POWER_RECHECK_MS) {
 			const r = spawnSync("pmset", ["-g", "batt"], { encoding: "utf8", timeout: 5_000 });
 			awake.power = core.parsePower(r.error ? "" : r.stdout);
 			awake.powerAt = now;
 		}
-		const hold = core.holdAwake({ running: awake.running || background.size > 0, lastBusyAt: awake.lastBusyAt, now, power: awake.power ?? { ac: true } });
+		const hold = core.holdAwake({ running, lastBusyAt, now, power: awake.power ?? { ac: true } });
 		if (hold && !awake.child) {
 			const child = spawn("caffeinate", ["-i", "-w", String(process.pid)], { stdio: "ignore" });
 			const gone = () => awake.child === child && (awake.child = undefined);
@@ -618,12 +665,15 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 	const awakeApplies = () => process.platform === "darwin" && !Number(process.env[DEPTH_ENV] ?? 0);
-	pi.on("agent_start", () => {
-		if (!awakeApplies()) return;
-		awake.running = true;
+	const awakeArm = () => {
 		awakeTick();
 		awake.timer ??= setInterval(awakeTick, 30_000);
 		awake.timer.unref?.();
+	};
+	pi.on("agent_start", () => {
+		if (!awakeApplies()) return;
+		awake.running = true;
+		awakeArm();
 	});
 	// ------------------------------------------------------------ cache counter
 	// One footer status, plan limits first so a narrow terminal keeps them: `5h 86% →13:40 · week 9% →Sat 15:00 │ main 96% hit · …`.
@@ -726,14 +776,31 @@ export default function (pi: ExtensionAPI) {
 		awake.running = false;
 		awake.lastBusyAt = Date.now();
 	});
-	pi.on("session_shutdown", () => {
-		for (const controller of background.values()) controller.abort();
-		background.clear();
+	pi.on("session_shutdown", (event) => {
+		backgroundState.post = undefined;
+		// A /reload keeps the session: background children go on and answer through the next instance. Any other close stops
+		// them, and the closing session records what was cut, so the orchestrator that resumes it reruns those tasks.
+		if (event?.reason !== "reload") {
+			const record = (message: Post) => {
+				try {
+					pi.sendMessage(message, { triggerTurn: false });
+				} catch {} // a record that fails never blocks the close
+			};
+			for (const message of backgroundState.outbox.splice(0)) record(message);
+			for (const [handle, call] of backgroundState.calls) {
+				call.controller.abort();
+				if (call.open.size) record({ customType: core.BACKGROUND_CUT, content: core.backgroundCutText(handle, event?.reason ?? "quit", [...call.open.values()], call.total), display: true });
+			}
+			backgroundState.calls.clear();
+		}
 		unmarkLive();
 		boardStop();
+		// this instance lets go of the Mac; the next one holds it again while background children run
 		awake.running = false;
-		awake.lastBusyAt = undefined;
-		awakeTick();
+		clearInterval(awake.timer);
+		awake.timer = undefined;
+		awake.child?.kill();
+		awake.child = undefined;
 	});
 
 	// ------------------------------------------------------------ lockin mode
@@ -751,6 +818,9 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	pi.on("session_start", (_event, ctx) => {
+		backgroundState.post = (message) => pi.sendMessage(message, { triggerTurn: true, deliverAs: "followUp" });
+		for (const message of backgroundState.outbox.splice(0)) postBackground(message);
+		if (backgroundState.calls.size && awakeApplies()) awakeArm(); // children that survived a /reload
 		showCache(ctx);
 		state.enabled = core.lockinFromEntries(ctx.sessionManager.getBranch());
 		// A resumed lockin session re-reads the skill once in this process.

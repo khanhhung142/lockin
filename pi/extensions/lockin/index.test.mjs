@@ -57,6 +57,10 @@ async function withEnv(name, value, fn) {
 	}
 }
 
+const stale = () => {
+	throw new Error("This extension ctx is stale after session replacement or reload.");
+};
+
 function harness() {
 	const h = { handlers: {}, tools: {}, commands: {}, entries: [], sent: [], messages: [], status: {}, notes: [], widgets: {} };
 	ext.default({
@@ -65,14 +69,18 @@ function harness() {
 		registerCommand: (name, cmd) => (h.commands[name] = cmd),
 		appendEntry: (customType, data) => h.entries.push({ type: "custom", customType, data }),
 		sendUserMessage: (text, opts) => h.sent.push({ text, opts }),
-		sendMessage: (message, opts) => h.messages.push({ message, opts }),
+		sendMessage: (message, opts) => {
+			// pi throws on a captured pi once its session is torn down (a reload, /new, /resume, /fork or quit)
+			if (h.stale) stale();
+			h.messages.push({ message, opts });
+		},
 	});
 	h.ctx = (extra = {}) => ({
 		hasUI: true,
 		cwd: extra.cwd ?? home,
 		model: { provider: "parentprov", id: "parent-model" },
 		modelRegistry: { getAvailable: () => [{ provider: "anthropic", id: "claude-opus-5-5" }, { provider: "anthropic", id: "claude-sonnet-5" }] },
-		sessionManager: { getBranch: () => extra.branch ?? h.entries, getEntries: () => extra.branch ?? h.entries, getSessionId: () => extra.sessionId ?? "parent-1234" },
+		sessionManager: { getBranch: () => extra.branch ?? h.entries, getEntries: () => extra.branch ?? h.entries, getSessionId: () => (h.stale ? stale() : (extra.sessionId ?? "parent-1234")) },
 		isIdle: () => true,
 		getContextUsage: () => undefined,
 		ui: { setStatus: (k, v) => (h.status[k] = v), notify: (m) => h.notes.push(m), confirm: async () => extra.confirm ?? true, setWidget: (k, v) => (h.widgets[k] = v) },
@@ -433,22 +441,25 @@ test("subagent background: returns at once; each child's answer arrives as its o
 	const call = new AbortController();
 	const original = process.argv[1];
 	process.argv[1] = path.join(here, "fixtures", "fake-pi.mjs");
+	h.handlers.session_start({ reason: "startup" }, h.ctx({ cwd: repo }));
 	try {
 		const res = await h.tools.subagent.execute("call-1", { tasks: [{ task: "SLOW" }, { task: "quick" }], background: true }, call.signal, () => {}, h.ctx({ cwd: repo }));
 		assert.equal(h.messages.length, 0, "nothing has finished when the call returns");
-		assert.match(res.content[0].text, /^Started 2 subagents in the background as bg1\./);
-		assert.deepEqual([res.details.background, res.details.handle], [true, "bg1"]);
+		const n = Number(res.details.handle.slice(2)); // handles count per pi process, so earlier tests' calls shift them
+		assert.match(res.content[0].text, new RegExp(`^Started 2 subagents in the background as bg${n}\\.`));
+		assert.equal(res.details.background, true);
 		call.abort(); // the user interrupts the parent's run: background children go on
 		await until("both results", () => h.messages.length === 2, 10_000);
 		const [first, second] = h.messages;
-		assert.match(first.message.content, /^Background subagent bg1, task 2 of 2, \(default\) in .*, finished:\n\n\{"task":"quick"/, "the quick child does not wait for the slow one");
-		assert.match(second.message.content, /^Background subagent bg1, task 1 of 2, \(default\) in .*, finished:\n\n\{"task":"SLOW"/);
+		assert.match(first.message.content, new RegExp(`^Background subagent bg${n}, task 2 of 2, \\(default\\) in .*, finished:\n\n\\{"task":"quick"`), "the quick child does not wait for the slow one");
+		assert.match(second.message.content, new RegExp(`^Background subagent bg${n}, task 1 of 2, \\(default\\) in .*, finished:\n\n\\{"task":"SLOW"`));
 		assert.deepEqual(first.opts, { triggerTurn: true, deliverAs: "followUp" });
 		assert.deepEqual([first.message.customType, first.message.display, first.message.details.usage.totalTokens], ["lockin-subagent-result", true, 12]);
+		assert.equal(typeof first.message.details.lastEventAt, "number", "a child's clock goes up to its parent, for the watchdog over nested calls");
 		const second2 = await h.tools.subagent.execute("call-2", { task: "x", background: true }, undefined, () => {}, h.ctx({ cwd: repo }));
-		assert.match(second2.content[0].text, /as bg2\./, "each call gets its own handle");
-		await until("bg2's result", () => h.messages.length === 3);
-		assert.match(h.messages[2].message.content, /^Background subagent bg2, \(default\) in /);
+		assert.match(second2.content[0].text, new RegExp(`as bg${n + 1}\\.`), "each call gets its own handle");
+		await until("the next call's result", () => h.messages.length === 3);
+		assert.match(h.messages[2].message.content, new RegExp(`^Background subagent bg${n + 1}, \\(default\\) in `));
 		await withEnv("LOCKIN_SUBAGENT_DEPTH", "1", () => assert.rejects(h.tools.subagent.execute("c", { task: "x", background: true }, undefined, () => {}, h.ctx({ cwd: repo })), /background needs an interactive parent/));
 	} finally {
 		process.argv[1] = original;
@@ -470,6 +481,7 @@ test("stall watchdog: a child silent past the limit posts one stalled message na
 	process.argv[1] = path.join(here, "fixtures", "fake-pi.mjs");
 	const pidFile = path.join(fakeDir, "silent-pid");
 	fs.rmSync(pidFile, { force: true });
+	h.handlers.session_start({ reason: "startup" }, h.ctx({ cwd: repo }));
 	try {
 		const call = withEnv("LOCKIN_STALL_MS", "800", () => h.tools.subagent.execute("call-s", { task: "SILENT", background: true }, undefined, () => {}, h.ctx({ cwd: repo })));
 		assert.ok(await Promise.race([call, new Promise((r) => setTimeout(r, 3000))]), "a background call returns at once, before its silent child ends");
@@ -483,6 +495,10 @@ test("stall watchdog: a child silent past the limit posts one stalled message na
 		assert.equal(h.messages.length, 1, "once per silence, and no result yet");
 		const pid = Number(fs.readFileSync(pidFile, "utf8"));
 		h.handlers.session_shutdown({ reason: "quit" }, h.ctx({ cwd: repo }));
+		const cut = h.messages[1];
+		assert.match(cut?.message.content ?? "", /^Background subagent bg\d+ was stopped when this session closed \(quit\), before it finished: \(default\) in .* \(SILENT\)\. No result will arrive for it; check its worktree and rerun it\.$/);
+		assert.deepEqual([cut.message.customType, cut.opts], ["lockin-subagent-cut", { triggerTurn: false }], "recorded in the session it belongs to, for the orchestrator that resumes it");
+		h.stale = true;
 		await until("the silent child to stop", () => {
 			try {
 				process.kill(pid, 0);
@@ -492,7 +508,7 @@ test("stall watchdog: a child silent past the limit posts one stalled message na
 			}
 		});
 		await new Promise((r) => setTimeout(r, 200));
-		assert.equal(h.messages.length, 1, "a child stopped by shutdown sends no result into a closed session");
+		assert.equal(h.messages.length, 2, "a child stopped by shutdown sends no result into a closed session");
 	} finally {
 		try {
 			process.kill(Number(fs.readFileSync(pidFile, "utf8")), "SIGKILL"); // a failed run must not leave the silent child holding the suite open
@@ -501,6 +517,81 @@ test("stall watchdog: a child silent past the limit posts one stalled message na
 		syncBuiltinESMExports();
 		process.argv[1] = original.argv;
 	}
+});
+
+/** Runs fn with the fake pi as the child, then SIGKILLs a silent child it left (its pid in silent-pid), so a failure never holds the suite open. */
+async function withFakePi(fn) {
+	const original = process.argv[1];
+	process.argv[1] = path.join(here, "fixtures", "fake-pi.mjs");
+	const pidFile = path.join(fakeDir, "silent-pid");
+	fs.rmSync(pidFile, { force: true });
+	try {
+		return await fn(pidFile);
+	} finally {
+		try {
+			process.kill(Number(fs.readFileSync(pidFile, "utf8")), "SIGKILL");
+		} catch {}
+		process.argv[1] = original;
+	}
+}
+
+test("background children survive /reload: their answers arrive through the reloaded extension, never the stale one (review 1, L3)", async () => {
+	const repo = setupProject();
+	const old = harness();
+	old.handlers.session_start({ reason: "startup" }, old.ctx({ cwd: repo }));
+	await withFakePi(async () => {
+		const res = await old.tools.subagent.execute("c", { tasks: [{ task: "SLOW" }, { task: "two" }, { task: "three" }, { task: "four" }, { task: "queued past the cap" }], background: true }, undefined, () => {}, old.ctx({ cwd: repo }));
+		const n = Number(res.details.handle.slice(2));
+		old.handlers.session_shutdown({ reason: "reload" }, old.ctx({ cwd: repo }));
+		old.stale = true; // pi invalidates the old instance's pi and ctx
+		const fresh = harness();
+		fresh.handlers.session_start({ reason: "reload" }, fresh.ctx({ cwd: repo }));
+		await until("all five results", () => fresh.messages.length === 5, 10_000);
+		assert.equal(old.messages.length, 0);
+		assert.ok(fresh.messages.every((m) => new RegExp(`^Background subagent bg${n}, task \\d of 5, .*, finished:`).test(m.message.content)), fresh.messages.map((m) => m.message.content.slice(0, 60)).join("\n"));
+		assert.match(fresh.messages.find((m) => /task 5 of 5/.test(m.message.content)).message.content, /"task":"queued past the cap"/, "a task queued before the reload starts after it");
+		const next = await fresh.tools.subagent.execute("d", { task: "x", background: true }, undefined, () => {}, fresh.ctx({ cwd: repo }));
+		assert.equal(next.details.handle, `bg${n + 1}`, "handles go on across a reload");
+		await until("its result", () => fresh.messages.length === 6);
+	});
+});
+
+test("background: a child stopping after its session closed never calls the stale pi, even when its stall falls due meanwhile (review 1, L3)", async () => {
+	const h = harness();
+	const repo = setupProject();
+	const thrown = [];
+	const catcher = (error) => thrown.push(error);
+	process.on("uncaughtException", catcher);
+	h.handlers.session_start({ reason: "startup" }, h.ctx({ cwd: repo }));
+	try {
+		await withFakePi(async (pidFile) => {
+			await withEnv("LOCKIN_STALL_MS", "1000", () => h.tools.subagent.execute("s", { task: "STUBBORN", background: true }, undefined, () => {}, h.ctx({ cwd: repo })));
+			await until("the child to start", () => fs.existsSync(pidFile));
+			h.handlers.session_shutdown({ reason: "quit" }, h.ctx({ cwd: repo }));
+			h.stale = true;
+			await new Promise((r) => setTimeout(r, 1600)); // past the stall limit; the child ignores SIGTERM until its SIGKILL at 5 s
+			process.kill(Number(fs.readFileSync(pidFile, "utf8")), 0); // still alive: the window the review names
+		});
+		assert.deepEqual(thrown.map(String), []);
+		assert.deepEqual(h.messages.map((m) => m.message.customType), ["lockin-subagent-cut"]);
+	} finally {
+		process.off("uncaughtException", catcher);
+	}
+});
+
+test("background: at most 4 children at once across all background calls, the rest queued (review 1, L3)", async () => {
+	const h = harness();
+	const repo = setupProject();
+	h.handlers.session_start({ reason: "startup" }, h.ctx({ cwd: repo }));
+	fs.rmSync(path.join(fakeDir, "peaks"), { force: true });
+	await withFakePi(async () => {
+		const three = Array.from({ length: 3 }, () => ({ task: "SLOW" }));
+		await h.tools.subagent.execute("a", { tasks: three, background: true }, undefined, () => {}, h.ctx({ cwd: repo }));
+		await h.tools.subagent.execute("b", { tasks: three, background: true }, undefined, () => {}, h.ctx({ cwd: repo }));
+		await until("all six results", () => h.messages.length === 6, 10_000);
+	});
+	const peak = Math.max(...fs.readFileSync(path.join(fakeDir, "peaks"), "utf8").trim().split("\n").map(Number));
+	assert.equal(peak, 4);
 });
 
 // ---------------------------------------------------------------------------

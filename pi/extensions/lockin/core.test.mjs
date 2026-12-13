@@ -357,6 +357,8 @@ test("grafanaUnproven: a run that queried Grafana and ends on a reply with no Gr
 	assert.equal(core.grafanaUnproven([user("a"), grafana, reply("x"), nudge, reply("still none")]), 0, "a nudge does not start a run, so the key stays the same");
 	const result = { type: "custom_message", id: "r1", customType: "lockin-subagent-result", content: "done" };
 	assert.equal(core.grafanaUnproven([user("a"), grafana, reply("x"), result, grafana, reply("y")]), "r1", "a background result starts a run");
+	assert.equal(core.grafanaUnproven([user("q"), call("mcp__grafana-prod__query_loki_logs"), reply("no link")]), 0, "a Grafana server under another name counts");
+	assert.equal(core.grafanaUnproven([user("q"), call("mcp__grafana_eu__search_dashboards"), reply("no link")]), 0);
 	assert.equal(core.grafanaUnproven([]), undefined);
 	assert.match(core.grafanaLinkText(), /generate_deeplink/);
 });
@@ -379,6 +381,67 @@ test("stall watchdog: only a tool call or a message moves a child's clock; a sil
 	r.endedAt = 52 * min;
 	assert.equal(core.stalled(r, 90 * min, 20 * min), false, "an ended child is never stalled");
 	assert.match(core.stalledText({ agent: "x", cwd: "/c", startedAt: 0 }, "", 20 * min), /x in \/c, has had no tool call and no message for 20m 0s\. It made no tool call yet\./);
+});
+
+test("stall watchdog: a child waiting on its own foreground subagent lives as long as its grandchildren do (review 1, L3)", () => {
+	const r = { agent: "reviewer", cwd: "/w", exitCode: 0, turns: 0, usage: core.emptyUsage(), stderr: "", startedAt: 0 };
+	const min = 60_000;
+	const update = (toolName, lastEventAt) => JSON.stringify({ type: "tool_execution_update", toolName, args: {}, partialResult: { details: { running: true, results: [{ startedAt: min, lastEventAt }, undefined] } } });
+	core.applyEventLine(r, JSON.stringify({ type: "tool_execution_start", toolName: "subagent", args: { task: "review" } }), min);
+	core.applyEventLine(r, update("subagent", 25 * min), 25 * min);
+	assert.equal(r.lastEventAt, 25 * min, "a grandchild's tool call or message keeps its parent alive");
+	assert.equal(core.stalled(r, 30 * min, 20 * min), false);
+	core.applyEventLine(r, update("subagent", 25 * min), 50 * min);
+	assert.equal(core.stalled(r, 45 * min, 20 * min), true, "the 1 s ticker's updates alone do not: a stalled grandchild stalls its parent");
+	core.applyEventLine(r, JSON.stringify({ type: "tool_execution_update", toolName: "subagent", partialResult: { details: { results: [{ startedAt: 60 * min }] } } }), 60 * min);
+	assert.equal(r.lastEventAt, 60 * min, "a grandchild that just started counts from its start");
+	core.applyEventLine(r, update("bash", 90 * min), 90 * min);
+	assert.equal(r.lastEventAt, 60 * min, "another tool's streamed output is not life");
+});
+
+test("secrets are masked in a child's tool line, so a stalled message and its Telegram ping carry none (review 1, L3)", () => {
+	const cases = [
+		['curl -s -H "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig" https://api.x/v1', 'curl -s -H "Authorization: Bearer ***" https://api.x/v1'],
+		["curl -H 'X-Itoken: 7f3a9c' -H 'api-key: abc123' http://h/x", "curl -H 'X-Itoken: ***' -H 'api-key: ***' http://h/x"],
+		["curl 'https://h/x?token=s3cr3t&page=2'", "curl 'https://h/x?token=***&page=2'"],
+		["GITHUB_TOKEN=ghp_abc mysql -u root --password=hunter2 db", "GITHUB_TOKEN=*** mysql -u root --password=*** db"],
+		["curl -u admin:hunter2 http://h", "curl -u admin:*** http://h"],
+		['echo {"password": "hunter2"}', 'echo {"password": "***"}'],
+		['fetch(u, {headers: {"Authorization": "abc123"}})', 'fetch(u, {headers: {"Authorization": "***"}})'],
+		[`export K=${"sk-"}ant-api03-${"AbCdEf0123456789xYz".repeat(2)}`, "export K=***"], // built, so this file has no token shape
+	];
+	for (const [command, masked] of cases) assert.equal(core.describeTool("bash", { command }, 400), `bash: ${masked}`);
+	const kept = "git log 0123456789abcdef0123456789abcdef01234567 -- pi/extensions/lockin/index.ts && cat 5f0c2a1e-8d3b-4c6e-9a7f-1b2c3d4e5f60.jsonl";
+	assert.equal(core.describeTool("bash", { command: kept }, 400), `bash: ${kept}`, "commit SHAs, uuids and paths stay");
+	const r = { agent: "implementer", cwd: "/w", exitCode: 0, turns: 0, usage: core.emptyUsage(), stderr: "", startedAt: 0 };
+	core.applyEventLine(r, JSON.stringify({ type: "tool_execution_start", toolName: "bash", args: { command: 'curl -H "Authorization: Bearer tok_live_9f8e7d" http://127.0.0.1:9/hang' } }), 0);
+	assert.doesNotMatch(core.stalledText(r, "bg1", 20 * 60_000) + r.activity, /tok_live/);
+});
+
+test("limiter: at most n at once across callers, the rest queued in order", async () => {
+	const limit = core.limiter(2);
+	let running = 0, peak = 0;
+	const order = [];
+	const job = (name) => limit(async () => {
+		running++;
+		peak = Math.max(peak, running);
+		order.push(name);
+		await new Promise((r) => setTimeout(r, 10));
+		running--;
+		return name;
+	});
+	const a = Promise.all([job("a1"), job("a2"), job("a3")]);
+	const b = Promise.all([job("b1"), job("b2")]);
+	assert.deepEqual([await a, await b], [["a1", "a2", "a3"], ["b1", "b2"]]);
+	assert.equal(peak, 2);
+	assert.deepEqual(order, ["a1", "a2", "a3", "b1", "b2"]);
+	await assert.rejects(limit(async () => { throw new Error("x"); }), /x/);
+	assert.equal(await limit(async () => "next"), "next", "a failed job frees its slot");
+});
+
+test("background cut: a call stopped with its session names its handle and every unreported task", () => {
+	const text = core.backgroundCutText("bg3", "quit", [{ index: 1, agent: "implementer", cwd: "/w/feat-04", task: "Unit 04\nmore" }], 3);
+	assert.equal(text, "Background subagent bg3 was stopped when this session closed (quit), before it finished: task 2 of 3, implementer in /w/feat-04 (Unit 04). No result will arrive for it; check its worktree and rerun it.");
 });
 
 test("background result: one message per child, naming the handle, the task's place, the agent and its worktree", () => {
