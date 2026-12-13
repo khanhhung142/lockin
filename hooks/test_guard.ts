@@ -52,7 +52,7 @@ const TARGETING = /(?:\.spec\.|\.test\.|\be2e\/\S|\s-g\s|--grep|--only-changed|-
 const FULL = /(?:^|[\s;&|(])FULL=1\b/;
 // A heredoc body is data (a ticket, notes, findings that quote test commands), unless a shell runs it: its line feeds a
 // shell, or the command writes it to a file it then runs. The replay scorer reads commands through the same rule.
-const HEREDOC = /<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2([^\n]*)\n/g;
+export const HEREDOC = /<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2([^\n]*)\n/g;
 // Before the `<<`: a shell (`bash`, `/bin/bash`, `ssh host`) whose simple command reaches it; after the tag: a pipe into one.
 const SHELL_FED = /(?:^|[\s;&|(/])(?:bash|sh|zsh|dash|ksh|ssh)(?![\w.-])[^|;&\n]*$|\|\s*(?:bash|sh|zsh|dash|ksh)(?![\w.-])/;
 const CD = /(?:^|[;&|(]\s*)cd\s+([^\s;&|)]+)/g;

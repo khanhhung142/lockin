@@ -104,6 +104,8 @@ Other angles still apply when choosing the change: navigation pointers for slow 
   Give each new `- Class:` bullet an indented `Signature: <regex>` line on the next line whenever a regex over a bash command, a user message or a grind refusal can see the mistake (a JavaScript regex; a leading `(?i)` or `(?m)` sets that flag), and check it against the evidence command with `recur.ts`; a class no regex can see gets `no-regex: <reason>` instead.
   A grind refusal reads `grind.sh <command> <ticket> [<status>]: <first stderr line>` (`grind.sh set 07 done: 07-x.md: 2 acceptance boxes still open`), so a class a grind gate catches gets a Signature on that gate's message.
   Only a refusal blocks: a `recheck` whose commands ran and failed is the mistake running, and its call scores as RECURRED.
+  Match the mistake itself, not every command that names it: a command in command position (`lockf` run, not `ps | grep lockf`), the copy's direction (from the review into `evidence/`, not into the review), and no negated proof (`! ./x e2e ...`).
+  Name the fix commit in the bullet (`commit <sha>`) and nothing else hex-like but session ids: `recur.ts` scores from when the named commits reached a branch other than `replay/*` (a fast-forward counts at the merge), so commands run before the fix went live do not count; a commit no other branch holds yet changes nothing.
   The user reverts from there; nothing applied is unrecoverable.
 - Prove each new check fails on a real past mistake: run it against the commit or snippet from the evidence and paste the failure.
 - Run the same command locally and in CI.

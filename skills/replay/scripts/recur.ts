@@ -11,7 +11,10 @@ no regex can see its mistake, `no-regex: <reason>`; the classes with neither are
 A Signature is a JavaScript regex; a leading `(?i)`, `(?m)` or `(?s)` sets that flag.
 For each class with a signature it scans the entries after its fix: the earliest `backups/<YYYYMMDD-HHMMSS>` the
 section names on its own date (backups are taken just before the edit), else the end of the heading's day; times are
-local, as the log is written:
+local, as the log is written. A class whose text names its fix commit (7 to 40 hex characters, found in a repo the log
+names; a session id is skipped) starts no earlier than when that commit reached a branch other than replay/* or
+retro/*: the earliest reflog entry of such a branch holding it (a fast-forward counts at the merge), else its commit
+date when such a branch holds it now; a commit only replay/* holds changes nothing. It scans:
   - bash commands and the user's messages in pi sessions (<home>/.pi/agent/sessions/**\/*.jsonl, subagents included)
     and Claude Code sessions (<home>/.claude/projects/**\/*.jsonl), both read by sessions.ts.
     Skipped: user messages of subagent sessions (briefs),
@@ -81,7 +84,7 @@ type Event = [line: number, at: string, kind: "bash" | "ask", text: string, bloc
 // `feature` its feature dir's name, `err` its first stderr line, `session` the session id it carries ("" for none).
 type Refusal = { at: string; ms: number; text: string; log: string; feature: string; cmd: string; ticket: string; err: string; session: string };
 type Cls = {
-	date: string; sec: number; name: string; line: number; sig: string | null; noRegex: string | null; since: string;
+	date: string; sec: number; name: string; line: number; text: string; sig: string | null; noRegex: string | null; since: string;
 	re?: RegExp | null; error?: string; ran: [where: string, kind: string, text: string, call?: Call][]; blocked: number; logged: number;
 };
 
@@ -124,10 +127,11 @@ function parseLog(text: string): Cls[] {
 		}
 		if (/^- Class\b/.test(line)) {
 			const name = line.replace(/^- Class[^:]*:\s*/, "").split(/(?<=[^.])\. /)[0];
-			cur = { date: date ?? "", sec, name: cpSlice(name.replace(/\.+$/, ""), 90), line: n, sig: null, noRegex: null, since: "", ran: [], blocked: 0, logged: 0 };
+			cur = { date: date ?? "", sec, name: cpSlice(name.replace(/\.+$/, ""), 90), line: n, text: line, sig: null, noRegex: null, since: "", ran: [], blocked: 0, logged: 0 };
 			classes.push(cur);
 			return;
 		}
+		if (cur && /^\s/.test(line)) cur.text += "\n" + line;
 		const s = line.match(/^\s+Signature:\s*(.+?)\s*$/);
 		const nr = line.match(/^\s+no-regex:\s*(.+?)\s*$/);
 		if (nr && cur) {
@@ -410,6 +414,65 @@ function git(...args: string[]): string | null {
 const norm = (p: string) => "/" + p.split("/").filter((s) => s && s !== ".").join("/");
 const parent = (p: string) => p.slice(0, p.lastIndexOf("/")) || "/";
 
+const branchLogs = new Map<string, [old: string, now: string, at: number][]>();
+/** Every move of the repo's branches, local and remote-tracking, replay/* and retro/* left out, from the reflog files
+ * (`<old> <new> <who> <unix time> <zone>\t<message>`); a branch's creation (old all zeros) is left out too. */
+function branchLog(repo: string): [string, string, number][] {
+	let out = branchLogs.get(repo);
+	if (out) return out;
+	out = [];
+	const common = git("-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir");
+	const walk = (d: string, name: string): void => {
+		for (const e of fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }) : []) {
+			const sub = name ? `${name}/${e.name}` : e.name;
+			if (e.isDirectory()) walk(path.join(d, e.name), sub);
+			else if (!/^(?:heads|remotes\/[^/]+)\/(?:replay|retro)\/|^remotes\/[^/]+\/HEAD$/.test(sub)) {
+				for (const line of fileLines(path.join(d, e.name))) {
+					const m = line.match(/^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) [^\t]*?(\d+) [+-]\d{4}(?:\t|$)/);
+					if (m && !/^0+$/.test(m[1])) out!.push([m[1], m[2], Number(m[3])]);
+				}
+			}
+		}
+	};
+	if (common) walk(path.join(common, "logs", "refs"), "");
+	branchLogs.set(repo, out);
+	return out;
+}
+
+/** When the commit reached a branch other than replay/* or retro/* (local time): the earliest reflog entry that moved
+ * such a branch, local or remote-tracking, from a commit without it to one with it, so a fast-forward counts at the
+ * merge and a branch created with it already (a ticket branch, a fresh checkout) says nothing; with no such entry
+ * (reflog expired), its commit date when such a branch holds it now; else null (never merged). */
+function landedAt(repo: string, sha: string): string | null {
+	const log = branchLog(repo);
+	const r = spawnSync("git", ["-C", repo, "rev-list", "--ancestry-path", "--stdin"], {
+		input: [`^${sha}`, ...new Set(log.map(([, now]) => now))].join("\n") + "\n", encoding: "utf8", maxBuffer: 1 << 28 });
+	const holds = new Set(r.status === 0 ? splitlines(r.stdout) : []).add(sha);
+	const first = Math.min(...log.filter(([old, now]) => holds.has(now) && !holds.has(old)).map(([, , at]) => at));
+	if (first < Infinity) return localTime(new Date(first * 1000).toISOString());
+	const refs = (git("-C", repo, "for-each-ref", "--contains", sha, "--format=%(refname)", "refs/heads", "refs/remotes") ?? "").split("\n");
+	if (!refs.some((ref) => ref && !/^refs\/(?:heads|remotes\/[^/]+)\/(?:replay|retro)\/|^refs\/remotes\/[^/]+\/HEAD$/.test(ref))) return null;
+	const at = git("-C", repo, "log", "-1", "--format=%cI", sha);
+	return at ? localTime(at) : null;
+}
+
+/** When the fix of a class went live: the latest landing (landedAt) of the commits its text names (7 to 40 hex
+ * characters, a session id excepted) in the repos the log names, or null when it names none that landed. */
+function fixLive(text: string, repos: string[]): string | null {
+	const words = [...new Set(text.match(/(?<![\w./-])(?<!sessions? )(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![\w-])/g) ?? [])];
+	if (!words.length) return null;
+	let live: string | null = null;
+	for (const repo of repos) {
+		const r = spawnSync("git", ["-C", repo, "cat-file", "--batch-check"], { input: words.join("\n") + "\n", encoding: "utf8" });
+		for (const line of r.status === 0 ? splitlines(r.stdout) : []) {
+			const [sha, type] = line.split(" ");
+			const at = type === "commit" ? landedAt(repo, sha) : null;
+			if (at && (live === null || at > live)) live = at;
+		}
+	}
+	return live;
+}
+
 /** Git repos (main checkouts) under the paths the log names; a non-git project folder adds its child repos. */
 function reposNamed(text: string, home: string): string[] {
 	const repos = new Set<string>();
@@ -467,6 +530,11 @@ function run(log: string, homeArg: string, registry: string): string {
 			[c.re, c.error] = [null, (err as Error).message];
 		}
 	}
+	const repos = reposNamed(text, home);
+	for (const c of scored) {
+		const live = fixLive(c.text, repos);
+		if (live !== null && live > c.since) c.since = live;
+	}
 	const dates = scored.map((c) => c.date).filter(Boolean).sort();
 	const first = dates.length ? new Date(Date.parse(dates[0] + "T00:00:00Z") - 86400000).toISOString().slice(0, 10) : "9999";
 	const logs = new Set<string>();
@@ -520,7 +588,7 @@ function run(log: string, homeArg: string, registry: string): string {
 
 	out.push("", "UNMERGED replay/retro branches (tip in no other branch)");
 	let found = false;
-	for (const repo of reposNamed(text, home)) {
+	for (const repo of repos) {
 		for (const [name, sha, date] of unmerged(repo)) {
 			found = true;
 			out.push(`  ${repo}  ${name}  ${sha}  ${date}`);
@@ -545,6 +613,18 @@ function selftest(): number {
 	sh("checkout", "-q", "-b", "replay/lost");
 	sh("commit", "-q", "--allow-empty", "-m", "fix");
 	sh("checkout", "-q", "main");
+	// a fix committed on 01-21 that reached main by fast-forward on 01-25 (the reflog keeps the committer date)
+	const gitAt = (d: string, ...a: string[]) => {
+		const r = spawnSync("git", ["-C", repo, ...a], { env: { ...env, GIT_COMMITTER_DATE: d, GIT_AUTHOR_DATE: d }, encoding: "utf8" });
+		if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`);
+		return r.stdout.trim();
+	};
+	gitAt("2026-01-21T00:00:00Z", "checkout", "-q", "-b", "replay/landed");
+	gitAt("2026-01-21T00:00:00Z", "commit", "-q", "--allow-empty", "-m", "fix that landed");
+	const landed = gitAt("2026-01-21T00:00:00Z", "rev-parse", "--short=7", "HEAD");
+	gitAt("2026-01-25T00:00:00Z", "checkout", "-q", "main");
+	gitAt("2026-01-25T00:00:00Z", "merge", "-q", "--ff-only", "replay/landed");
+	const lost = gitAt("2026-01-25T00:00:00Z", "rev-parse", "--short=8", "replay/lost");
 	const log = path.join(t, "log.md");
 	fs.writeFileSync(log, String.raw`
 ## 2026-01-10 - /replay (fixture)
@@ -601,6 +681,10 @@ function selftest(): number {
 
 - Class: never seen again.
   Signature: nothing-matches-this
+- Class: fixed by a commit that reached main later. Evidence: session 0123abcd; commit ${landed} on replay/landed.
+  Signature: landed-marker
+- Class: fixed by a commit nobody merged. Evidence: commits ${lost}.
+  Signature: lost-marker
 - Class: broken.
   Signature: (unclosed
 
@@ -637,6 +721,9 @@ Backup of every edited file: ~/.agents/lockin/retro/backups/20260130-101114.
 		...piBash("10", "2026-01-10T20:00:00Z", "echo late-utc-marker"), // 05:00 the next day at +09
 		...piBash("12", "2026-01-30T00:00:00Z", "echo backup-marker"), // 09:00 at +09, before the backup
 		...piBash("13", "2026-01-30T02:00:00Z", "echo backup-marker"), // 11:00, after it
+		...piBash("14", "2026-01-22T00:00:00Z", "echo landed-marker"), // after its section, before the fix reached main
+		...piBash("15", "2026-01-26T00:00:00Z", "echo landed-marker"),
+		...piBash("16", "2026-01-22T00:00:00Z", "echo lost-marker"),
 		piUser("2026-01-13T00:00:00Z", "now /replay this session"),
 		...piBash("11", "2026-01-13T00:00:00Z", "ALLOW_LOW_DISK=1 git worktree add ../proof")]);
 	jl(path.join(s, "--p--/replay.jsonl"), [piUser("2026-01-12T00:00:00Z", "/replay --since 2w"),
@@ -812,9 +899,13 @@ Backup of every edited file: ~/.agents/lockin/retro/backups/20260130-101114.
 		[/BLOCKED-2 +2026-01-10 .*stash across worktrees/, "stash blocked twice (pi + claude), replay session skipped, `stash list` ignored"],
 		[/RECURRED +2026-01-10 .*asked again\n {2}-p\/b\.jsonl:1 {2}ask: H\u1ecfi l\u1ea1i \u0111i\n(?! {2})/, "the user's ask counts, a subagent brief does not"],
 		[/STOPPED +2026-01-20 .*never seen again/, "no match is STOPPED"],
+		[/RECURRED +2026-01-25 09:00 +L\d+ +fixed by a commit that reached main later\n {2}--p--\/a\.jsonl:\d+ {2}bash: echo landed-marker\n(?! {2})/,
+			"a class naming its fix commit scores from when the commit reached a branch other than replay/* (a fast-forward at the merge), not from its section; a session id is no commit"],
+		[/RECURRED +2026-01-20 \+1d +L\d+ +fixed by a commit nobody merged\n {2}--p--\/a\.jsonl:\d+ {2}bash: echo lost-marker\n/,
+			"a named commit no branch but replay/* holds keeps the section's time"],
 		[/BAD-REGEX .*broken/, "a bad regex is reported"],
 		[/RECURRED +2026-01-30 10:11 +L\d+ +fixed mid-morning\n {2}--p--\/a\.jsonl:2\d {2}bash: echo backup-marker\n(?! {2})/, "the section's backup time is the fix time"],
-		[/no Signature: 2 of 27 classes, 1 with no-regex, 1 with neither:\n {2}L\d+ +2026-01-10 {2}prose only, no signature\n(?! {2})/, "a class with neither Signature nor no-regex is listed, a no-regex one is not"],
+		[/no Signature: 2 of 29 classes, 1 with no-regex, 1 with neither:\n {2}L\d+ +2026-01-10 {2}prose only, no signature\n(?! {2})/, "a class with neither Signature nor no-regex is listed, a no-regex one is not"],
 		[/BLOCKED-5 +2026-01-10 .*done with open boxes/, "Event log refusals after the fix block, in every log a session names: not before the fix, not accepted, not unnamed"],
 		[/RECURRED +2026-01-10 .*set done by hand\n(?: {2}--p--\/pipe\.jsonl:\d+ {2}bash: grind\.sh set \.scratch\/(?:feat\/issues\/08-x\.md done \| tail -1|feat\/issues\/12-x\.md done \| cat|other\/issues\/07-x\.md done 2>&1 \| tail -1)\n){3}(?! {2})/,
 			"a session's grind call the Event log refused (same feature, command, ticket, a time in its run) is a block, piped or chained; one accepted, refused at another time or of another feature ran"],
