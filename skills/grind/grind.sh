@@ -63,6 +63,8 @@
 # set in-progress also refuses a ticket filed after the run's start (RUN beside the ledger) without an **Origin:** line
 # (T:, Q: or gate <name>), and one marked "older than this run" without an answered Q: there; gate refuses while an
 # answer naming a prerequisite ("before the MR", "first") has no ticket citing it (questions.ts prereqs).
+# merge, recheck, gate and finish refuse while an integration branch holds a commit made outside grind.sh merge since
+# the run's start tip (RUN): a first-parent commit that is no merge, touches more than .scratch/, and no other branch holds.
 #   grind.sh gate     <feature-dir> <gate> <artifact|"skip: why">  record a final gate (review coverage verify fixwave
 #                                            suite deploy journeys replay, in that order; an earlier one missing refuses,
 #                                            naming the one due; recording one again clears every later one) beside the ledger
@@ -292,7 +294,40 @@ ensure_run(){ local fd=$1 f ev st late x n ts="" q
     printf '%s\n' "${late:-}" | grep -qx "$((10#$n))" || ts="$ts${ts:+ }$n"; done
   q=$(node "$(dirname "$0")/questions.ts" max "$fd" 2>/dev/null) || q=0
   mkdir -p "$(dirname "$f")"
-  printf 'started\t%s\ntickets\t%s\nquestions\t%s\n' "${st:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" "$ts" "$q" > "$f.$$" && mv "$f.$$" "$f"; }
+  printf 'started\t%s\ntickets\t%s\nquestions\t%s\n' "${st:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" "$ts" "$q" > "$f.$$" && mv "$f.$$" "$f"
+  repo_dirs "$fd" | while IFS= read -r x; do run_tip "$fd" "$x" >/dev/null || true; done; }
+
+# A repo's integration tip when the run started: "tip\t<sha>\t<repo>" lines in RUN, written with it, and for a repo
+# whose integration branch came later (or a run from before them), the first time one is asked for. None without RUN.
+run_tip(){ local f=$(run_of "$1") t br; [ -s "$f" ] || return 1
+  t=$(awk -F'\t' -v r="$2" '$1 == "tip" && $3 == r {print $2; exit}' "$f")
+  if [ -z "$t" ]; then br=$(integration_branch "$2" "$(basename "$(cd "$1" && pwd -P)")" 2>/dev/null) || return 1
+    t=$(git -C "$2" rev-parse "refs/heads/$br") && printf 'tip\t%s\t%s\n' "$t" "$2" >> "$f" || return 1; fi
+  echo "$t"; }
+# Commits on an integration branch made outside grind.sh merge: the orchestrator committed a test fix itself in a chain
+# whose gate it piped through `| tail -1`, then wrote that ticket's tests.sh too (a 12-ticket round; prose since
+# 2026-11-27). "<short sha> <subject>" per first-parent commit since the run's start tip that is no merge, touches more
+# than .scratch/ (the run's own records, committed on the branch when the feature dir lives there) and that no other
+# branch, remote-tracking branch or tag holds: base commits a fast-forward brought in (after the feature merged into
+# its base) are held by the base, a ticket's commits are behind its merge, and ticket branches cut later do not count.
+plain_commits(){ local repo=$1 br=$2 start=$3 feat=$4 c
+  git -C "$repo" rev-list --first-parent --no-merges "refs/heads/$br" --not "$start" --exclude="$br" --exclude="$feat-*" --branches \
+    --exclude="*/$br" --exclude="*/$feat-*" --remotes --tags 2>/dev/null | while read -r c; do
+    git -C "$repo" diff-tree --no-commit-id --name-only -r "$c" | grep -qv '^\.scratch/' && git -C "$repo" log -1 --format='%h %s' "$c" | cut -c1-120
+  done || true; }
+# <what> ("merge refused", "gate review refused") <feature-dir> [<repo>]: refuse, on stderr, while an integration branch
+# (every repo's, or the one named) holds such a commit.
+plain_refusal(){ local what=$1 fd=$2 feat r br st pc out=""
+  [ -s "$(run_of "$fd")" ] || return 0; feat=$(basename "$(cd "$fd" && pwd -P)")
+  while IFS= read -r r; do
+    br=$(integration_branch "$r" "$feat" 2>/dev/null) && st=$(run_tip "$fd" "$r") || continue
+    pc=$(plain_commits "$r" "$br" "$st" "$feat"); [ -z "$pc" ] || out="$out$(printf '%s\n' "$pc" | sed "s|^|$br in $(basename "$r") (run start ${st:0:8}): |")"$'\n'
+  done < <(if [ -n "${3:-}" ]; then echo "$3"; else repo_dirs "$fd"; fi)
+  [ -n "$out" ] || return 0
+  echo "$what: a commit made outside grind.sh merge sits on an integration branch since the run started: ${out%%$'\n'*}" >&2
+  printf '%s' "$out" | sed 1d | sed 's/^/  /' >&2
+  echo "Only grind.sh merge writes an integration branch: file the change as a ticket (grind.sh new $fd <slug>, its **Origin:** gate <name> or T:<feature>#<NN>) and build it through grind.sh wave and an implementer; then take the commit off the branch (git reset --hard <sha>^ in its worktree while it is the tip; a revert is one more such commit)." >&2
+  return 1; }
 
 # A second /to-tickets batch the user approved mid-run (a phase 2, a spec change) joins the run's planned tickets, so its
 # tickets need no **Origin:** line; a needs-triage ticket is a finding awaiting the user's pick and stays out.
@@ -527,6 +562,7 @@ cmd_merge(){
   dirty=$(git -C "$ws" status --porcelain)
   [ -z "$dirty" ] || { echo "merge refused: uncommitted or untracked files in the ticket worktree $ws (commit them in the ticket's commit, or remove them):" >&2; echo "$dirty" >&2; return 1; }
   fixround_refusal "$f" "merge refused" || return 1
+  plain_refusal "merge refused" "$(feature_of "$f")" "$repo" || return 1
   # a merge someone else started there: aborting it would lose their work
   ! git -C "$iw" rev-parse -q --verify MERGE_HEAD >/dev/null \
     || { echo "merge refused: a merge is already in progress in $iw (not started by grind.sh merge); finish or abort it there first" >&2; return 1; }
@@ -678,6 +714,7 @@ cmd_recheck(){
       echo "recheck: refused, a command names a ticket worktree; write it relative to the repo root, recheck runs it in $dir: $c" >&2; echo "$TESTS_RULES" >&2; return 1; fi
   done
   fixround_refusal "$f" "recheck refused" || return 1
+  plain_refusal "recheck refused" "$(feature_of "$f")" "$(ticket_repo "$f")" || return 1
   # Tests still asserting text the ticket removed run in its set, or the full suite finds them red at the end.
   local cf sr sc=0; cf=$(mktemp); printf '%s\n' "$@" > "$cf"; sr=$(stale_report "$f" "$cf" 2>&1) || sc=$?; rm -f "$cf"
   # Under the deadline pace a ticket past its first fix round gets no other: its stale tests become known bugs in
@@ -1010,6 +1047,7 @@ cmd_gate(){
   # (retro 2026-12-13); its ticket exists before any final gate, so they start with its trial merge (SKILL.md step 5).
   local pq; pq=$(checker_report "$(dirname "$0")/questions.ts" prereqs "$fd")
   if [ -n "$pq" ]; then echo "gate $g refused: an answer names a prerequisite that no ticket cites:" >&2; echo "$pq" >&2; echo "$PREREQ_FIX" >&2; return 1; fi
+  plain_refusal "gate $g refused" "$fd" || return 1
   due=$(missing_gates "$fd"); due=${due%%$'\n'*}
   for x in "${GATES[@]}"; do
     [ "$x" != "$g" ] || break
@@ -1036,6 +1074,7 @@ cmd_finish(){
     echo "Record each final step as it ends (grind SKILL.md step 5): grind.sh gate <feature-dir> <gate> <artifact | \"skip: <reason>\">; grind.sh gate <feature-dir> shows the next due." >&2
     return 1
   fi
+  plain_refusal "finish refused" "$1" || return 1
   out=$(finish_worktrees "$@")
   [ -z "$out" ] || printf '%s\n' "$out" | grep -v '^kept ' || true
   ! printf '%s\n' "$out" | grep '^kept ' >&2
@@ -1986,6 +2025,36 @@ false red-e2e
   out=$("$self" recheck "$tk" "$iw" 2>&1) && has "recheck: pass" && has "filed as known bugs: POLISH 1" \
     && grep -q '^1\. Ticket 08\. Stale test e2e/a.spec.ts:1 asserts "Agents and their keys"' "$fd/POLISH.md" \
     && ok "S deadline pace: recheck files a stale test of a ticket past its first round in POLISH.md and runs" || bad "S deadline: $out"
+
+  # C. only grind.sh merge writes an integration branch: a test fix the orchestrator committed there itself (a 12-ticket
+  # round) stops merge, recheck, gate and finish, naming it; merges, .scratch/ records and the base's commits a
+  # fast-forward brings in once the feature merged into its base do not
+  p=$t/pc; git init -q -b main "$p"; echo a > "$p/a.txt"; git -C "$p" add -A; git -C "$p" commit -qm init; printf '.worktrees/\n' > "$p/.git/info/exclude"
+  iw=$p/.worktrees/int; git -C "$p" worktree add -q -b feature/feat "$iw" main; fd=$iw/.scratch/feat
+  tk=$(ticket "$fd" 01); sed -i '' 's/in-progress/ready/' "$tk"; git -C "$iw" add -A; git -C "$iw" commit -qm tickets
+  "$self" set "$tk" in-progress >/dev/null 2>&1
+  grep -qx "$(printf 'tip\t%s\t%s' "$(git -C "$iw" rev-parse HEAD)" "$p")" "$(run_of "$fd")" && ok "C the run's first set in-progress records each integration tip in RUN" || bad "C RUN tip: $(cat "$(run_of "$fd")")"
+  ticket_wt "$p" "$p/.worktrees/feat-01-x" feature/feat; out=$("$self" merge "$tk" 2>&1)
+  git -C "$iw" add -A; git -C "$iw" commit -qm "01 in-progress"  # the run's own records, on the branch holding the feature dir
+  for c in review coverage verify fixwave suite deploy journeys replay; do "$self" gate "$fd" "$c" "skip: selftest" >/dev/null 2>&1; done
+  out=$out,$("$self" gate "$fd" 2>&1)
+  [[ $out == *"all 8 gates recorded"* ]] && ok "C grind.sh merge's merges and a .scratch/-only commit pass the gates" || bad "C clean: $out"
+  echo fix > "$iw/a.txt"; git -C "$iw" commit -qam "fix the test by hand"; local pc; pc=$(git -C "$iw" rev-parse --short HEAD)
+  tk=$(ticket "$fd" 02); ticket_wt "$p" "$p/.worktrees/feat-02-y" feature/feat; head=$(git -C "$iw" rev-parse HEAD)  # cut after it: no excuse
+  out=$("$self" merge "$tk" 2>&1) && bad "C merge over a plain commit on the integration branch must fail" \
+    || { has "merge refused: a commit made outside grind.sh merge sits on an integration branch since the run started: feature/feat in pc" && has "$pc fix the test by hand" \
+      && has "grind.sh wave" && [ "$(git -C "$iw" rev-parse HEAD)" = "$head" ] \
+      && printf 'grind.sh merge 02: %s\n' "$(tail -1 "$(events_of "$fd")" | cut -f5)" | grep -qE 'grind\.sh \S+[^:]*: .*outside grind\.sh merge' \
+      && ok "C merge refuses a plain commit on the integration branch, naming it, and the Event log line fits the class Signature" || bad "C merge: $out"; }
+  miss=""
+  "$self" recheck "$fd/issues/01-x.md" "$iw" true >/dev/null 2>&1 && miss="$miss recheck"
+  out=$("$self" gate "$fd" replay "skip: again" 2>&1) && miss="$miss gate"; has "gate replay refused: a commit made outside grind.sh merge" || miss="$miss gate-message"
+  out=$("$self" finish "$fd" 2>&1) && miss="$miss finish"; has "finish refused: a commit made outside grind.sh merge" && [ -d "$iw" ] || miss="$miss finish-message"
+  [ -z "$miss" ] && ok "C recheck, gate and finish refuse it too, finish keeping the worktree" || bad "C refusals:$miss $out"
+  git -C "$iw" reset -q --hard HEAD^; out=$("$self" merge "$tk" 2>&1) && ok "C the commit taken off, merge runs" || bad "C reset: $out"
+  echo h > "$p/h.txt"; git -C "$p" add -A; git -C "$p" commit -qm hotfix; git -C "$p" merge -q --no-ff -m "Merge feature/feat" feature/feat
+  git -C "$iw" merge -q --ff-only main; out=$("$self" gate "$fd" replay "skip: selftest" 2>&1) \
+    && ok "C a fast-forward onto the base after the feature merged into it: the base's own commits pass" || bad "C base: $out"
 
   rm -rf "$t"
   [ "$fails" = 0 ] && echo "selftest ok" || { echo "selftest: $fails failed"; return 1; }
