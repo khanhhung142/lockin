@@ -30,6 +30,7 @@ When the forge has no CLI (`gh`, `glab`), use its REST API.
 7. **Hand the user a review page, then ask for the go.**
    The user checks the work themselves before anything is pushed, so give them a running app and a guide instead of a diff.
    - Launch the whole stack (frontend and backend) from the feature branch with the project's `verify-<app>` skill on its test seed data, detached so it outlives your turn, and health-check every service.
+     It runs on the verify stack's own database, never the user's dev database; only the final hand-over starts the dev stack (`make dev`).
    - Write `.scratch/<feature>/REVIEW.html`: one self-contained page in the user's language, readable by someone who never saw the code.
      Top: what was built in two sentences, the local URLs, the seeded test accounts (seed data only, never a real secret), and each repo's branch and commit.
      Body: one section per requirement of the spec or request, each with the steps to try it (clicks, or a copyable command), the expected result, and your screenshot of that state.

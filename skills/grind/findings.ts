@@ -1,6 +1,7 @@
 // Files a review report's findings: each `bug` into its ticket's fix round, each `polish` into POLISH.md.
 //
 //     node findings.ts <feature-dir> <report>        (grind.sh findings <feature-dir> <report>)
+//     node findings.ts polish <feature-dir> <NN>     stale.ts lines on stdin into POLISH.md (grind.sh recheck, deadline pace)
 //
 // The orchestrator copied findings by hand and folded polish into fix rounds; the longer rewrites drew 2-3 new bugs per
 // round, three rounds on four tickets (a 15-ticket run). A fix round now carries bugs only, and polish waits for the one
@@ -74,27 +75,44 @@ export function file(dir: string, reportPath: string): { lines: string[]; code: 
 		log.push(`bug -> ticket ${nn}, fix round ${round}: ${fresh.map((f) => `#${f.n}`).join(" ")}`);
 	}
 
-	const polish = found.filter((f) => f.tag === "polish");
-	if (polish.length) {
-		const pf = join(dir, "POLISH.md");
-		let doc = existsSync(pf) ? readFileSync(pf, "utf8") : `# Polish\n\n${CLEANUP}`;
-		const at = doc.search(/^## Cleanup\b/m);
-		let head = at < 0 ? doc : doc.slice(0, at), tail = at < 0 ? `\n${CLEANUP}` : doc.slice(at);
-		let n = Math.max(0, ...[...head.matchAll(/^(\d+)\.\s/gm)].map((m) => Number(m[1])));
-		const added: number[] = [];
-		for (const f of polish.filter((x) => !doc.includes(mark(x)))) {
-			n++;
-			added.push(n);
-			const body = clean(f).map((l) => (l.trim() ? `   ${l.trim()}` : "")).join("\n").trim();
-			head = head.replace(/\s*$/, "\n\n") + `${n}. Ticket ${f.ticket || "-"}. ${f.title} ${mark(f)}\n${body ? `   ${body}\n` : ""}`;
-		}
-		if (added.length) {
-			writeFileSync(pf, `${head.replace(/\s*$/, "\n\n")}${tail}`);
-			log.push(`polish -> POLISH ${added[0]}${added.length > 1 ? `-${added.at(-1)}` : ""}`);
-		}
-	}
+	const added = addPolish(dir, found.filter((f) => f.tag === "polish").map((f) => ({ ticket: f.ticket, title: f.title, mark: mark(f), body: clean(f) })));
+	if (added.length) log.push(`polish -> POLISH ${added[0]}${added.length > 1 ? `-${added.at(-1)}` : ""}`);
 	if (!found.length) log.push(`${src}: no \`### <n>. \`bug\`\` or \`polish\` headings`);
 	return { code: 0, lines: log };
+}
+
+// Append items to POLISH.md before its Cleanup section, numbered on; an item whose mark the file holds is not added
+// again. Returns the numbers added.
+export function addPolish(dir: string, items: { ticket: string; title: string; mark: string; body: string[] }[]): number[] {
+	if (!items.length) return [];
+	const pf = join(dir, "POLISH.md");
+	const doc = existsSync(pf) ? readFileSync(pf, "utf8") : `# Polish\n\n${CLEANUP}`;
+	const at = doc.search(/^## Cleanup\b/m);
+	let head = at < 0 ? doc : doc.slice(0, at);
+	const tail = at < 0 ? `\n${CLEANUP}` : doc.slice(at);
+	let n = Math.max(0, ...[...head.matchAll(/^(\d+)\.\s/gm)].map((m) => Number(m[1])));
+	const added: number[] = [];
+	for (const f of items.filter((x) => !doc.includes(x.mark))) {
+		n++;
+		added.push(n);
+		const body = f.body.map((l) => (l.trim() ? `   ${l.trim()}` : "")).join("\n").trim();
+		head = head.replace(/\s*$/, "\n\n") + `${n}. Ticket ${f.ticket || "-"}. ${f.title} ${f.mark}\n${body ? `   ${body}\n` : ""}`;
+	}
+	if (added.length) writeFileSync(pf, `${head.replace(/\s*$/, "\n\n")}${tail}`);
+	return added;
+}
+
+// Stale tests a ticket past its first fix round leaves under the deadline pace (grind.sh recheck), one per stdin line
+// as stale.ts prints it ("<path>:<line> asserts \"<text>\" - MISSING ..."), filed as known bugs; prints "POLISH <n>, ..."
+// with each item's number, the ones already filed included.
+export function polishStale(dir: string, nn: string, lines: string[]): string {
+	const items = lines.filter((l) => l.trim()).map((l) => {
+		const where = l.split(" asserts ")[0].trim();
+		return { ticket: nn, title: `Stale test ${l.trim().replace(/ - MISSING.*$/, "")}, text ticket ${nn} removed; accepted as a known bug under the deadline pace.`, mark: `(stale ${where}, ticket ${nn})`, body: [] };
+	});
+	addPolish(dir, items);
+	const doc = readFileSync(join(dir, "POLISH.md"), "utf8");
+	return items.map((x) => `POLISH ${doc.split("\n").find((l) => l.includes(x.mark))?.match(/^(\d+)\./)?.[1] ?? "?"}`).join(", ");
 }
 
 function selftest(): number {
@@ -126,18 +144,22 @@ function selftest(): number {
 	writeFileSync(join(t, "fix-2.md"), "### 1. `bug` Still drops\n- Ticket: 05\n- Steps: x\n\n### 2. `polish` Gap\n- Ticket: 05\n");
 	file(dir, join(t, "fix-2.md"));
 	ok("a second report opens fix round 2 and numbers polish on", readFileSync(join(dir, "issues/05-x.md"), "utf8").includes("## Fix round 2\n") && /^2\. Ticket 05\. Gap/m.test(readFileSync(join(dir, "POLISH.md"), "utf8")));
+	const st = polishStale(dir, "05", ["e2e/a.spec.ts:3 asserts \"Old title\" - MISSING from the targeted commands"]);
+	ok("a stale test is filed once as a known bug numbered on", st === "POLISH 3" && polishStale(dir, "05", ["e2e/a.spec.ts:3 asserts \"Old title\" - MISSING from the targeted commands"]) === "POLISH 3"
+		&& /^3\. Ticket 05\. Stale test e2e\/a\.spec\.ts:3 asserts "Old title", text ticket 05 removed; accepted as a known bug under the deadline pace\. \(stale e2e\/a\.spec\.ts:3, ticket 05\)$/m.test(readFileSync(join(dir, "POLISH.md"), "utf8")));
 	rmSync(t, { recursive: true, force: true });
 	for (const f of fails) console.log(`FAIL ${f}`);
-	if (!fails.length) console.log("selftest ok: 7 cases");
+	if (!fails.length) console.log("selftest ok: 8 cases");
 	return fails.length ? 1 : 0;
 }
 
 if (import.meta.main) {
 	const a = process.argv.slice(2);
 	if (a[0] === "--selftest") process.exitCode = selftest();
+	else if (a[0] === "polish" && a.length === 3 && existsSync(a[1])) console.log(polishStale(a[1], a[2], readFileSync(0, "utf8").split("\n")));
 	else if (a.length === 2 && existsSync(a[0]) && existsSync(a[1])) {
 		const r = file(a[0], a[1]);
 		for (const l of r.lines) (r.code ? console.error : console.log)(l);
 		process.exitCode = r.code;
-	} else { console.error("usage: findings.ts <feature-dir> <report> | --selftest"); process.exitCode = 2; }
+	} else { console.error("usage: findings.ts <feature-dir> <report> | polish <feature-dir> <NN> < stale.ts lines | --selftest"); process.exitCode = 2; }
 }
