@@ -12,8 +12,10 @@
  *   `git stash` in a repo with more than one worktree.
  * - disk_guard.ts: blocks deleting the Go module cache, and the build cache while a Go build or test runs.
  * - phone_guard.ts: blocks raw `adb shell input` to a real phone; the project's driver checks the app in front first.
- * - wait_guard.ts: blocks a blind `sleep N` of 60 s or more; ~/.agents/bin/waitfor.sh waits for a pid, log line or port instead
- *   (override `ALLOW_SLEEP="<reason>"`, logged to ~/.agents/hooks/overrides.log).
+ * - wait_guard.ts: blocks waits with no end: a blind `sleep N` of 60 s or more, a curl or grpcurl with no max time while
+ *   `kill -STOP` holds a process, a `while`/`until` sleep loop or heredoc `while True` poll with no deadline;
+ *   ~/.agents/bin/waitfor.sh waits for a pid, log line or port instead
+ *   (override, except for `kill -STOP`: `ALLOW_SLEEP="<reason>"`, logged to ~/.agents/hooks/overrides.log).
  * Rules live in the hook scripts, not here; the guard list is `GUARDS` in hooks/overrides.ts, which install.sh wires too.
  * A guard edited on disk takes effect after `/reload` (or in the next pi process), which imports the guards again.
  * Test: `node --test` in this directory.

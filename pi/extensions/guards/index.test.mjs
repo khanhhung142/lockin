@@ -55,6 +55,8 @@ test("the TypeScript host guards block their cases", async () => {
 		["go clean -modcache", /^disk-guard: blocked go clean -modcache\. /],
 		["adb -s 5950ecd4 shell input keyevent 4", /^phone-guard: blocked raw `adb shell input` to a phone\. /],
 		["sleep 120", /^wait-guard: a blind `sleep 120` keeps waiting /],
+		["until curl -sf localhost:1/health; do sleep 5; done", /^wait-guard: the poll loop `until curl/],
+		["kill -STOP $P; curl -s localhost:1/x; kill -CONT $P", /^wait-guard: `curl -s localhost:1\/x` runs while a process is stopped/],
 	]) {
 		const r = await bash(command);
 		assert.equal(r?.block, true, command);
