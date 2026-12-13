@@ -48,6 +48,8 @@
 #                                            already in progress, a branch already merged, a fix round the pace refuses;
 #                                            a failing git (a hook) exits with its code; prints the SHA
 #   grind.sh tips     <feature-dir>          "<repo> <integration branch> <tip>" per repo, the SHAs reports cite; read-only
+#                                            (gate suite, gate deploy and finish refuse an artifact, DEPLOY.md or the newest
+#                                            REVIEW*.html of the feature dir lacking a repo's current tip)
 #   grind.sh ask      <feature-dir> <n>...   send each open QUESTIONS.md item through notify.ts say grind, then stamp it
 #                                            "asked <UTC>"; check and set in-progress refuse while a question of the run
 #                                            (past RUN's floor) is unanswered and unsent, or last sent over 12 h ago
@@ -865,6 +867,30 @@ cmd_reviewed(){
 
 # Each repo's integration tip, the one source REVIEW.html, DEPLOY.md and suite reports cite: a sed moving tips across
 # four files once put a tip the suite never ran into its report (an 86-ticket run). Exit 1 when a repo has no such branch.
+# A tip copied or sed-ed between files went stale: a sed moved DEPLOY.md and the review page to a new tip and missed the
+# page's <code> one, so the page kept the old tip until a second sed (a 12-ticket round). <what> <feature-dir> [<file>...]:
+# refuse, on stderr, while a file or the newest REVIEW*.html of the feature dir (older ones are past rounds' records)
+# lacks a repo's current integration tip (short or full); it names the old tip a file holds instead, a commit on the
+# branch's first-parent line (a ticket's own commits are no tips).
+tips_refusal(){ local what=$1 fd=$2 feat r br tip fp x hex held out=""; shift 2; feat=$(basename "$(cd "$fd" && pwd -P)")
+  x=$(ls -t "$fd"/REVIEW*.html 2>/dev/null | head -1); [ -z "$x" ] || set -- "$@" "$x"
+  [ $# -ge 1 ] || return 0
+  while IFS= read -r r; do br=$(integration_branch "$r" "$feat" 2>/dev/null) || continue
+    tip=$(git -C "$r" rev-parse "refs/heads/$br"); fp=""
+    for x in "$@"; do
+      hex=$(grep -oE '[0-9a-f]{7,40}' "$x" 2>/dev/null | sort -u) || true
+      ! printf '%s\n' "$hex" | awk -v t="$tip" 'index(t, $0) == 1 {f = 1} END {exit !f}' || continue
+      [ -n "$fp" ] || fp=$(git -C "$r" rev-list --first-parent "refs/heads/$br")
+      held=$(printf '%s\n' "$hex" | grep -E '[a-f]' | grep -E '[0-9]' | while read -r h; do grep -q "^$h" <<< "$fp" && echo "$h"; done | paste -sd' ' -)
+      out="$out$(basename "$x") lacks $(basename "$r")'s tip ${tip:0:8} ($br)${held:+, holding $held instead}"$'\n'
+    done
+  done < <(repo_dirs "$fd")
+  [ -n "$out" ] || return 0
+  echo "$what: ${out%%$'\n'*}" >&2
+  printf '%s' "$out" | sed 1d | sed 's/^/  /' >&2
+  echo "Paste grind.sh tips $fd into each file as printed (never a SHA copied or sed-ed from another file), then run this again." >&2
+  return 1; }
+
 cmd_tips(){
   [ -d "${1:-}" ] && [ $# = 1 ] || { echo "usage: grind.sh tips <feature-dir>" >&2; return 1; }
   local fd feat r br bad=0; fd=$(cd "$1" && pwd -P); feat=$(basename "$fd")
@@ -1078,6 +1104,7 @@ cmd_gate(){
   local pq; pq=$(checker_report "$(dirname "$0")/questions.ts" prereqs "$fd")
   if [ -n "$pq" ]; then echo "gate $g refused: an answer names a prerequisite that no ticket cites:" >&2; echo "$pq" >&2; echo "$PREREQ_FIX" >&2; return 1; fi
   plain_refusal "gate $g refused" "$fd" || return 1
+  case $g:$a in suite:skip:*|deploy:skip:*) tips_refusal "gate $g refused" "$fd" || return 1 ;; suite:*|deploy:*) tips_refusal "gate $g refused" "$fd" "$a" || return 1 ;; esac
   due=$(missing_gates "$fd"); due=${due%%$'\n'*}
   for x in "${GATES[@]}"; do
     [ "$x" != "$g" ] || break
@@ -1105,6 +1132,8 @@ cmd_finish(){
     return 1
   fi
   plain_refusal "finish refused" "$1" || return 1
+  local dp; dp=$(awk -F'\t' '$1 == "deploy" {print $2}' "$(gates_of "$1")"); [ -f "$dp" ] || dp=""
+  tips_refusal "finish refused" "$1" ${dp:+"$dp"} || return 1
   out=$(finish_worktrees "$@")
   [ -z "$out" ] || printf '%s\n' "$out" | grep -v '^kept ' || true
   ! printf '%s\n' "$out" | grep '^kept ' >&2
@@ -1697,7 +1726,7 @@ false red-e2e
   n0=$(wc -l < "$ev"); out=$("$self" gate "$fd" 2>&1)
   [ "$(grep -c '^review ' <<< "$out")" = 1 ] && has "$t/review.md" && has "skip: no spec" && has "next due: verify" && [ "$(wc -l < "$ev")" = "$n0" ] \
     && ok "F gate <dir> prints the recorded gates once each, skips with reasons, the next due, and logs nothing" || bad "F print: $out"
-  iw=$t/fg/.worktrees/feat; git -C "$t/fg" worktree add -q -b feature/feat "$iw"
+  iw=$t/fg/.worktrees/feat; git -C "$t/fg" worktree add -q -b feature/feat "$iw"; "$self" tips "$fd" >> "$t/suite.log"
   out=$("$self" finish "$fd" 2>&1); [ $? = 1 ] && has "final gates not recorded: verify fixwave suite deploy journeys replay" && [ -d "$iw" ] \
     && [ "$(tail -1 "$ev" | cut -f2-4)" = "$(printf 'finish\t\t1')" ] && ok "F finish refuses while gates are missing, naming them, and keeps the worktree" || bad "F finish: $out"
   for c in verify fixwave suite deploy journeys; do "$self" gate "$fd" "$c" "$t/suite.log" >/dev/null 2>&1; done
@@ -2080,6 +2109,27 @@ false red-e2e
   "$self" recheck "$tk" "$p" >/dev/null 2>&1; git -C "$p" commit -q --allow-empty -m "fix round"; "$self" recheck "$tk" "$p" >/dev/null 2>&1
   "$self" tick "$tk" 1 selftest >/dev/null; out=$("$self" set "$tk" done 2>&1) && [ -d "$fd/evidence/02/red-1" ] \
     && ok "X a red at an earlier commit (a fix round's) needs no FLAKY.md line" || bad "X fix round: $out"
+
+  # N. reports cite each repo's current tip: a sed moving DEPLOY.md and the review page to a new tip missed the page's
+  # <code> one (a 12-ticket round); gate suite, gate deploy and finish refuse a file without it, naming the tip it holds
+  p=$t/tps; for r in api web; do git init -q -b main "$p/$r"; git -C "$p/$r" commit -q --allow-empty -m init; git -C "$p/$r" branch feature/feat; done
+  fd=$p/.scratch/feat; mkdir -p "$fd/issues"; printf '**Status:** done\n**Repo:** api\n' > "$fd/issues/01-a.md"; printf '**Status:** done\n**Repo:** web\n' > "$fd/issues/02-w.md"
+  local wold api; bump(){ git -C "$p/$1" update-ref refs/heads/feature/feat "$(git -C "$p/$1" commit-tree -p feature/feat -m "Merge ticket" "$(git -C "$p/$1" rev-parse 'feature/feat^{tree}')")"; }
+  wold=$(git -C "$p/web" rev-parse --short feature/feat); bump web; api=$(git -C "$p/api" rev-parse --short feature/feat)
+  for c in review coverage verify fixwave; do "$self" gate "$fd" "$c" "skip: selftest" >/dev/null 2>&1; done
+  "$self" tips "$fd" > "$fd/REPORT.md"; printf '<p>tips <code>%s</code> <code>%s</code></p>\n' "$api" "$wold" > "$fd/REVIEW-round2.html"
+  echo 'round 1: 0000aaa1' > "$fd/REVIEW.html"; touch -t 202601010000 "$fd/REVIEW.html"
+  out=$("$self" gate "$fd" suite "$fd/REPORT.md" 2>&1) && bad "N gate suite with a stale tip on the newest review page must fail" \
+    || { has "gate suite refused: REVIEW-round2.html lacks web's tip" && has "holding $wold instead" && ! has "REVIEW.html" && ! has "lacks api" && has "grind.sh tips" \
+      && ok "N gate suite refuses the newest REVIEW*.html holding an old tip, naming repo and old tip; an older round's page and a current tip pass" || bad "N suite: $out"; }
+  "$self" tips "$fd" > "$fd/REVIEW-round2.html"; out=$("$self" gate "$fd" suite "$fd/REPORT.md" 2>&1) && ok "N tips pasted into the page, gate suite records" || bad "N suite ok: $out"
+  sed "s/web feature\/feat .*/web feature\/feat $wold/" "$fd/REPORT.md" > "$fd/DEPLOY.md"
+  out=$("$self" gate "$fd" deploy "$fd/DEPLOY.md" 2>&1) && bad "N gate deploy with a stale tip in DEPLOY.md must fail" \
+    || { has "gate deploy refused: DEPLOY.md lacks web's tip" && ok "N gate deploy refuses DEPLOY.md holding an old tip" || bad "N deploy: $out"; }
+  "$self" tips "$fd" > "$fd/DEPLOY.md"; for c in deploy journeys replay; do "$self" gate "$fd" "$c" "$([ $c = deploy ] && echo "$fd/DEPLOY.md" || echo 'skip: selftest')" >/dev/null 2>&1; done
+  bump api; out=$("$self" finish "$fd" 2>&1) && bad "N finish after the tip moved must fail" \
+    || { has "finish refused: DEPLOY.md lacks api's tip" && has "REVIEW-round2.html lacks api's tip" && ok "N finish refuses DEPLOY.md and the review page once a tip moved after them" || bad "N finish: $out"; }
+  "$self" tips "$fd" | tee "$fd/DEPLOY.md" > "$fd/REVIEW-round2.html"; out=$("$self" finish "$fd" 2>&1) && ok "N finish passes once both hold the current tips" || bad "N finish ok: $out"
 
   # C. only grind.sh merge writes an integration branch: a test fix the orchestrator committed there itself (a 12-ticket
   # round) stops merge, recheck, gate and finish, naming it; merges, .scratch/ records and the base's commits a
