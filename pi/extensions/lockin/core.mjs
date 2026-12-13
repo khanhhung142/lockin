@@ -646,18 +646,26 @@ export function unloadedPlaybookText(name) {
 // still have tickets in progress and which session ran them.
 
 /** Per Event log: tickets an accepted `set` left in progress, every session that ran a command, and the last one. */
-export function grindRuns(logs) {
+export function grindRuns(logs, statusOf = () => undefined) {
 	return logs.map(({ file, text }) => {
 		const status = new Map(), sessions = new Set();
 		let last = "";
 		for (const line of text.split("\n")) {
 			const [, command = "", ticket = "", exit, , session = ""] = line.split("\t");
 			if (session) sessions.add((last = session));
-			const set = command.match(/^set (\S+)$/);
+			const set = command.match(/^set (\S+)/); // `set done (merged <sha>)` is done
 			if (set && exit === "0") status.set(ticket, set[1]);
 		}
-		return { file, inProgress: [...status].filter(([, s]) => s === "in-progress").map(([t]) => t), sessions, last };
+		// The ticket file wins over the log: a status written by hand, or a `set` that wrote it and then died of SIGPIPE
+		// (exit 141, its caller piped stdout to head), left a finished run of 35 tickets reading as stopped.
+		const inProgress = [...status].filter(([t, s]) => (statusOf(file, t) ?? s) === "in-progress").map(([t]) => t);
+		return { file, inProgress, sessions, last };
 	});
+}
+
+/** A ticket file's status, its first word lowercased (`done (merged <sha>)` is `done`); undefined without a Status line. */
+export function ticketStatus(text) {
+	return text.match(/^\**Status:\**[ \t]*(\S+)/im)?.[1].replace(/\*/g, "").toLowerCase();
 }
 
 /** Runs with tickets in progress whose last session no longer runs. */

@@ -626,6 +626,13 @@ test("grind runs: a run stopped with tickets in progress and its last session go
 	assert.deepEqual(core.stoppedRuns([run], (id) => id === last), [], "its last session still runs");
 	const finished = core.grindRuns([{ file, text: text + ["82", "86", "90"].map((t) => `2026-03-03T04:00:00Z\tset done\t${t}\t0\t\t${last}\n`).join("") }]);
 	assert.deepEqual(core.stoppedRuns(finished, () => false), [], "nothing in progress, nothing to resume");
+	const merged = core.grindRuns([{ file, text: text + `2026-03-03T04:00:00Z\tset done (merged abc1234)\t82\t0\t\t${last}\n` }]);
+	assert.deepEqual(merged[0].inProgress, ["86", "90"], "a status with a note after it is still that status");
+	const files = { 86: "# 86\n\n**Status:** done (merged abc1234)\n", 90: "# 90\n\n**Status:** wontfix\n" };
+	const read = core.grindRuns([{ file, text }], (log, t) => (log === file && files[t] ? core.ticketStatus(files[t]) : undefined));
+	assert.deepEqual(read[0].inProgress, ["82"], "the ticket file wins: a set that died of SIGPIPE after writing, or a status set by hand");
+	assert.equal(core.ticketStatus("Status: In-Progress"), "in-progress");
+	assert.equal(core.ticketStatus("# no status"), undefined);
 	assert.equal(core.stoppedRunText(run), `Grind run feat (/p) stopped with 3 tickets in progress (82, 86, 90); its last session is not running. Resume: pi --session ${last}`);
 	assert.equal(core.grindStopText(run, "Request aborted", last), `Grind run feat (/p) stopped: Request aborted. 3 tickets in progress (82, 86, 90). Resume: pi --session ${last}`);
 });

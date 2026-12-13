@@ -633,13 +633,24 @@ export default function (pi: ExtensionAPI) {
 		try {
 			files = fs.readFileSync(path.join(os.homedir(), ".agents", "lockin", "event-logs.txt"), "utf8").split("\n").filter(Boolean);
 		} catch {}
+		// <project>/.scratch/.wave-review/<feature>/EVENTS.tsv -> the ticket <project>/.scratch/<feature>[/issues]/<nn>-*.md
+		const statusOf = (log: string, ticket: string) => {
+			const fd = path.join(path.dirname(log), "..", "..", path.basename(path.dirname(log)));
+			for (const dir of [path.join(fd, "issues"), fd]) {
+				try {
+					const name = fs.readdirSync(dir).find((n) => n.startsWith(`${ticket}-`) && n.endsWith(".md"));
+					if (name) return core.ticketStatus(fs.readFileSync(path.join(dir, name), "utf8"));
+				} catch {}
+			}
+			return undefined;
+		};
 		return core.grindRuns(files.flatMap((file) => {
 			try {
 				return [{ file, text: fs.readFileSync(file, "utf8") }];
 			} catch {
 				return [];
 			}
-		}));
+		}), statusOf);
 	};
 	let grindStop: string | undefined; // why this session's last turn ended early, until the run settles
 	const pingStoppedGrind = (ctx: ExtensionContext, why: string) => {
