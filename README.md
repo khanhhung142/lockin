@@ -187,7 +187,17 @@ Rerun `./install.sh` after every pull anyway: it links added or renamed files, r
 Read [AGENTS.md](AGENTS.md) before changing anything; it explains the moving parts, the names that must stay stable, and the checks to run.
 `./install.sh --check` runs the pack rules: TypeScript only, English only, nothing private.
 
-## Credits and license
+## Credits
+
+lockin stands on the work of others, adapted under the MIT license.
+Thank you.
+
+- **[Skills For Real Engineers](https://github.com/mattpocock/skills)** by [Matt Pocock](https://github.com/mattpocock): the base of `to-spec`, `to-tickets`, `tdd`, `diagnosing-bugs`, `code-review`, `research`, `domain-modeling`, `resolving-merge-conflicts`, `writing-for-agents`, `replay` and `tactics`, and the agent-docs references of `warmup`.
+- **[pstack](https://github.com/cursor/plugins/tree/main/pstack)** by Lauren Tan ([poteto](https://x.com/poteto)): the "go deep first" idea in lockin's tagline, and the base of `genre`, `lore`, `splash`, `spar`, `scout`, `rescout` and `replay`.
+- **[pi-pstack](https://github.com/kkgogogo17/pi-pstack)**, the pi port of pstack: the subagent runner, concurrency limiter, agent discovery and pi invocation in `pi/extensions/lockin`.
+
+Each copyright notice is kept in [NOTICE.md](NOTICE.md).
+
+## License
 
 MIT, see [LICENSE](LICENSE).
-Parts are adapted from [Matt Pocock's skills](https://github.com/mattpocock/skills), Lauren Tan's pstack and [pi-pstack](https://github.com/kkgogogo17/pi-pstack); their notices are in [NOTICE.md](NOTICE.md).
