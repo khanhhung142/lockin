@@ -123,7 +123,7 @@ Renaming them silently orphans existing data, so they kept their old names on pu
   `pack-check.ts` fails on any entry of the maintainer's deny list, `~/.agents/lockin/deny-list.txt` (one word or phrase per line, a line starting with `#` is a comment), kept outside the repo so the check reveals nothing; without the file it passes with a notice.
   An entry matches as a whole word with case, accents and separators ignored, so `Acme Corp` also finds `acme-corp`, `ACME_CORP_DIR`, `AcmeCorpDriver` and the phrase wrapped across lines, but not `acmecorporate`.
   The same check fails on a token or chat id by its shape (a bot token, `chat_id = <number>`, GitHub, GitLab, AWS, Slack or `sk-` keys), listed or not.
-- Keep `README.md` and the tables in this file in sync when a skill, agent or hook is added, renamed or removed.
+- Keep `README.md`, `docs/reference.md` and the tables in this file in sync when a skill, agent or hook is added, renamed or removed.
 
 ## Checks after a change
 
