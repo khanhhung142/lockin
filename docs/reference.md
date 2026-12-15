@@ -33,7 +33,7 @@ pi gets what Claude Code has natively from four extensions under `pi/extensions/
   A child with no tool call and no message for 20 min posts a stalled message naming its last tool call, secrets masked, and pings Telegram.
   Subagent sessions are saved under `~/.pi/agent/sessions/subagents/<parent id>/`.
 - Sticky `/lockin`, which inlines the lockin skill, the playbook rules and the docs check on activation, so turning it on costs one model call.
-  A reply whose status line names a genre playbook that `genre.sh show` never loaded is sent back once to load it.
+  A tool call from a message whose status line names a genre playbook that `genre.sh show` never loaded is blocked until it is loaded, and a final reply with the same miss is sent back once.
   The last reply of a run that called a Grafana MCP tool is sent back once when it carries no Grafana Explore or dashboard link.
 - The footer shows the subscription's 5 hour and weekly usage with their reset times, from Anthropic's rate limit headers, logged on change to `~/.agents/lockin/limits/<YYYY-MM>.tsv`.
   It then shows the main session's cache hit share, the replies that re-wrote the cache and its cost, then its subagents' hit share and cost.

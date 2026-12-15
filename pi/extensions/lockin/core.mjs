@@ -725,6 +725,10 @@ export function unloadedPlaybook(entries, known) {
 	return shown ? undefined : name;
 }
 
+export function unloadedPlaybookBlockText(name) {
+	return `Blocked: your status line names the genre playbook \`${name}\`, but this session never loaded it, so this call did not run. Run \`~/.claude/skills/genre/genre.sh show ${name}\` first, then start from its first step.`;
+}
+
 export function unloadedPlaybookText(name) {
 	return `Your status line names the genre playbook \`${name}\`, but this session never loaded it. Run \`~/.claude/skills/genre/genre.sh show ${name}\` now, then redo your reply following its steps and its Reply shape.`;
 }

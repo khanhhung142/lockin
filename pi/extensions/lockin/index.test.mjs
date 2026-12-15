@@ -93,8 +93,10 @@ test("registers subagent tool, lockin command and the needed events", () => {
 	const h = harness();
 	assert.ok(h.tools.subagent);
 	assert.ok(h.commands["lockin"]);
-	for (const e of ["session_start", "input", "before_agent_start", "turn_end", "agent_start", "agent_settled", "session_shutdown", "tool_execution_start"]) assert.equal(typeof h.handlers[e], "function");
-	assert.equal(h.handlers.tool_call, undefined, "no guard duplication: guards.ts owns tool_call guards");
+	for (const e of ["session_start", "input", "before_agent_start", "tool_call", "turn_end", "agent_start", "agent_settled", "session_shutdown", "tool_execution_start"]) assert.equal(typeof h.handlers[e], "function");
+	// guards.ts owns shell-command guards (shared with Claude Code and Cursor); lockin's tool_call only reads the session
+	// (the unloaded-playbook gate), so it never judges a command on its own
+	assert.equal(h.handlers.tool_call({ toolName: "bash", input: { command: "go test ./..." } }, h.ctx({ branch: [] })), undefined, "no guard duplication: guards.ts owns shell guards");
 });
 
 test("lockin mode: on with task, sticky reminder, off", async () => {
@@ -404,6 +406,22 @@ test("subagent live view: running updates carry stats, renderers draw Claude Cod
 	}
 	const expanded = h.tools.subagent.renderResult({ ...res, content: [{ type: "text", text: `${"word ".repeat(30)}end` }] }, { expanded: true }, theme, { args: {} }).render(40);
 	assert.ok(expanded.length > 3 && expanded.every((l) => visibleWidth(l) <= 40) && expanded.at(-1).includes("end"), "the expanded output wraps, nothing cut");
+});
+
+test("tool_call: a call from a message whose status line names an unloaded playbook is blocked before it runs (a synthetic session shaped like the real one, replay 2026-12-15)", () => {
+	const h = harness();
+	const branch = fs.readFileSync(path.join(here, "fixtures", "unloaded-playbook-first-call.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+	const out = h.handlers.tool_call({ toolName: "read", input: {} }, h.ctx({ branch }));
+	assert.equal(out?.block, true, "the first tool call of the claiming message is blocked");
+	assert.match(out.reason, /genre\.sh show bug-fix/);
+	const status = branch[1].message.content[0];
+	const show = { type: "toolCall", name: "bash", arguments: { command: "~/.claude/skills/genre/genre.sh show bug-fix" } };
+	const withShow = [branch[0], { type: "message", message: { role: "assistant", content: [status, show, branch[1].message.content[1]] } }];
+	assert.equal(h.handlers.tool_call({ toolName: "bash", input: {} }, h.ctx({ branch: withShow })), undefined, "the same message loads it");
+	const after = [branch[0], { type: "message", message: { role: "assistant", content: [show] } }, branch[1]];
+	assert.equal(h.handlers.tool_call({ toolName: "read", input: {} }, h.ctx({ branch: after })), undefined, "loaded earlier");
+	const direct = [branch[0], { type: "message", message: { role: "assistant", content: [{ type: "text", text: "lockin · direct" }, branch[1].message.content[1]] } }];
+	assert.equal(h.handlers.tool_call({ toolName: "read", input: {} }, h.ctx({ branch: direct })), undefined, "no playbook named");
 });
 
 test("turn_end: a final reply claiming an unloaded playbook gets one nudge per name (a synthetic session shaped like the real one, replay 2026-12-07)", () => {

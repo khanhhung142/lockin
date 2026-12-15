@@ -878,6 +878,16 @@ export default function (pi: ExtensionAPI) {
 		return { message: { customType: "lockin-reminder", content: text, display: false } };
 	});
 
+	const knownPlaybooks = () => fs.readdirSync(path.join(REPO_ROOT, "skills", "genre", "playbooks")).filter((f) => f.endsWith(".md")).map((f) => f.slice(0, -3));
+
+	// Before any work: a tool call from a message whose status line names a playbook never loaded is blocked, so the
+	// playbook's first steps (a hotfix path question, the end-to-end repro) are not skipped; the turn_end nudge below came
+	// only after the reply and the mistake kept recurring under it (replay 2026-12-15).
+	pi.on("tool_call", (_event, ctx) => {
+		const name = core.unloadedPlaybook(ctx.sessionManager.getBranch(), knownPlaybooks());
+		return name ? { block: true, reason: core.unloadedPlaybookBlockText(name) } : undefined;
+	});
+
 	// A final reply whose status line names a playbook that was never loaded gets one nudge per name to load it and redo the reply;
 	// one that ends a run which queried Grafana, with no Grafana link in it, gets one nudge per run (core.grafanaUnproven).
 	const nudged = new Set<string>();
@@ -886,10 +896,9 @@ export default function (pi: ExtensionAPI) {
 		showCache(ctx);
 		grindStop = event.outcome === "completed" ? undefined : event.outcome === "aborted" ? "aborted" : (event.message as any)?.errorMessage || "error";
 		if (event.outcome !== "completed" || event.toolResults.length > 0) return undefined;
-		const known = fs.readdirSync(path.join(REPO_ROOT, "skills", "genre", "playbooks")).filter((f) => f.endsWith(".md")).map((f) => f.slice(0, -3));
 		const branch = ctx.sessionManager.getBranch();
 		const nudges = [];
-		const name = core.unloadedPlaybook(branch, known);
+		const name = core.unloadedPlaybook(branch, knownPlaybooks());
 		if (name && !nudged.has(name)) {
 			nudged.add(name);
 			nudges.push({ type: "custom_message" as const, customType: "lockin-unloaded-playbook", content: core.unloadedPlaybookText(name), display: true });
