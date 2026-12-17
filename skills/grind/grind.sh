@@ -728,6 +728,8 @@ cmd_recheck(){
   plain_refusal "recheck refused" "$(feature_of "$f")" "$(ticket_repo "$f")" || return 1
   # Tests still asserting text the ticket removed run in its set, or the full suite finds them red at the end.
   local cf sr sc=0; cf=$(mktemp); printf '%s\n' "$@" > "$cf"; sr=$(stale_report "$f" "$cf" 2>&1) || sc=$?; rm -f "$cf"
+  # the tests that import what the ticket changed run too (related_cmd); a file name holding a space is not expected under src/
+  local rc; rc=$(related_cmd "$f") && [ -z "$rc" ] || set -- "$@" "$rc"
   # Under the deadline pace a ticket past its first fix round gets no other: its stale tests become known bugs in
   # POLISH.md and the recheck goes on (the user accepts some bugs to finish fast).
   if [ "$sc" = 1 ] && [ "$(pace_of "$(feature_of "$f")")" = deadline ] && grep -qE "$FIXROUND" "$f"; then
@@ -818,6 +820,19 @@ stale_report(){ local f=$1 fd feat n repo base tip x b others=() earlier
   while IFS= read -r x; do [ "$x" = "$repo" ] || ! b=$(integration_branch "$x" "$feat") || others+=(--other "$x=$b"); done < <(repo_dirs "$fd")
   node "$(dirname "$0")/stale.ts" "$repo" "$base" "$tip" --tests "${2:-$fd/evidence/$n/tests.sh}" --evidence "$fd/evidence/$n" \
     --decisions "$fd/DECISIONS.md" ${others[@]+"${others[@]}"}; }
+# Tests that import a source file the ticket changed run in its recheck whether or not the implementer named them: a
+# ticket changed a route's address and the overview test, which opens that route, stayed red until the final suite
+# (v15-bugs 19 -> 22; stale.ts reads removed text only, not changed behaviour). The vitest repo's recheck gets one more
+# command, `vitest related` over the ticket's changed src files (tests, generated code and locale-free files aside).
+# shortcut: Node repos on vitest only; Go repos rely on stale.ts and the implementer's own package list.
+related_cmd(){ local f=$1 repo base tip earlier fs
+  IFS=$'\t' read -r repo base tip earlier <<< "$(ticket_range "$f")" || true
+  [ -n "${tip:-}" ] && grep -q '"vitest"' "$repo/package.json" 2>/dev/null || return 0
+  fs=$(git -C "$repo" diff --name-only --diff-filter=ACMR "$base...$tip" -- 'src/*' \
+    | grep -vE '\.(test|spec)\.|/(__tests__|generated)/|\.(css|md|json)$' || true)
+  [ -n "$fs" ] || return 0
+  # shellcheck disable=SC2046
+  printf 'pnpm vitest related --run --passWithNoTests %s' "$(printf '%q ' $(printf '%s\n' "$fs" | tr '\n' ' ') | sed 's/ $//')"; }
 cmd_stale(){
   [ -f "${1:-}" ] && [ $# = 1 ] || { echo "usage: grind.sh stale <ticket-file>" >&2; return 1; }
   local out c=0; out=$(stale_report "$1") || c=$?
@@ -2162,6 +2177,12 @@ false red-e2e
     && ok "C a fast-forward onto the base after the feature merged into it: the base's own commits pass" || bad "C base: $out"
 
   rm -rf "$t"
+  # related_cmd: a vitest repo's recheck also runs the tests importing the ticket's changed src files (not tests, not css)
+  local rr="$t/related-repo" rc; mkdir -p "$rr/src/routes" && git -C "$rr" init -q && echo '{"devDependencies":{"vitest":"1"}}' > "$rr/package.json"
+  echo a > "$rr/src/routes/a.tsx"; echo a > "$rr/src/a.css"; git -C "$rr" add -A; git -C "$rr" commit -qm base
+  echo b > "$rr/src/routes/a.tsx"; echo b > "$rr/src/a.css"; echo b > "$rr/src/a.test.ts"; git -C "$rr" commit -qam tip
+  rc=$(ticket_range(){ printf '%s\t%s\t%s\t\n' "$rr" HEAD~1 HEAD; }; related_cmd x)
+  [ "$rc" = "pnpm vitest related --run --passWithNoTests src/routes/a.tsx" ] && ok "related_cmd names the changed src file only" || bad "related_cmd: $rc"
   [ "$fails" = 0 ] && echo "selftest ok" || { echo "selftest: $fails failed"; return 1; }
 }
 

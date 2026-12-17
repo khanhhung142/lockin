@@ -11,9 +11,9 @@
  *   --selftest run the asserts below
  */
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { cpus, homedir, loadavg, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { type Block, escapeRe, pyRepr, runGuard, stamp } from "./overrides.ts";
+import { type Block, escapeRe, pyRepr, reason, record, runGuard, setLog, stamp, valid } from "./overrides.ts";
 
 let LOG = join(homedir(), ".agents", "hooks", "test-guard.log");
 
@@ -267,7 +267,34 @@ function log(kind: string, cmd: string): void {
 	} catch {}
 }
 
+// Other agent sessions share the host: a final gate's full suite started at load 30 to 170 failed with timeouts and 503s
+// that passed alone at load 3 to 13, in three runs (v15-bugs FLAKY.md; retro 2026-11-29 for side-by-side suites).
+// Default limit: twice the CPU count; TEST_GUARD_MAX_LOAD overrides it (the hook's environment).
+const maxLoad = () => Number(process.env.TEST_GUARD_MAX_LOAD) || 2 * cpus().length;
+
+/** "LOADED:<load>:<limit>" for a FULL=1 suite started while the 1-minute load average is over the limit and the command
+ * carries no `ALLOW_LOADED_FULL="<reason>"`, else null. */
+export function loadedFull(cmd: string, load: number = loadavg()[0], limit: number = maxLoad()): string | null {
+	const c = unwrapShellC(dropHeredocs(cmd));
+	if (!FULL.test(c.replace(QUOTED, "''")) || parallelSuites(c) < 1 || load <= limit) return null;
+	const why = reason(c, "ALLOW_LOADED_FULL");
+	if (why !== null && valid(why)) {
+		record(why, cmd);
+		return null;
+	}
+	return `LOADED:${load.toFixed(0)}:${limit}`;
+}
+
 function message(what: string): string {
+	if (what.startsWith("LOADED:")) {
+		const [, load, limit] = what.split(":");
+		return (
+			`test-guard: blocked: the host's load average is ${load} (limit ${limit}), so a full suite started now fails from load ` +
+			"(timeouts, 503s) and passes alone, as three final gates did. Wait for it to fall, then rerun the same command: " +
+			`\`~/.agents/bin/waitfor.sh --load-below ${limit} --timeout 3600\`; \`grind.sh live <feature-dir>\` names who is loading it. ` +
+			'If it cannot wait, prefix `ALLOW_LOADED_FULL="<reason>"` (logged to ~/.agents/hooks/overrides.log) and name each red as load only after its trace says so.'
+		);
+	}
 	if (what === "FULL_GO") return `test-guard: blocked. ${FULL_GO_NOTE}`;
 	if (what.startsWith("PARALLEL:")) return "test-guard: blocked: " + PARALLEL_NOTE(what.split(":")[1]);
 	return `test-guard: blocked ${what}. ${TARGETED_HINT}`;
@@ -275,7 +302,7 @@ function message(what: string): string {
 
 /** The verdict, with a block logged as the hook logs it. */
 function judge(cmd: string): string | null {
-	const what = verdict(cmd);
+	const what = verdict(cmd) ?? loadedFull(cmd);
 	if (what) log("BLOCK", cmd);
 	return what;
 }
@@ -415,6 +442,14 @@ function selftest(): number {
 	]) {
 		if (verdict(ok)) fail(`should allow: ${JSON.stringify(ok)} (got ${verdict(ok)})`);
 	}
+	// a final gate's suite at load 116 (v15-bugs run 1): blocked over the limit, allowed under it or with a reason
+	const gate = "cd srv && FULL=1 GOWORK=off go test -timeout 150m ./...";
+	if (!loadedFull(gate, 116, 16)?.startsWith("LOADED:116:16")) fail("should block a full suite at load 116");
+	if (loadedFull(gate, 3, 16) !== null) fail("should allow a full suite at load 3");
+	if (loadedFull("go test ./internal/x/", 116, 16) !== null) fail("a targeted run is not held for load");
+	setLog("/dev/null");
+	if (loadedFull('ALLOW_LOADED_FULL="gate cannot wait, load is from my own run" ' + gate, 116, 16) !== null) fail("a reasoned override passes");
+	if (loadedFull("ALLOW_LOADED_FULL=1 " + gate, 116, 16) === null) fail("a bare 1 is no reason");
 	console.log(`selftest ok: ${block.length} blocked, ${allow.length} allowed, FULL go test rule ok, ${parallel.length} parallel-suite commands blocked`);
 	return 0;
 }

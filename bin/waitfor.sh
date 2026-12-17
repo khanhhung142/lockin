@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # Wait for a condition instead of a blind `sleep N`: returns as soon as it holds (retro 2026-12-07: an implementer
 # slept 1700 s after its test had already failed).
-# usage: waitfor.sh (--pid <pid> | --log <file> --until <regex> | --port <n>)... [--log <file>] --timeout <s>
+# usage: waitfor.sh (--pid <pid> | --log <file> --until <regex> | --port <n> | --load-below <n>)... [--log <file>] --timeout <s>
 #   --pid <pid>      done when the process has exited
 #   --log <file>     with --until: done when the extended regex matches a line; always: its tail is printed at the end
 #   --port <n>       done when 127.0.0.1:<n> accepts a connection
+#   --load-below <n> done when the host's 1-minute load average is under n (before a FULL=1 suite, test-guard names it)
 #   --timeout <s>    required; exit 124 when nothing held by then
 # Several conditions: done when the first one holds. Polls every 5 s (WAITFOR_INTERVAL overrides, for tests).
 # Exit 0 on the condition, 124 on timeout, 2 on bad usage. Prints what held, the elapsed seconds and the log tail.
 # example: go test ./internal/x/... > /tmp/t.log 2>&1 & ~/.agents/bin/waitfor.sh --pid $! --log /tmp/t.log --timeout 1800
 set -uo pipefail
 
-usage(){ sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage(){ sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 selftest(){
   local me=$0 t out rc port
@@ -35,23 +36,27 @@ selftest(){
   [ $rc = 2 ] || { echo "FAIL missing --timeout: rc=$rc"; return 1; }
   "$me" --log "$t/l" --timeout 5 2>/dev/null; rc=$?
   [ $rc = 2 ] || { echo "FAIL no condition: rc=$rc"; return 1; }
+  "$me" --load-below 1000000 --timeout 5 >/dev/null; rc=$?
+  [ $rc = 0 ] || { echo "FAIL load-below: rc=$rc"; return 1; }
+  "$me" --load-below 0 --timeout 1 >/dev/null; rc=$?
+  [ $rc = 124 ] || { echo "FAIL load-below timeout: rc=$rc"; return 1; }
   rm -rf "$t"; echo "selftest ok: pid, log, port, timeout 124, usage 2"
 }
 
 [ "${1:-}" = --selftest ] && { selftest; exit; }
 
-pid= log= until= port= timeout=
+pid= log= until= port= load= timeout=
 while [ $# -gt 0 ]; do
   [ $# -ge 2 ] || usage
   case $1 in
-    --pid) pid=$2 ;; --log) log=$2 ;; --until) until=$2 ;; --port) port=$2 ;; --timeout) timeout=$2 ;;
+    --pid) pid=$2 ;; --log) log=$2 ;; --until) until=$2 ;; --port) port=$2 ;; --load-below) load=$2 ;; --timeout) timeout=$2 ;;
     *) usage ;;
   esac
   shift 2
 done
 [[ $timeout =~ ^[0-9]+$ ]] || { echo "waitfor: --timeout <seconds> is required" >&2; usage; }
 [ -n "$until" ] && [ -z "$log" ] && { echo "waitfor: --until needs --log" >&2; usage; }
-[ -n "$pid$until$port" ] || { echo "waitfor: give --pid, --log with --until, or --port" >&2; usage; }
+[ -n "$pid$until$port$load" ] || { echo "waitfor: give --pid, --log with --until, --port or --load-below" >&2; usage; }
 
 held(){
   # a zombie (exited, not yet reaped by its parent) still answers kill -0
@@ -60,6 +65,10 @@ held(){
   fi
   if [ -n "$until" ] && [ -f "$log" ] && grep -Eq -- "$until" "$log"; then echo "log $log matched /$until/"; return 0; fi
   if [ -n "$port" ] && (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then echo "port $port answers"; return 0; fi
+  if [ -n "$load" ]; then
+    local now; now=$(node -p 'require("os").loadavg()[0].toFixed(1)')
+    if awk -v a="$now" -v b="$load" 'BEGIN { exit !(a < b) }'; then echo "load $now is under $load"; return 0; fi
+  fi
   return 1
 }
 

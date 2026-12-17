@@ -39,6 +39,10 @@ function worktreeAdds(cmd: string, cwd?: string): Add[] {
 	// shortcut: splits on ; & | and newlines without honouring quotes; a separator inside a quoted arg may misparse.
 	const adds: Add[] = [];
 	let here: string | null = cwd || process.cwd();
+	// `w=.worktrees/$r/x; git -C $r worktree add $w` hid the relative path behind a variable the guard let pass (v15-bugs,
+	// 2026-12-17): `NAME=value` words in the command give the paths after `worktree add` their value.
+	const vars = new Map<string, string>();
+	const expand = (t: string) => t.replace(/\$(?:\{(\w+)\}|(\w+))/g, (m, a, b) => vars.get(a ?? b) ?? m);
 	for (const seg of cmd.split(/[;&|\n]+/)) {
 		let toks: string[];
 		try {
@@ -49,6 +53,11 @@ function worktreeAdds(cmd: string, cwd?: string): Add[] {
 		if (toks[0] === "cd") {
 			const to = toks.length > 1 ? toks[1] : "~";
 			here = here === null || to.includes("$") || to === "-" ? null : normpath(pyJoin(here, expandUser(to)));
+		}
+		for (const t of toks) {
+			const a = /^([A-Za-z_]\w*)=(.*)$/s.exec(t);
+			if (a) vars.set(a[1], expand(a[2]));
+			else if (!["do", "then", "else", "{", "("].includes(t)) break;
 		}
 		toks.forEach((t, i) => {
 			if (t !== "git") return;
@@ -66,7 +75,7 @@ function worktreeAdds(cmd: string, cwd?: string): Add[] {
 			if (toks[j] === "worktree" && toks[j + 1] === "add") {
 				const r = expandUser(repo ?? "");
 				const dir = r.includes("$") || (here === null && !r.startsWith("/")) ? null : normpath(pyJoin(here ?? "/", r));
-				adds.push({ repo, rest: toks.slice(j + 2), dir });
+				adds.push({ repo, rest: toks.slice(j + 2).map(expand), dir });
 			}
 		});
 	}
@@ -230,6 +239,9 @@ function selftest(): number {
 		"cd /home/me/work/shop; git -C api-server worktree add -q -b feature/feature-x .worktrees/api-server/feature-x version/v1.1 && git -C web-frontend worktree add -q -b feature/feature-x .worktrees/web-frontend/feature-x dev",
 		"cd /home/me/work/shop; for r in api-server web-frontend; do git -C $r worktree add -q --detach .worktrees/$r/final-gate feature/price-sheet 2>&1 | tail -1; done",
 		"git -C repo worktree add wt/x",
+		// 2026-12-17 (v15-bugs): the relative path sat in a variable the guard did not look into
+		'cd /w/p && for r in srv web; do for b in dev stage; do w=.worktrees/$r/merge-$b; git -C $r worktree add -q --detach $w origin/$b; done; done',
+		"w=.worktrees/srv/x; git -C srv worktree add $w -b x main",
 		"git -C repo worktree add --reason 'why' -B tmp .worktrees/x origin/dev",
 	];
 	const allow = [
@@ -238,6 +250,8 @@ function selftest(): number {
 		'git -C api-server worktree add -q -b chore/x "$PWD/.worktrees/api-server/x" version/v1.2',
 		"git -C /abs/repo worktree add /abs/project/.worktrees/repo/x",
 		"git -C $r worktree add -q $w chore/lockin-prep",
+		'w=$PWD/.worktrees/srv/x; git -C srv worktree add $w -b x main',
+		"cd /w/p && for r in srv; do w=/w/p/.worktrees/$r/x; git -C $r worktree add -q --detach $w origin/dev; done",
 		"git -C . worktree add -q .worktrees/15-translate -b t15 app-v1", // numbered: blocked by numbered(), below
 		"git worktree add -q .worktrees/34-unlock-polish -b t34 app-v1",
 		"git -C repo worktree remove --force .worktrees/repo/x",
