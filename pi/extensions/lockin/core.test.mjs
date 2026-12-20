@@ -383,6 +383,65 @@ test("stall watchdog: only a tool call or a message moves a child's clock; a sil
 	assert.match(core.stalledText({ agent: "x", cwd: "/c", startedAt: 0 }, "", 20 * min), /x in \/c, has had no tool call and no message for 20m 0s\. It made no tool call yet\./);
 });
 
+test("stall watchdog: the machine asleep is no silence: a gap between two ticks well past the tick is sleep (replay 2026-12-20)", () => {
+	const min = 60_000;
+	const r = { agent: "implementer", cwd: "/w", exitCode: 0, turns: 0, usage: core.emptyUsage(), stderr: "", startedAt: 0 };
+	core.applyEventLine(r, JSON.stringify({ type: "tool_execution_start", toolName: "bash", args: { command: "make bench" } }), 0);
+	const tick = (t) => core.stalled(r, t, 20 * min, min);
+	for (let t = 1; t <= 5; t++) assert.equal(tick(t * min), false);
+	assert.equal(tick(245 * min), false, "4 h asleep, 5 min awake: no stall on wake");
+	for (let t = 246; t < 259; t++) assert.equal(tick(t * min), false, `awake ${t - 239} min`);
+	assert.equal(tick(259 * min), true, "20 min awake: the same child is stalled after all");
+	assert.match(core.stalledText(r, "bg2", 259 * min), /no tool call and no message for 20m 0s awake \(the machine also slept 3h 59m\)\. Its last tool call, 4h 19m ago: `bash: make bench`\./);
+
+	// The incident: the machine sleeps after a tool call; each dark wake (2-6 s every ~16 min) runs a tick, and on some of
+	// them the child's model request fails (a message_end), so each silence spanned 30 min of wall time but seconds awake.
+	const d = { agent: "implementer", cwd: "/w", exitCode: 0, turns: 0, usage: core.emptyUsage(), stderr: "", startedAt: 0 };
+	core.applyEventLine(d, JSON.stringify({ type: "tool_execution_start", toolName: "bash", args: { command: "date; uptime" } }), 0);
+	const reports = [];
+	for (let t = 1; t <= 6; t++) core.stalled(d, t * min, 20 * min, min) && reports.push(t);
+	for (const [wake, error] of [[16, true], [32, false], [48, true], [64, false], [80, false], [96, true], [112, false], [128, true], [144, false]]) {
+		const at = wake * min + 2_000;
+		if (core.stalled(d, at, 20 * min, min)) reports.push(wake); // the timers run first on wake
+		if (error) core.applyEventLine(d, JSON.stringify({ type: "message_end", message: { role: "assistant", content: [], stopReason: "error", errorMessage: "Request timed out." } }), at + 500);
+	}
+	assert.deepEqual(reports, [], "dark wakes add seconds of silence, not the 16 min between them");
+
+	// An event that arrives on wake, just before the tick, leaves the sleep before it out of its silence.
+	const e = { agent: "implementer", cwd: "/w", exitCode: 0, turns: 0, usage: core.emptyUsage(), stderr: "", startedAt: 0 };
+	core.stalled(e, min, 20 * min, min);
+	core.applyEventLine(e, JSON.stringify({ type: "tool_execution_start", toolName: "bash", args: { command: "ls" } }), 100 * min);
+	assert.equal(core.stalled(e, 100 * min + 1_000, 20 * min, min), false);
+	for (let t = 101; t < 120; t++) assert.equal(core.stalled(e, t * min + 1_000, 20 * min, min), false);
+	assert.equal(core.stalled(e, 120 * min + 1_000, 20 * min, min), true, "20 min awake after the call: reported on time");
+});
+
+test("stall watchdog: a call with its own timeout is no stall before that timeout and a minute pass (replay 2026-12-20)", () => {
+	const min = 60_000;
+	const child = (args) => {
+		const r = { agent: "implementer", cwd: "/w", exitCode: 0, turns: 0, usage: core.emptyUsage(), stderr: "", startedAt: 0 };
+		core.applyEventLine(r, JSON.stringify({ type: "tool_execution_start", toolName: "bash", args }), 0);
+		return (t) => core.stalled(r, t * min, 20 * min, min);
+	};
+	const firstReport = (args) => {
+		const tick = child(args);
+		for (let t = 1; t <= 300; t++) if (tick(t)) return t;
+	};
+	assert.equal(firstReport({ command: "E=/x; ~/.agents/bin/waitfor.sh --pid $(cat $E/bench-1.pid) --log $E/bench-1.log --timeout 5400 | tail -15; uptime" }), 91, "waitfor.sh's 90 min, then a minute");
+	assert.equal(firstReport({ command: "~/.agents/bin/waitfor.sh --pid 1 --timeout 5400", timeout: 3000 }), 51, "bash's own timeout caps the command's");
+	assert.equal(firstReport({ command: "sleep 1", timeout: 5500 }), 93);
+	assert.equal(firstReport({ command: "cd srv && GOWORK=off go test -count=1 -timeout 1h30m ./test/harness/ -run TestBench" }), 91, "go's -timeout");
+	assert.equal(firstReport({ command: "caffeinate -i timeout -k 5 45m make bench" }), 46, "timeout(1)'s duration");
+	assert.equal(firstReport({ command: "waitfor.sh --pid 1 --timeout 1800; waitfor.sh --port 8080 --timeout 1800" }), 61, "waits in a row add up");
+	assert.equal(firstReport({ command: "go test -timeout 5m ./x" }), 20, "a timeout under the limit changes nothing");
+	assert.equal(firstReport({ command: "curl -s http://127.0.0.1:9/hang" }), 20, "no timeout: the 20 min");
+
+	const r = { agent: "implementer", cwd: "/w", exitCode: 0, turns: 0, usage: core.emptyUsage(), stderr: "", startedAt: 0 };
+	core.applyEventLine(r, JSON.stringify({ type: "tool_execution_start", toolName: "bash", args: { command: "waitfor.sh --pid 1 --timeout 5400" } }), 0);
+	core.applyEventLine(r, JSON.stringify({ type: "message_end", message: { role: "toolResult", content: [] } }), 10 * min);
+	assert.equal(core.stalled(r, 30 * min, 20 * min), true, "the call ended: its timeout no longer holds the silence after it");
+});
+
 test("stall watchdog: a child waiting on its own foreground subagent lives as long as its grandchildren do (review 1, L3)", () => {
 	const r = { agent: "reviewer", cwd: "/w", exitCode: 0, turns: 0, usage: core.emptyUsage(), stderr: "", startedAt: 0 };
 	const min = 60_000;

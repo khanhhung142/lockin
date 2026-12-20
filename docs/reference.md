@@ -30,7 +30,8 @@ pi gets what Claude Code has natively from four extensions under `pi/extensions/
 - The `subagent` tool: single, parallel or chain, with a model per agent.
   `background: true` returns at once, and each child's answer arrives later as its own message that starts a turn.
   At most 4 background children run at once; they survive a `/reload`, while another session close stops them and records which tasks were cut.
-  A child with no tool call and no message for 20 min posts a stalled message naming its last tool call, secrets masked, and pings Telegram.
+  A child with no tool call and no message for 20 min awake (the machine asleep does not count; a running call with its own timeout gets that timeout and a minute) pings Telegram and posts a stalled message naming its last tool call, secrets masked.
+  While the parent's run goes on, that message waits, one per child, and goes when the run ends only if the child is still silent, its text from the newest events.
   Subagent sessions are saved under `~/.pi/agent/sessions/subagents/<parent id>/`.
 - Sticky `/lockin`, which inlines the lockin skill, the playbook rules and the docs check on activation, so turning it on costs one model call.
   A tool call from a message whose status line names a genre playbook that `genre.sh show` never loaded is blocked until it is loaded, and a final reply with the same miss is sent back once.

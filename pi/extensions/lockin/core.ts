@@ -539,6 +539,7 @@ export function applyEventLine(result, line, now = Date.now()) {
 		result.activity = describeTool(event.toolName, event.args);
 		result.lastTool = describeTool(event.toolName, event.args, 400); // long enough to show the call it waits on past a cd and a source
 		result.lastEventAt = result.lastToolAt = now;
+		result.callTimeoutMs = callTimeout(event.toolName, event.args);
 		return true;
 	}
 	if (event?.type === "tool_execution_update" && event.toolName === "subagent") {
@@ -632,18 +633,64 @@ export const BACKGROUND_CUT = "lockin-subagent-cut";
 export const STALLED = "lockin-subagent-stalled";
 export const STALL_MS = 20 * 60_000;
 
-/** True once per silence: a running child with no tool call and no message for `ms`. */
-export function stalled(result, now, ms) {
+/**
+ * True once per silence: a running child with no tool call and no message for `ms` of time awake, called every `tick` ms.
+ * A gap between two calls well past the tick is the machine asleep (a child frozen with it is no stall; replay 2026-12-20:
+ * a 4 h sleep read as silence, each dark wake reporting the child again), and of the gap at most one tick was awake.
+ */
+export function stalled(result, now, ms, tick = ms) {
 	const since = result.lastEventAt ?? result.startedAt ?? now;
-	if (result.endedAt != null || now - since < ms || result.stallReportedFor === since) return false;
+	if (result.sleptSince !== since) Object.assign(result, { sleptSince: since, slept: 0 });
+	const gap = now - (result.tickAt ?? now);
+	result.tickAt = now;
+	// an event inside the gap came on wake, after the sleep: only the gap's part after the event counts
+	if (gap > 2 * tick) result.slept += Math.max(0, Math.min(gap - tick, now - since - tick));
+	if (result.endedAt != null || silentMs(result, now) < stallLimit(result, ms) || result.stallReportedFor === since) return false;
 	result.stallReportedFor = since;
 	return true;
 }
 
+/** The child's silence in time awake: since its last tool call or message, less the sleep the watchdog saw since. */
+function silentMs(result, now) {
+	const since = result.lastEventAt ?? result.startedAt ?? now;
+	return now - since - (result.sleptSince === since ? result.slept : 0);
+}
+
+/** `ms`, or a running call's own limit and a minute when that is longer: a wait with a timeout is no stall before it. */
+function stallLimit(result, ms) {
+	const running = result.callTimeoutMs != null && result.lastEventAt === result.lastToolAt;
+	return running ? Math.max(ms, result.callTimeoutMs + 60_000) : ms;
+}
+
+/** True while the silence a stall was reported for goes on: no event since, the child still running. */
+export function stallOpen(result) {
+	return result.endedAt == null && result.stallReportedFor === (result.lastEventAt ?? result.startedAt);
+}
+
+const DURATION = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+
+/**
+ * The longest a tool call runs by its own limits, in ms, or undefined: the sum of the timeouts its command sets
+ * (`waitfor.sh --timeout <s>`, `timeout <n>[smhd] <cmd>`, go's `-timeout 1h30m`), capped by bash's own `timeout` (s).
+ */
+export function callTimeout(name, args) {
+	const own = name === "bash" && Number(args?.timeout) > 0 ? Number(args.timeout) * 1_000 : undefined;
+	const command = typeof args?.command === "string" && name === "bash" ? args.command : "";
+	let sum = 0;
+	for (const m of command.matchAll(/waitfor(?:\.sh)?\b[^;&|\n]*?\s--timeout[ =](\d+)/g)) sum += Number(m[1]) * 1_000;
+	for (const m of command.matchAll(/(?:^|[\s;&|(])g?timeout\s+(?:-[ks]\s+\S+\s+|--?[a-z][\w=-]*\s+)*(\d+(?:\.\d+)?)([smhd]?)\s/g)) sum += Number(m[1]) * DURATION[m[2] || "s"];
+	for (const m of command.matchAll(/\s-(?:test\.)?timeout[ =]((?:\d+(?:\.\d+)?[hms])+)(?=[\s;&|)]|$)/g)) {
+		for (const [, n, unit] of m[1].matchAll(/(\d+(?:\.\d+)?)([hms])/g)) sum += Number(n) * DURATION[unit];
+	}
+	if (!sum) return own;
+	return own ? Math.min(own, sum) : sum;
+}
+
 export function stalledText(result, handle, now) {
-	const silent = formatDuration(now - (result.lastEventAt ?? result.startedAt ?? now));
+	const since = result.lastEventAt ?? result.startedAt ?? now;
+	const slept = result.sleptSince === since && result.slept >= 60_000 ? ` awake (the machine also slept ${formatDuration(result.slept)})` : "";
 	const last = result.lastTool ? `Its last tool call, ${formatDuration(now - result.lastToolAt)} ago: \`${result.lastTool}\`.` : "It made no tool call yet.";
-	return `Subagent ${handle ? `${handle}, ` : ""}${result.agent} in ${result.cwd}, has had no tool call and no message for ${silent}. ${last} It may wait on a process with no timeout: check it (\`grind.sh live\`), then stop or resume what it waits on.`;
+	return `Subagent ${handle ? `${handle}, ` : ""}${result.agent} in ${result.cwd}, has had no tool call and no message for ${formatDuration(silentMs(result, now))}${slept}. ${last} It may wait on a process with no timeout: check it (\`grind.sh live\`), then stop or resume what it waits on.`;
 }
 
 /** The message a background child's final answer arrives as; `index` of `total` tasks in its call. */
