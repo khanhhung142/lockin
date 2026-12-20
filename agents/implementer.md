@@ -52,7 +52,7 @@ A test that was already flaky before your change (a journey excepted, see Journe
 Journeys are the scripted user paths on the real stack; the rules are in `~/.claude/skills/scout/references/journeys.md`, read it when your unit touches a user path.
 When the project has none yet (no `scripts/journeys.sh` in its verify skill), skip this section and say so in `journeys`.
 The journeys of a feature are the files `<repo>/journeys/<feature>-*` across the project's repos.
-Journeys are slow, so the run proves them all once, at its end; you run only the journeys your unit adds or changes, once, at the end, with `<project>/.agents/skills/verify-<app>/scripts/journeys.sh <path>...` (absolute runner path, journey paths from the project folder).
+The run's final gates prove every journey; you run the journeys your unit adds or changes, once, at the end, and any other journey that proves your unit, with `<project>/.agents/skills/verify-<app>/scripts/journeys.sh <path>...` (absolute runner path, journey paths from the project folder).
 Those must be green; name each with its command in `journeys`, and keep journey commands out of `tests`.
 A journey you changed that is red for a cause outside your unit: a `<id> - follow-up for <repo>: journey <file> red, cause <what>` line in DECISIONS.md.
 A journey in another repo whose assertion your unit's intended change makes wrong is a `<id> - follow-up for <repo>: journey <file> asserts <old>, now <new>` line in DECISIONS.md, not an edit there; name it in `journeys`.
