@@ -20,7 +20,7 @@
 #   grind.sh tick     <ticket-file> --from-evidence  tick each row "<n>\t<proof>" of evidence/<NN>/acceptance.tsv (the
 #                                            implementer writes it); a box already ticked keeps its proof
 #   grind.sh recheck  [--fresh] <ticket-file> <dir> [<cmd>...]  rerun the implementer's commands in <dir> (the integration
-#                                            worktree, after the merge); appends to evidence/<NN>/recheck.log, ends "recheck: pass|fail";
+#                                            worktree, after the merge; any other dir refuses); appends to evidence/<NN>/recheck.log, ends "recheck: pass|fail";
 #                                            with no <cmd>, the lines of evidence/<NN>/tests.sh (blank and # lines skipped);
 #                                            skips journeys.sh commands (journeys run once, at the final gates' last step);
 #                                            a red command's Playwright traces are copied to evidence/<NN>/red-<n>/ before
@@ -57,8 +57,8 @@
 #                                            and live show; night lasts until 08:00 local time, then reads as ask;
 #                                            set in-progress, merge and recheck on a 2nd or later "## Fix round": night runs
 #                                            it (marking the round "Pace: night"), deadline refuses, ask wants an answered Q:
-#                                            cited in the round; under deadline, recheck files a stale test of a ticket past
-#                                            its first round in POLISH.md and goes on
+#                                            cited in the round; under deadline, recheck never refuses for the pace and
+#                                            files a stale test of a ticket in a fix round in POLISH.md
 #   grind.sh plan     <feature-dir> <NN>...  add tickets of a batch the user approved mid-run (a second /to-tickets) to the
 #                                            run's planned tickets (RUN), so they start without an **Origin:** line; refuses
 #                                            a needs-triage ticket
@@ -388,7 +388,7 @@ pace_shown(){ local p u; p=$(pace_of "$1"); [ "$p" = night ] || { echo "$p"; ret
   u=$(cut -f3 "$(pace_file "$1")"); echo "night until $(date -r "$u" '+%Y-%m-%d %H:%M' 2>/dev/null || date -d "@$u" '+%Y-%m-%d %H:%M')"; }
 pace_says(){ case $1 in
   night) echo "a fix round past the first starts without asking, until 08:00" ;;
-  deadline) echo "no fix round past the first: its finding goes to POLISH.md or a needs-triage ticket; a stale test of a ticket past its first round goes to POLISH.md by itself" ;;
+  deadline) echo "no fix round past the first: its finding goes to POLISH.md or a needs-triage ticket; a stale test of a ticket in a fix round goes to POLISH.md by itself, and recheck never refuses for the pace" ;;
   *) echo "a fix round past the first starts only with the user's answer, its Q: cited in the round" ;; esac; }
 # the next 08:00 local time, as an epoch second
 next_morning(){ local t; t=$(date -j -v8H -v0M -v0S +%s 2>/dev/null || date -d 'today 08:00' +%s)
@@ -686,7 +686,7 @@ cmd_tick(){
 recheck_bg(){
   local log=${1:-} dir=${2:-} t self; shift 2 2>/dev/null || shift $#
   [ -n "$log" ] && [ -d "$dir" ] && [ $# -ge 1 ] || { echo "usage: grind.sh recheck --bg <log> <dir> <ticket-file>..." >&2; return 1; }
-  for t in "$@"; do [ -f "$t" ] || { echo "no ticket file $t" >&2; return 1; }; done
+  for t in "$@"; do [ -f "$t" ] || { echo "no ticket file $t" >&2; return 1; }; integration_dir_refusal "$t" "$dir" || return 1; done
   self="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; mkdir -p "$(dirname "$log")"
   nohup bash -c 'self=$1 dir=$2; shift 2; pass=0 failed=""
     for t in "$@"; do echo "== recheck $t"
@@ -704,11 +704,22 @@ TESTS_RULES='tests.sh rules (evidence/<NN>/tests.sh; grind.sh recheck runs each 
 - no path into a ticket worktree (.worktrees/<repo>/<feature>-<NN>-...): it is gone or stale by recheck time
 - journeys.sh lines are skipped by recheck (journeys run once, at the final gates): prove a journey in evidence/<NN>/ instead (its command and log)'
 
+# recheck --bg given the feature dir ran every pnpm command in .scratch and reported 7 false reds (a 45-ticket run), and a
+# repo name pointing at the user's checkout reran the base branch: <dir> is the top of a git worktree and, once the
+# ticket's repo has its integration branch, the one holding it. Refuses on stderr, naming that worktree.
+integration_dir_refusal(){ local f=$1 dir=$2 wd repo br want
+  wd=$(cd "$dir" && pwd -P); repo=$(ticket_repo "$f")
+  br=$(integration_branch "$repo" "$(basename "$(cd "$(feature_of "$f")" && pwd -P)")" 2>/dev/null) && want=$(integration_worktree "$repo" "$br") || want=""
+  [ -z "$want" ] || want=$(cd "$want" && pwd -P)
+  if [ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" != "$wd" ]; then
+    echo "recheck refused: $dir is not the top of a git worktree; give the integration worktree${want:+ $want}" >&2; return 1; fi
+  [ -z "$want" ] || [ "$want" = "$wd" ] || { echo "recheck refused: $dir is not on $br; give the integration worktree $want" >&2; return 1; }; }
 cmd_recheck(){
   [ "${1:-}" != --bg ] || { shift; recheck_bg "$@"; return; }
   local fresh=0; [ "${1:-}" = --fresh ] && { fresh=1; shift; }
   local f=${1:-} dir=${2:-}; shift 2 2>/dev/null || true
   [ -f "$f" ] && [ -d "$dir" ] || { echo "usage: grind.sh recheck [--fresh] <ticket-file> <dir> [<cmd>...]" >&2; return 1; }
+  integration_dir_refusal "$f" "$dir" || return 1
   local ev l; ev="$(feature_of "$f")/evidence/$(num_of "$f")"
   if [ $# = 0 ]; then
     [ -f "$ev/tests.sh" ] || { echo "no commands given and no $ev/tests.sh (the implementer writes its tests field there)" >&2; echo "$TESTS_RULES" >&2; return 1; }
@@ -724,18 +735,20 @@ cmd_recheck(){
     if echo "$c" | grep -qE '\.worktrees/[^/[:space:]]+/[^/[:space:]]*-[0-9]{2,}-'; then
       echo "recheck: refused, a command names a ticket worktree; write it relative to the repo root, recheck runs it in $dir: $c" >&2; echo "$TESTS_RULES" >&2; return 1; fi
   done
-  fixround_refusal "$f" "recheck refused" || return 1
+  # Under deadline no round past the first starts (set in-progress and merge refuse it), so a recheck reruns only what
+  # merged; refusing it too left a ticket with a stale hit and no green recheck to close on (a 45-ticket run).
+  [ "$(pace_of "$(feature_of "$f")")" = deadline ] || fixround_refusal "$f" "recheck refused" || return 1
   plain_refusal "recheck refused" "$(feature_of "$f")" "$(ticket_repo "$f")" || return 1
   # Tests still asserting text the ticket removed run in its set, or the full suite finds them red at the end.
   local cf sr sc=0; cf=$(mktemp); printf '%s\n' "$@" > "$cf"; sr=$(stale_report "$f" "$cf" 2>&1) || sc=$?; rm -f "$cf"
   # the tests that import what the ticket changed run too (related_cmd); a file name holding a space is not expected under src/
   local rc; rc=$(related_cmd "$f") && [ -z "$rc" ] || set -- "$@" "$rc"
-  # Under the deadline pace a ticket past its first fix round gets no other: its stale tests become known bugs in
+  # Under the deadline pace a ticket in a fix round gets no other: its stale tests become known bugs in
   # POLISH.md and the recheck goes on (the user accepts some bugs to finish fast).
   if [ "$sc" = 1 ] && [ "$(pace_of "$(feature_of "$f")")" = deadline ] && grep -qE "$FIXROUND" "$f"; then
     local pl; pl=$(printf '%s\n' "$sr" | grep -- ' - MISSING' | sed 's/^ *//' \
       | node "$(dirname "$0")/findings.ts" polish "$(feature_of "$f")" "$(num_of "$f")") || return 1
-    echo "recheck: deadline pace, ticket $(num_of "$f") is past its first fix round; stale tests not in its set filed as known bugs: $pl" >&2; sc=0; fi
+    echo "recheck: deadline pace, ticket $(num_of "$f") is in a fix round; stale tests not in its set filed as known bugs: $pl" >&2; sc=0; fi
   if [ "$sc" != 0 ]; then
     echo "recheck: refused, a test still asserting text this ticket removed is not in its targeted set (grind.sh stale $f):" >&2; echo "$sr" >&2
     echo "Send it back as a fix round: the implementer runs each such test (updating a stale one to the new text) and writes it into tests.sh; a journey is proven in evidence/<NN>/, another repo's test gets a DECISIONS.md follow-up line." >&2
@@ -2069,9 +2082,9 @@ false red-e2e
   out=$("$self" set "$tk" in-progress 2>&1) && ok "P a round that started under night keeps going under the morning's ask" || bad "P marked round: $out"
   # the gate sits where every fix round passes: a red recheck's round relaunches an in-progress ticket with no set call
   printf '\n## Fix round 3\n\n- [ ] c\n' >> "$tk"
-  out=$("$self" recheck "$tk" "$t" true 2>&1) && bad "P recheck of a third round without the user's go must refuse" \
+  out=$("$self" recheck "$tk" "$p" true 2>&1) && bad "P recheck of a third round without the user's go must refuse" \
     || { has "recheck refused, fix round 3 needs the user's go" && ok "P pace ask: recheck refuses a later fix round citing no answer" || bad "P recheck gate: $out"; }
-  printf '\nAsked for by the user (Q:feat#1).\n' >> "$tk"; out=$("$self" recheck "$tk" "$t" true 2>&1) && ok "P the answer cited, recheck runs the round" || bad "P recheck cited: $out"
+  printf '\nAsked for by the user (Q:feat#1).\n' >> "$tk"; out=$("$self" recheck "$tk" "$p" true 2>&1) && ok "P the answer cited, recheck runs the round" || bad "P recheck cited: $out"
   out=$("$self" pace "$fd" fast 2>&1) && bad "P an unknown pace must fail" || { has "usage: grind.sh pace" && ok "P an unknown pace prints the usage" || bad "P unknown: $out"; }
 
   # G. an answer naming a prerequisite has its ticket before any final gate (one waited for the MR step: 3 h of conflicts)
@@ -2091,6 +2104,14 @@ false red-e2e
   out=$("$self" stale "$tk" 2>&1) && bad "S stale must fail on an uncovered test before the merge" \
     || { has 'e2e/a.spec.ts:1 asserts "Agents and their keys" - MISSING' && ok "S stale names a test asserting text the ticket's branch removed, not in tests.sh" || bad "S stale: $out"; }
   "$self" merge "$tk" >/dev/null 2>&1
+  # recheck --bg given the feature dir ran every command in .scratch (7 false reds); a repo name pointing at the user's
+  # own checkout ran them on the base branch
+  out=$("$self" recheck "$tk" "$fd" 2>&1) && bad "I recheck in the feature dir must refuse" \
+    || { has "recheck refused: $fd is not the top of a git worktree" && has "$iw" && [ ! -e "$fd/evidence/08/recheck.log" ] \
+      && ok "I recheck refuses a dir that is no git worktree (the feature dir), naming the integration worktree" || bad "I feature dir: $out"; }
+  out=$("$self" recheck "$tk" "$p" 2>&1) && bad "I recheck in a checkout off the integration branch must refuse" \
+    || { has "recheck refused: $p is not on feature/feat" && has "$iw" && [ ! -e "$fd/evidence/08/recheck.log" ] \
+      && ok "I recheck refuses a worktree off the integration branch (the user's checkout), naming the integration worktree" || bad "I checkout: $out"; }
   out=$("$self" recheck "$tk" "$iw" 2>&1) && bad "S recheck must refuse a set missing the stale test" \
     || { has "recheck: refused, a test still asserting text this ticket removed" && has "e2e/a.spec.ts" && [ ! -e "$fd/evidence/08/recheck.log" ] \
       && ok "S recheck after the merge refuses, naming the test, and runs nothing" || bad "S recheck: $out"; }
@@ -2105,6 +2126,11 @@ false red-e2e
   out=$("$self" recheck "$tk" "$iw" 2>&1) && has "recheck: pass" && has "filed as known bugs: POLISH 1" \
     && grep -q '^1\. Ticket 08\. Stale test e2e/a.spec.ts:1 asserts "Agents and their keys"' "$fd/POLISH.md" \
     && ok "S deadline pace: recheck files a stale test of a ticket past its first round in POLISH.md and runs" || bad "S deadline: $out"
+  # a stale refusal under ask, a second round written to add the test, then the user set deadline: recheck refused
+  # the round (deadline) and the stale hit (ask), so no green recheck could close the ticket (a 45-ticket run)
+  printf '\n## Fix round 2\n\n- [ ] add the stale test\n' >> "$tk"
+  out=$("$self" recheck "$tk" "$iw" 2>&1) && has "recheck: pass" && has "filed as known bugs: POLISH 1" \
+    && ok "S deadline pace: recheck of a ticket whose second round never started files the stale test and runs" || bad "S deadline round 2: $out"
 
   # X. a red run's Playwright traces are kept before the rerun empties test-results/ (a 12-ticket round wrote one red off
   # as host load and lost the trace, another "load" red was a race); a red then green at one commit is a flake FLAKY.md

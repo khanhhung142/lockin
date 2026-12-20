@@ -102,7 +102,7 @@ export function addPolish(dir: string, items: { ticket: string; title: string; m
 	return added;
 }
 
-// Stale tests a ticket past its first fix round leaves under the deadline pace (grind.sh recheck), one per stdin line
+// Stale tests a ticket in a fix round leaves under the deadline pace (grind.sh recheck), one per stdin line
 // as stale.ts prints it ("<path>:<line> asserts \"<text>\" - MISSING ..."), filed as known bugs; prints "POLISH <n>, ..."
 // with each item's number, the ones already filed included.
 export function polishStale(dir: string, nn: string, lines: string[]): string {
