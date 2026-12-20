@@ -35,7 +35,10 @@
 #                                            before writing the dir's first line); an existing dir only with no ticket
 #                                            and records that pass the link check
 #   grind.sh reviewed <feature-dir> "<## Wave heading>"|<n> <report|"skip: why">  record a wave's review on the ledger
-#                                            outside the feature dir; set done refuses while a wave before the newest has none
+#                                            outside the feature dir; set done refuses while a wave before the newest has none;
+#                                            "skip: tier standard" refuses on a critical run
+#   grind.sh tier     <feature-dir>          "standard" or "critical" and why: the run's diff touches a glob of
+#                                            <project>/.agents/critical-paths or adds a screen; read-only
 #   grind.sh wave     <feature-dir> <NN>...  append "## Wave <n>" to WAVES.md with its ticket list and four items as TODO,
 #                                            add each ticket's worktree <feature>-<NN>-<slug> (slug from its file name) off its
 #                                            repo's integration branch, create evidence/<NN>/, set each in-progress, print the
@@ -892,6 +895,38 @@ recheck_reds(){ [ -f "$1" ] || return 0
     /^# recheck /{n++; cur = ""} /^\$ /{cur = substr($0, 3); ran[n SUBSEP cur] = 1} /^exit=/ && cur != "" { if ($0 != "exit=0") red[n SUBSEP cur] = 1; cur = "" }
     END { for (k in red) { split(k, a, SUBSEP); if (a[1] == n) print a[2] } for (c in red0) if (!((n SUBSEP c) in ran)) print c }' "$1" | sort -u; }
 
+# The risk tier sizes the run's checking (Q:replay-20261220#2): wave reviews of critical flows found 37 bugs (unarchived
+# drops, wrong money figures, secrets in logs), those of small features 6 bugs and 27 polish, at the same 20-60 min a
+# wave. One line per reason the run is critical, nothing when it is standard: its diff (each integration branch from
+# its recorded base, `sync`'s, else from the run's start tip) touches a glob of <project>/.agents/critical-paths, or
+# adds a file under a new-screen glob (NEW_SCREENS, plus its `new <glob>` lines), tests aside. A repo with nothing to
+# diff from, or a project without the file, counts as critical. Paths are <repo>/<path> in a multi-repo project, <path> in a single-repo one.
+CRITICAL_PATHS=.agents/critical-paths
+NEW_SCREENS='*/routes/* */pages/* */screens/*'
+base_of(){ awk -F'\t' -v r="$2" '$1 == r {b = $2} END {if (b != "") print b}' "$(ledger_dir "$1")/BASE" 2>/dev/null; }
+tier_reasons(){ local fd feat proj l g r br b from pre st path globs=() news=()
+  fd=$(cd "$1" && pwd -P); feat=$(basename "$fd"); proj=$(home_of "$fd")
+  read -r -a news <<< "$NEW_SCREENS"
+  # a project that never listed its critical paths keeps every check, as before the tier
+  [ -f "$proj/$CRITICAL_PATHS" ] || { echo "no $proj/$CRITICAL_PATHS (one glob per line; warmup writes it): every run is critical"; return 0; }
+  while IFS= read -r l || [ -n "$l" ]; do l=$(sed -E 's/#.*//; s/^[[:space:]]+//; s/[[:space:]]+$//' <<< "$l")
+    case $l in '') ;; 'new '*) news+=("${l#new }") ;; *) globs+=("$l") ;; esac
+  done < <(cat "$proj/$CRITICAL_PATHS" 2>/dev/null)
+  while IFS= read -r r; do br=$(integration_branch "$r" "$feat" 2>/dev/null) || continue
+    from=""; b=$(base_of "$fd" "$r"); [ -z "$b" ] || from=$(git -C "$r" merge-base "refs/remotes/origin/$b" "refs/heads/$br" 2>/dev/null) || from=""
+    [ -n "$from" ] || from=$(run_tip "$fd" "$r") || { echo "$(basename "$r"): nothing to diff from (no base recorded by grind.sh sync, no run start)"; continue; }
+    pre=""; [ "$r" = "$proj" ] || pre="$(basename "$r")/"
+    git -C "$r" diff --no-renames --name-status "$from" "refs/heads/$br" | while IFS=$'\t' read -r st path; do path=$pre$path
+      for g in ${globs[@]+"${globs[@]}"}; do [[ $path == $g ]] && { echo "$path matches $g"; break; }; done
+      [ "$st" = A ] && ! [[ $path =~ \.(test|spec)\.|_test\.go$|/__tests__/ ]] || continue
+      for g in "${news[@]}"; do [[ $path == $g ]] && { echo "$path is a new screen or route ($g)"; break; }; done
+    done
+  done < <(repo_dirs "$fd")
+  return 0; }
+cmd_tier(){ [ -d "${1:-}" ] && [ $# = 1 ] || { echo "usage: grind.sh tier <feature-dir>" >&2; return 1; }
+  local out; out=$(tier_reasons "$1")
+  if [ -z "$out" ]; then echo standard; else echo critical; printf '%s\n' "$out" | head -20 | sed 's/^/  /'; fi; }
+
 cmd_reviewed(){
   local fd=${1:-} h=${2:-} r=${3:-} l
   [ -f "$fd/WAVES.md" ] && [ -n "$h" ] && [ -n "$r" ] || { echo 'usage: grind.sh reviewed <feature-dir> "<## Wave heading>" <report path | "skip: <reason>">' >&2; return 1; }
@@ -902,6 +937,8 @@ cmd_reviewed(){
     h=$m; fi
   grep -qxF -- "$h" "$fd/WAVES.md" || { echo "no heading '$h' in $fd/WAVES.md (copy it whole, '## Wave ...' included, or give its number)" >&2; return 1; }
   case "$r" in "skip: "?*) ;; *) [ -s "$r" ] || { echo "no report at $r" >&2; return 1; } ;; esac
+  if [[ $r == "skip: tier standard"* ]]; then l=$(tier_reasons "$fd")
+    [ -z "$l" ] || { echo "reviewed refused: this run is tier critical (${l%%$'\n'*}): review the wave (references/wave-review.md)" >&2; return 1; }; fi
   l=$(ledger_of "$fd"); mkdir -p "$(dirname "$l")"
   printf '%s\t%s\t%s\n' "$h" "$r" "$(date '+%Y-%m-%dT%H:%M')" >> "$l"; echo "recorded: $h"
 }
@@ -2198,6 +2235,26 @@ false red-e2e
     || { has "finish refused: DEPLOY.md lacks api's tip" && has "REVIEW-round2.html lacks api's tip" && ok "N finish refuses DEPLOY.md and the review page once a tip moved after them" || bad "N finish: $out"; }
   "$self" tips "$fd" | tee "$fd/DEPLOY.md" > "$fd/REVIEW-round2.html"; out=$("$self" finish "$fd" 2>&1) && ok "N finish passes once both hold the current tips" || bad "N finish ok: $out"
 
+  # TR. the risk tier sizes the checking (Q:replay-20261220#2): wave reviews, spar and the multi-seat final review only
+  # for a run touching a critical path or adding a screen; small features spent a week on them for 6 bugs
+  p=$t/tier; git init -q -b main "$p"; git -C "$p" commit -q --allow-empty -m init; printf '.scratch/\n.worktrees/\n.agents/\n' > "$p/.git/info/exclude"
+  iw=$p/.worktrees/int; git -C "$p" worktree add -q -b feature/feat "$iw" main; fd=$p/.scratch/feat; tk=$(ticket "$fd" 01)
+  "$self" set "$tk" in-progress >/dev/null 2>&1; printf '# Waves\n\n## Wave 1\n\n## Wave 2\n' > "$fd/WAVES.md"
+  mkdir -p "$iw/src/billing" "$iw/src/routes"; echo a > "$iw/src/billing/fee.ts"; git -C "$iw" add -A; git -C "$iw" commit -qm fee
+  out=$("$self" tier "$fd" 2>&1); [ "$(head -1 <<< "$out")" = critical ] && has "no $p/.agents/critical-paths" \
+    && ok "TR tier: a project without .agents/critical-paths keeps every check (critical)" || bad "TR no file: $out"
+  mkdir -p "$p/.agents"; printf '# nothing critical here\n' > "$p/.agents/critical-paths"
+  out=$("$self" tier "$fd" 2>&1); [ "$out" = standard ] && out=$("$self" reviewed "$fd" 1 "skip: tier standard" 2>&1) \
+    && ok "TR tier: no critical path listed, no new screen: standard, and reviewed records skip: tier standard" || bad "TR standard: $out"
+  printf '# money\nsrc/billing/*   # the fee rule\n\n' > "$p/.agents/critical-paths"
+  out=$("$self" tier "$fd" 2>&1); [ "$(head -1 <<< "$out")" = critical ] && has "src/billing/fee.ts matches src/billing/*" \
+    && ok "TR tier: a diff touching a glob of .agents/critical-paths is critical, naming the path and the glob" || bad "TR critical path: $out"
+  out=$("$self" reviewed "$fd" 2 "skip: tier standard" 2>&1) && bad "TR a critical run must not skip its review as standard" \
+    || { has "reviewed refused: this run is tier critical" && ! grep -q '^## Wave 2' "$(ledger_of "$fd")" && ok "TR reviewed refuses skip: tier standard on a critical run" || bad "TR reviewed: $out"; }
+  printf 'src/other/*\n' > "$p/.agents/critical-paths"; echo s > "$iw/src/routes/agents.tsx"; echo t > "$iw/src/routes/agents.test.tsx"; git -C "$iw" add -A; git -C "$iw" commit -qm screen
+  out=$("$self" tier "$fd" 2>&1); [ "$(head -1 <<< "$out")" = critical ] && has "src/routes/agents.tsx is a new screen or route" && ! has "agents.test.tsx" \
+    && ok "TR tier: a new screen (an added file under routes/, tests aside) is critical" || bad "TR new screen: $out"
+
   # C. only grind.sh merge writes an integration branch: a test fix the orchestrator committed there itself (a 12-ticket
   # round) stops merge, recheck, gate and finish, naming it; merges, .scratch/ records and the base's commits a
   # fast-forward brings in once the feature merged into its base do not
@@ -2247,11 +2304,11 @@ cmd_findings(){
 # shortcut: --all <project> merges nothing, its feature dirs merge with their next state command.
 cmd_metrics(){ local a; for a in "$@"; do [ ! -d "$a" ] || ! is_feature "$a" || ledger_dir "$a" >/dev/null; done
   node "$(dirname "$0")/metrics.ts" "$@"; }
-usage(){ echo "usage: grind.sh {selftest|status <dir>|reread <dir>|metrics <dir>...|metrics --all <project>|live <dir>|finish <dir> [branch]|frontier <dir>|init <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|recheck --bg <log> <dir> <ticket-file>...|evidence <dir> <dest> <file>...|findings <dir> <report>|gate <dir> [<gate> <artifact|skip: why>]|repos <dir>|check <dir>|wave <dir> <NN>...|merge <ticket-file>|tips <dir>|ask <dir> <n>...|pace <dir> <pace>|plan <dir> <NN>...|stale <ticket-file>}"; }
+usage(){ echo "usage: grind.sh {selftest|status <dir>|reread <dir>|metrics <dir>...|metrics --all <project>|live <dir>|finish <dir> [branch]|frontier <dir>|init <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|recheck --bg <log> <dir> <ticket-file>...|evidence <dir> <dest> <file>...|findings <dir> <report>|gate <dir> [<gate> <artifact|skip: why>]|repos <dir>|check <dir>|wave <dir> <NN>...|merge <ticket-file>|tips <dir>|ask <dir> <n>...|pace <dir> <pace>|plan <dir> <NN>...|stale <ticket-file>|tier <dir>}"; }
 
 # Read-only commands run as they are; any other cmd_<name> is a state command and goes through `logged`, so a command
 # added later is logged unless someone puts it here (the selftest checks the usage line against both).
-READ_ONLY=(selftest status frontier metrics repos check live tips stale)
+READ_ONLY=(selftest status frontier metrics repos check live tips stale tier)
 c=${1:-}; [ $# = 0 ] || shift
 if [[ " ${READ_ONLY[*]} " == *" $c "* ]] || { [ "$c" = gate ] && [ $# -le 1 ]; }; then  # gate <dir> alone only prints
   case $c in status) for a in "$@"; do [ "$a" = --json ] || pack_notice "$a"; done ;; frontier) pack_notice "${1:-}" refuse || exit 1 ;; esac
