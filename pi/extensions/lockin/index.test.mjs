@@ -537,6 +537,51 @@ test("stall watchdog: a child silent past the limit posts one stalled message na
 	}
 });
 
+test("stall watchdog: while the parent's run goes on, a stall waits, one per child, and reaches the session only if it still holds, from the newest events (replay 2026-12-20)", async () => {
+	const h = harness();
+	const repo = setupProject();
+	const original = childProcess.spawn;
+	const pings = [];
+	childProcess.spawn = (cmd, args, opts) => {
+		if (!String(args?.[0]).endsWith("notify.ts")) return original(cmd, args, opts);
+		pings.push(args);
+		return { on() {}, unref() {}, stdin: { end() {} } };
+	};
+	syncBuiltinESMExports();
+	let idle = false; // the parent's run is busy, as one stuck on its own model request across a sleep was
+	const ctx = () => h.ctx({ cwd: repo, isIdle: () => idle });
+	const stalls = () => h.messages.filter((m) => m.message.customType === "lockin-subagent-stalled");
+	const settle = () => {
+		idle = true;
+		h.handlers.agent_settled({ aborted: false }, ctx());
+	};
+	h.handlers.session_start({ reason: "startup" }, ctx());
+	try {
+		await withFakePi(async () => {
+			await withEnv("LOCKIN_STALL_MS", "800", () => h.tools.subagent.execute("t", { task: "TWICE", background: true }, undefined, () => {}, ctx()));
+			const child = [...globalThis[Symbol.for("lockin.background")].running.values()].find((r) => r.task === "TWICE");
+			await until("the first stall", () => pings.length === 1);
+			assert.equal(stalls().length, 0, "a busy parent gets no message yet: pi would queue it until the run ends");
+			await until("the child's next call", () => /again/.test(child.lastTool ?? ""));
+			settle();
+			assert.equal(stalls().length, 0, "the child moved on before the run ended: that stall is over, no message");
+			idle = false;
+			await until("the second stall", () => pings.length === 2);
+			await new Promise((r) => setTimeout(r, 600)); // three more ticks while busy
+			assert.equal(stalls().length, 0);
+			settle();
+			assert.equal(stalls().length, 1, "on the run's end, one message for the stall that holds");
+			assert.match(stalls()[0].message.content, /no message for \ds\. Its last tool call, \ds ago: `bash: curl -s http:\/\/127\.0\.0\.1:9\/again`\./, "its text from the newest call");
+			await new Promise((r) => setTimeout(r, 600));
+			assert.equal(stalls().length, 1, "once per stall");
+			h.handlers.session_shutdown({ reason: "quit" }, ctx());
+		});
+	} finally {
+		childProcess.spawn = original;
+		syncBuiltinESMExports();
+	}
+});
+
 /** Runs fn with the fake pi as the child, then SIGKILLs a silent child it left (its pid in silent-pid), so a failure never holds the suite open. */
 async function withFakePi(fn) {
 	const original = process.argv[1];

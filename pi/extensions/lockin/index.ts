@@ -12,8 +12,9 @@
  *   (parallel: each as it finishes). At most 4 background children run at once across all calls, the rest queued. They
  *   survive a /reload (their answers arrive through the reloaded extension); any other session close (quit, /new, /resume,
  *   /fork) stops them and records in the closing session which tasks were cut. Stall watchdog: a child with no tool call
- *   and no message for 20 min (a nested subagent's own children count) posts one stalled message naming its last tool
- *   call, secrets masked, and pings `notify.ts say grind`.
+ *   and no message for 20 min awake (sleep excluded; a nested subagent's own children count; a running call with its own
+ *   timeout gets that and a minute) pings `notify.ts say grind` and posts one stalled message naming its last tool call,
+ *   secrets masked; while the parent's run goes on it waits, and goes on idle only if the silence still holds.
  *   Live view like Claude Code's Task tool: per child the current activity plus
  *   `N tool uses · Xk tokens · elapsed`, ticking every second; ctrl+o expands final output.
  * - `/lockin [task]` / `/lockin off`: sticky mode that injects a routing reminder
@@ -157,10 +158,28 @@ const backgroundState: {
 	running: Map<string, ChildResult>;
 	fgSeq: number;
 	changed?: () => void;
+	// The current instance's ctx.isIdle; a stalled message waits in `stalls` (one per child, its post with the time) while
+	// the parent's run goes on, since pi would queue it as a follow-up and deliver it stale after the run (replay 2026-12-20).
+	idle?: () => boolean;
+	stalls: Map<ChildResult, (now: number) => void>;
 } = ((globalThis as any)[Symbol.for("lockin.background")] ??= { seq: 0, calls: new Map(), limit: core.limiter(core.MAX_CONCURRENCY), outbox: [] });
 // a process whose state an older instance made, before the Board listed every child
 backgroundState.running ??= new Map();
 backgroundState.fgSeq ??= 0;
+backgroundState.stalls ??= new Map();
+
+/** Posts each waiting stall whose silence still holds, its text from the child's newest events, once the parent is idle. */
+function flushStalls(now = Date.now()) {
+	try {
+		if (!backgroundState.stalls.size || !backgroundState.idle?.()) return;
+	} catch {
+		return; // the instance went stale mid-reload: the next one flushes
+	}
+	for (const [r, post] of backgroundState.stalls) {
+		backgroundState.stalls.delete(r);
+		if (core.stallOpen(r)) post(now);
+	}
+}
 
 function runningChanged() {
 	try {
@@ -277,8 +296,12 @@ async function runChild(
 			let settleTimer: ReturnType<typeof setTimeout> | undefined;
 			// A child stuck on a call with no timeout looks busy forever; the env shortens the 20 min for tests.
 			const stallMs = Number(process.env.LOCKIN_STALL_MS) || core.STALL_MS;
-			// stopped: the session may be closing, and a stopped child is no stall
-			const watchdog = setInterval(() => !aborted && core.stalled(result, Date.now(), stallMs) && onStall(result), Math.min(60_000, stallMs / 4));
+			const tick = Math.min(60_000, stallMs / 4);
+			const watchdog = setInterval(() => {
+				// stopped: the session may be closing, and a stopped child is no stall
+				if (!aborted && core.stalled(result, Date.now(), stallMs, tick)) onStall(result);
+				flushStalls();
+			}, tick);
 			watchdog.unref();
 			child.stdout.on("data", (chunk) => {
 				buffer += chunk.toString();
@@ -307,6 +330,7 @@ async function runChild(
 				result.stderr = result.stderr.replace(/^Warning: No project session found with id .*\n?/m, "");
 				if (settleTimer) clearTimeout(settleTimer);
 				clearInterval(watchdog);
+				backgroundState.stalls.delete(result);
 				result.exitCode = stoppedAfterSettle ? 0 : (code ?? 1);
 				result.endedAt = Date.now();
 				if (aborted) result.stopReason = "aborted";
@@ -511,7 +535,7 @@ export default function (pi: ExtensionAPI) {
 		label: "Subagent",
 		description: [
 			"Delegate isolated work to child pi processes; only each final answer comes back. Children do not see this conversation: write self-contained tasks.",
-			"background: true returns at once; each final answer arrives later as its own message that starts a turn (parallel: each child's as it finishes), so you stay free for the user meanwhile. At most 4 background children run at once across calls, the rest queued; they survive /reload, and any other session close stops them. A child silent for 20 min gets a stalled message.",
+			"background: true returns at once; each final answer arrives later as its own message that starts a turn (parallel: each child's as it finishes), so you stay free for the user meanwhile. At most 4 background children run at once across calls, the rest queued; they survive /reload, and any other session close stops them. A child silent for 20 min awake gets a stalled message.",
 			`Exactly one mode: single {agent?, task}, parallel {tasks} (max ${core.MAX_PARALLEL_TASKS}, ${core.MAX_CONCURRENCY} at once), chain {chain} ({previous} = prior output); a top-level agent, model or cwd is the default for every task.`,
 			agentCatalog(),
 		].join("\n"),
@@ -566,15 +590,20 @@ export default function (pi: ExtensionAPI) {
 				else bg.open.delete(index);
 				postBackground({ customType: core.BACKGROUND_RESULT, content: core.backgroundResultText(bg.handle, r, index, tasks.length), display: true, details });
 			};
+			// The ping goes at once; the message waits for an idle parent (flushStalls).
 			const stall = (r: ChildResult) => {
-				const message = { customType: core.STALLED, content: core.stalledText(r, bg?.handle ?? "", Date.now()), display: true };
-				if (bg) postBackground(message);
-				else {
-					try {
-						pi.sendMessage(message, { triggerTurn: true, deliverAs: "followUp" });
-					} catch {} // the session is closing; its abort stops this child
-				}
-				if (!depth) notifyGrind(message.content, cwd);
+				const now = Date.now();
+				if (!depth) notifyGrind(core.stalledText(r, bg?.handle ?? "", now), cwd);
+				backgroundState.stalls.set(r, (at) => {
+					const message = { customType: core.STALLED, content: core.stalledText(r, bg?.handle ?? "", at), display: true };
+					if (bg) postBackground(message);
+					else {
+						try {
+							pi.sendMessage(message, { triggerTurn: true, deliverAs: "followUp" });
+						} catch {} // the session is closing; its abort stops this child
+					}
+				});
+				flushStalls(now);
 			};
 			// The Board lists every running child by id: the background handle, or fg<n>, with .<k> per task of a parallel or chain call.
 			if (ctx.hasUI) board.ctx ??= ctx;
@@ -830,13 +859,14 @@ export default function (pi: ExtensionAPI) {
 		const why = grindStop ?? (event.aborted ? "aborted" : undefined);
 		grindStop = undefined;
 		if (why && topLevel()) pingStoppedGrind(ctx, why);
+		flushStalls();
 		showCache(ctx);
 		if (!awake.running) return;
 		awake.running = false;
 		awake.lastBusyAt = Date.now();
 	});
 	pi.on("session_shutdown", (event) => {
-		backgroundState.post = undefined;
+		backgroundState.post = backgroundState.idle = undefined;
 		// A /reload keeps the session: background children go on and answer through the next instance. Any other close stops
 		// them, and the closing session records what was cut, so the orchestrator that resumes it reruns those tasks.
 		if (event?.reason !== "reload") {
@@ -879,6 +909,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_start", (_event, ctx) => {
 		backgroundState.post = (message) => pi.sendMessage(message, { triggerTurn: true, deliverAs: "followUp" });
+		backgroundState.idle = () => ctx.isIdle();
 		for (const message of backgroundState.outbox.splice(0)) postBackground(message);
 		backgroundState.changed = boardChildren;
 		if (ctx.hasUI) board.ctx = ctx;

@@ -12,13 +12,14 @@ fs.writeFileSync(me, "");
 const running = fs.readdirSync(dir).filter((f) => f.startsWith("running-")).length;
 fs.appendFileSync(path.join(dir, "peaks"), `${running}\n`);
 // SILENT: one tool call, then nothing (a bash call waiting on a curl with no timeout); STUBBORN also ignores SIGTERM, so it
-// lives on 5 s past a stop until its SIGKILL; SLOW finishes after the others.
+// lives on 5 s past a stop until its SIGKILL; SLOW finishes after the others; TWICE is SILENT with a second call at 1.5 s.
 if (task === "STUBBORN") process.on("SIGTERM", () => {});
-if (task === "SILENT" || task === "STUBBORN") {
+if (task === "SILENT" || task === "STUBBORN" || task === "TWICE") {
 	fs.rmSync(me); // out of the concurrency count: it outlives its test until session_shutdown
 	fs.writeFileSync(path.join(dir, "silent-pid"), String(process.pid));
 	console.log(JSON.stringify({ type: "tool_execution_start", toolCallId: "c0", toolName: "bash", args: { command: "curl -s http://127.0.0.1:9/hang" } }));
 	console.log(JSON.stringify({ type: "usage", kind: "cache_warm" }));
+	if (task === "TWICE") setTimeout(() => console.log(JSON.stringify({ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: { command: "curl -s http://127.0.0.1:9/again" } })), 1500);
 	setInterval(() => {}, 1000);
 	await new Promise(() => {});
 }
