@@ -36,5 +36,5 @@ The append-only record of every grind state command (each command but the read-o
 _Avoid_: audit log, trace
 
 **Board**:
-The pi widget, at most 6 lines, showing a running grind's progress and the tickets agents are working on now.
+The pi widget, at most 6 lines, showing every running subagent (foreground or background) and, while a grind runs, its progress and the ticket each subagent works on.
 _Avoid_: graph view, dashboard

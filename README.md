@@ -154,7 +154,7 @@ Plus `lockin_mode` (keeps `/lockin` sticky in Claude Code), `notify` (optional T
 ### pi extensions
 
 pi gets what Claude Code has natively: a `subagent` tool with background children, sticky `/lockin`, the same guards, a `questionnaire` tool, and a footer with plan usage and cache cost.
-While a grind runs, the Board above the editor shows progress, the ETA and what each subagent is doing (`/lockin board` toggles it).
+While a subagent runs, foreground or background, the Board above the editor shows what each one is doing; during a grind it also shows progress and the ETA (`/lockin board` toggles it).
 
 Every hook, extension and tool in full: [docs/reference.md](docs/reference.md).
 

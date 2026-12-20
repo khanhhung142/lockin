@@ -10,6 +10,8 @@
 # Several conditions: done when the first one holds. Polls every 5 s (WAITFOR_INTERVAL overrides, for tests).
 # Exit 0 on the condition, 124 on timeout, 2 on bad usage. Prints what held, the elapsed seconds and the log tail.
 # example: go test ./internal/x/... > /tmp/t.log 2>&1 & ~/.agents/bin/waitfor.sh --pid $! --log /tmp/t.log --timeout 1800
+# go test's end lines are "FAIL<TAB>pkg", "ok  <TAB>pkg" or a bare "FAIL": match them with '^(FAIL|ok)([[:space:]]|$)',
+# never '^(FAIL|ok) ' (a trailing space matched nothing and kept two agents waiting 21 min, 2026-12-17); prefer --pid.
 set -uo pipefail
 
 usage(){ sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
@@ -19,8 +21,8 @@ selftest(){
   t=$(mktemp -d); export WAITFOR_INTERVAL=0.2
   sleep 1 & out=$("$me" --pid $! --timeout 10); rc=$?
   [ $rc = 0 ] && [[ $out == *"pid "*" exited after "* ]] || { echo "FAIL pid: rc=$rc $out"; return 1; }
-  (sleep 0.5; echo "--- FAIL: TestX"; echo "FAIL x 0.1s") > "$t/l" &
-  out=$("$me" --log "$t/l" --until '^(FAIL|ok) ' --timeout 10); rc=$?
+  (sleep 0.5; echo "--- FAIL: TestX"; printf 'FAIL\tx\t0.1s\nFAIL\n') > "$t/l" &
+  out=$("$me" --log "$t/l" --until '^(FAIL|ok)([[:space:]]|$)' --timeout 10); rc=$?
   [ $rc = 0 ] && [[ $out == *"matched"* && $out == *"--- FAIL: TestX"* ]] || { echo "FAIL log: rc=$rc $out"; return 1; }
   echo "still running" > "$t/slow"
   out=$("$me" --log "$t/slow" --until DONE --timeout 1); rc=$?
@@ -34,6 +36,8 @@ selftest(){
   [ $rc = 124 ] || { echo "FAIL pid timeout: rc=$rc"; return 1; }
   "$me" --pid 1 2>/dev/null; rc=$?
   [ $rc = 2 ] || { echo "FAIL missing --timeout: rc=$rc"; return 1; }
+  "$me" --log "$t/l" --until "^FAIL " --timeout 5 2>/dev/null; rc=$?
+  [ $rc = 2 ] || { echo "FAIL trailing space: rc=$rc"; return 1; }
   "$me" --log "$t/l" --timeout 5 2>/dev/null; rc=$?
   [ $rc = 2 ] || { echo "FAIL no condition: rc=$rc"; return 1; }
   "$me" --load-below 1000000 --timeout 5 >/dev/null; rc=$?
@@ -57,6 +61,7 @@ done
 [[ $timeout =~ ^[0-9]+$ ]] || { echo "waitfor: --timeout <seconds> is required" >&2; usage; }
 [ -n "$until" ] && [ -z "$log" ] && { echo "waitfor: --until needs --log" >&2; usage; }
 [ -n "$pid$until$port$load" ] || { echo "waitfor: give --pid, --log with --until, --port or --load-below" >&2; usage; }
+[[ $until == *" " ]] && { echo "waitfor: --until ends with a space, which go test's tab-separated end lines never match; use '([[:space:]]|$)'" >&2; exit 2; }
 
 held(){
   # a zombie (exited, not yet reaped by its parent) still answers kill -0

@@ -1041,21 +1041,20 @@ export function ticketOfChild(child, feature) {
 }
 
 /**
- * Running children matched to the status's tickets: one per ticket (the latest started), in ticket order,
- * numbered as the ticket files write them.
+ * The Board's rows: every running child (`{ id, agent, model, cwd, task, activity, startedAt }`, foreground or background,
+ * any mode), oldest first, with the status's ticket number when a grind status is known and the child works on a ticket.
+ * A child that maps to no ticket still gets its row (a run that showed only ticket children hid reviewers and background work).
  */
-export function activeTickets(children, status) {
+export function runningRows(children, status) {
 	const numbers = new Map((status?.tickets ?? []).map((t) => [Number(t.number), t.number]));
-	const byTicket = new Map();
-	for (const c of children ?? []) {
-		if (!c || c.endedAt) continue;
-		const n = ticketOfChild(c, status?.feature);
-		const number = n === undefined ? undefined : numbers.get(Number(n));
-		if (number === undefined) continue;
-		const seen = byTicket.get(number);
-		if (!seen || (c.startedAt ?? 0) >= seen.startedAt) byTicket.set(number, { number, activity: c.activity, startedAt: c.startedAt ?? 0 });
-	}
-	return [...byTicket.values()].sort((a, b) => Number(a.number) - Number(b.number));
+	return (children ?? [])
+		.filter((c) => c && !c.endedAt)
+		.map((c) => {
+			const n = status ? ticketOfChild(c, status.feature) : undefined;
+			const agent = c.agent === "(default)" ? "pi" : c.agent; // as the call line names a plain child
+			return { id: c.id, number: n === undefined ? undefined : numbers.get(Number(n)), agent, model: c.model?.split("/").pop(), activity: c.activity, startedAt: c.startedAt ?? 0 };
+		})
+		.sort((a, b) => a.startedAt - b.startedAt);
 }
 
 const segmenter = new Intl.Segmenter();
@@ -1139,12 +1138,14 @@ function etaText(eta) {
 }
 
 /**
- * The Board's lines, at most 6: the progress line, then one line per active ticket (`+N more` past five).
- * `state` = { status (grind.sh status --json, the last one that answered), feature, error (the last read failed), tickets (activeTickets), now }; `paint(color, text)` applies a theme colour.
+ * The Board's lines, at most 6: the grind progress line while a grind runs, then one line per running child
+ * (`+N more` past the room left). `state` = { status (grind.sh status --json, the last one that answered), feature,
+ * error (the last read failed), rows (runningRows), now }; `paint(color, text)` applies a theme colour.
  * Every line fits `width` terminal cells.
  */
 export function boardLines(state, width, paint) {
-	const { status, tickets = [], now = Date.now() } = state;
+	const { status, rows: children = [], now = Date.now() } = state;
+	const grind = Boolean(status || state.feature || state.error);
 	const feature = status?.feature ?? state.feature ?? "";
 	const head = [{ text: "grind", color: "accent" }, { text: ` ${feature}`, color: "muted", drop: 5 }];
 	if (state.error) {
@@ -1162,16 +1163,20 @@ export function boardLines(state, width, paint) {
 	} else head.push({ text: " · reading status…", color: "dim" });
 
 	const frame = BOARD_SPINNER[Math.floor(now / 1000) % BOARD_SPINNER.length];
-	const room = BOARD_MAX_LINES - 1;
-	const shown = tickets.length > room ? tickets.slice(0, room - 1) : tickets;
+	const room = BOARD_MAX_LINES - (grind ? 1 : 0);
+	const shown = children.length > room ? children.slice(0, room - 1) : children;
+	// narrow: the model goes first, then the agent, then the elapsed time; the activity shrinks last
 	const rows = shown.map((t) => [
 		{ text: frame, color: "accent" },
-		{ text: ` ${t.number}`, color: "accent" },
+		{ text: t.number === undefined ? "" : ` ${t.number}`, color: "accent" },
+		{ text: t.id ? ` ${t.id}` : "", color: "accent" },
+		{ text: t.agent ? ` · ${t.agent}` : "", color: "text", drop: 2 },
+		{ text: t.model ? ` · ${t.model}` : "", color: "muted", drop: 3 },
 		{ text: ` · ${formatDuration(now - t.startedAt)}`, color: "dim", drop: 1 },
 		{ text: ` · ${t.activity ?? "starting…"}`, color: "text", shrink: 10 },
 	]);
-	if (shown.length < tickets.length) rows.push([{ text: `  +${tickets.length - shown.length} more`, color: "dim" }]);
+	if (shown.length < children.length) rows.push([{ text: `  +${children.length - shown.length} more`, color: "dim" }]);
 	// the " · " a segment starts with stays dim, so only its value carries the colour
 	const painted = (s) => (s.text.startsWith(" · ") ? paint("dim", " · ") + (s.text.length > 3 ? paint(s.color, s.text.slice(3)) : "") : paint(s.color, s.text));
-	return [head, ...rows].map((segments) => fit(segments, width).map(painted).join(""));
+	return [...(grind ? [head] : []), ...rows].map((segments) => fit(segments, width).map(painted).join(""));
 }

@@ -559,53 +559,74 @@ test("board: tickets matched by the child's working directory, then the worktree
 	assert.equal(core.ticketOfChild(child("/p/.worktrees/a.b-07-x"), "a.b"), "07", "the feature name is matched literally");
 	assert.equal(core.ticketOfChild(child("/p/.worktrees/axb-07-x"), "a.b"), undefined);
 
+});
+
+test("board: a row per running child, with or without a ticket or a grind, oldest first", () => {
 	const children = [
-		child("/p/.worktrees/lockin/graph-engineering-15-pi-board", { startedAt: 5 }),
-		child("/p/.worktrees/lockin/graph-engineering-8-x", { activity: "read a.ts", startedAt: 1 }),
-		child("/p/.worktrees/lockin/graph-engineering-14-y", { endedAt: 9 }),
-		child("/p", { task: "spec audit" }),
-		child("/p/.worktrees/lockin/graph-engineering-15-pi-board", { activity: "edit core.mjs", startedAt: 7 }),
+		child("/p/.worktrees/lockin/graph-engineering-15-pi-board", { id: "bg2", agent: "implementer", model: "anthropic/claude-sonnet-4-5", activity: "edit core.mjs", startedAt: 5_000 }),
+		child("/p/.worktrees/lockin/graph-engineering-8-x", { id: "fg1", agent: "(default)", activity: "read a.ts", startedAt: 1_000 }),
+		child("/p/.worktrees/lockin/graph-engineering-14-y", { id: "fg0", endedAt: 9 }),
+		child("/p", { id: "bg3.2", agent: "spec-auditor", task: "spec audit", activity: undefined, startedAt: 7_000 }),
 		undefined,
 	];
-	assert.deepEqual(core.activeTickets(children, STATUS), [
-		{ number: "08", activity: "read a.ts", startedAt: 1 },
-		{ number: "15", activity: "edit core.mjs", startedAt: 7 },
-	], "running children only, one line per ticket (the latest child), numbered as the ticket files write it, in ticket order");
+	assert.deepEqual(core.runningRows(children, STATUS), [
+		{ id: "fg1", number: "08", agent: "pi", model: undefined, activity: "read a.ts", startedAt: 1_000 },
+		{ id: "bg2", number: "15", agent: "implementer", model: "claude-sonnet-4-5", activity: "edit core.mjs", startedAt: 5_000 },
+		{ id: "bg3.2", number: undefined, agent: "spec-auditor", model: undefined, activity: undefined, startedAt: 7_000 },
+	], "running children only; the one with no ticket keeps its row; a plain child reads as pi");
+	assert.deepEqual(core.runningRows(children, undefined).map((r) => [r.id, r.number]), [["fg1", undefined], ["bg2", undefined], ["bg3.2", undefined]], "no grind: every running child, no ticket numbers");
+
+	const rows = core.runningRows(children, undefined);
+	assert.deepEqual(core.boardLines({ rows, now: 65_000 }, 120, plain), [
+		"⠴ fg1 · pi · 1m 4s · read a.ts",
+		"⠴ bg2 · implementer · claude-sonnet-4-5 · 1m 0s · edit core.mjs",
+		"⠴ bg3.2 · spec-auditor · 58s · starting…",
+	], "outside a grind: no head line, one line per child with id, agent, model, elapsed and last activity");
+	assert.deepEqual(core.boardLines({ status: STATUS, rows: core.runningRows(children, STATUS), now: 65_000 }, 120, plain), [
+		"grind graph-engineering · 12/18 done · 3 ready · 1 needs you · ETA ~42 min",
+		"⠴ 08 fg1 · pi · 1m 4s · read a.ts",
+		"⠴ 15 bg2 · implementer · claude-sonnet-4-5 · 1m 0s · edit core.mjs",
+		"⠴ bg3.2 · spec-auditor · 58s · starting…",
+	], "in a grind: the head line, then every child, its ticket first when it has one");
+	assert.equal(core.boardLines({ rows: rows.slice(1, 2), now: 65_000 }, 40, plain)[0], "⠴ bg2 · implementer · 1m 0s · edit core…", "narrow: the model goes first, then the agent");
+	assert.deepEqual(core.boardLines({ rows: [], now: 0 }, 80, plain), [], "nothing runs, no grind: no lines");
+	const many = Array.from({ length: 8 }, (_, i) => ({ id: `bg${i}`, startedAt: 0 }));
+	assert.deepEqual(core.boardLines({ rows: many, now: 0 }, 80, plain).slice(4), ["⠋ bg4 · 0s · starting…", "  +3 more"], "no head line: six child lines at most");
 });
 
 test("board: the progress line carries done of total, ready, needs you and live's ETA", () => {
-	const [line] = core.boardLines({ status: STATUS, tickets: [], now: 0 }, 120, plain);
+	const [line] = core.boardLines({ status: STATUS, rows: [], now: 0 }, 120, plain);
 	assert.equal(line, "grind graph-engineering · 12/18 done · 3 ready · 1 needs you · ETA ~42 min");
-	const eta = (e) => core.boardLines({ status: { ...STATUS, eta: e }, tickets: [], now: 0 }, 120, plain)[0].split(" · ").at(-1);
-	const ready = (n) => core.boardLines({ status: { ...STATUS, counts: { ...STATUS.counts, ready: n } }, tickets: [], now: 0 }, 120, plain)[0].split(" · ")[2];
+	const eta = (e) => core.boardLines({ status: { ...STATUS, eta: e }, rows: [], now: 0 }, 120, plain)[0].split(" · ").at(-1);
+	const ready = (n) => core.boardLines({ status: { ...STATUS, counts: { ...STATUS.counts, ready: n } }, rows: [], now: 0 }, 120, plain)[0].split(" · ")[2];
 	assert.equal(ready(0), "0 ready", "status --json's ready count as is: grind.sh selftest E checks it counts only buildable tickets");
 	assert.equal(eta({ left: 5, recent: 1, minutes: null }), "ETA unknown");
 	assert.equal(eta({ left: 0, recent: 3, minutes: null }), "no buildable ticket left");
-	assert.deepEqual(core.boardLines({ feature: "feat", tickets: [], now: 0 }, 80, plain), ["grind feat · reading status…"], "before the first status answers");
-	assert.deepEqual(core.boardLines({ feature: "feat", error: "status.ts: boom\nmore", tickets: [], now: 0 }, 80, plain), ["grind feat · status failed: status.ts: boom"]);
-	assert.deepEqual(core.boardLines({ status: STATUS, error: "boom", tickets: [], now: 0 }, 80, plain), ["grind graph-engineering · status failed: boom"], "a failed reread shows instead of the last counts and ETA");
+	assert.deepEqual(core.boardLines({ feature: "feat", rows: [], now: 0 }, 80, plain), ["grind feat · reading status…"], "before the first status answers");
+	assert.deepEqual(core.boardLines({ feature: "feat", error: "status.ts: boom\nmore", rows: [], now: 0 }, 80, plain), ["grind feat · status failed: status.ts: boom"]);
+	assert.deepEqual(core.boardLines({ status: STATUS, error: "boom", rows: [], now: 0 }, 80, plain), ["grind graph-engineering · status failed: boom"], "a failed reread shows instead of the last counts and ETA");
 	const crash = "node:fs:441\n    return binding.readFileUtf8(path);\n                   ^\n\nError: EACCES: permission denied, open '/p/issues/09-t.md'\n    at readFileSync (node:fs:441:20)";
-	assert.deepEqual(core.boardLines({ feature: "feat", error: crash, tickets: [], now: 0 }, 200, plain), ["grind feat · status failed: Error: EACCES: permission denied, open '/p/issues/09-t.md'"], "a Node crash shows its error line, not the source line above it");
+	assert.deepEqual(core.boardLines({ feature: "feat", error: crash, rows: [], now: 0 }, 200, plain), ["grind feat · status failed: Error: EACCES: permission denied, open '/p/issues/09-t.md'"], "a Node crash shows its error line, not the source line above it");
 	assert.equal(core.inProgress(STATUS), true);
 	assert.equal(core.inProgress({ ...STATUS, tickets: STATUS.tickets.slice(1) }), false);
 	assert.equal(core.inProgress(undefined), false);
-	const painted = core.boardLines({ status: STATUS, tickets: [], now: 0 }, 120, (c, t) => `<${c}>${t}</${c}>`)[0];
+	const painted = core.boardLines({ status: STATUS, rows: [], now: 0 }, 120, (c, t) => `<${c}>${t}</${c}>`)[0];
 	assert.match(painted, /<dim> · <\/dim><warning>1 needs you<\/warning>/, "the count that needs the user stands out, its separator stays dim");
-	assert.match(core.boardLines({ status: { ...STATUS, counts: { ...STATUS.counts, needsHuman: 0 } }, tickets: [], now: 0 }, 120, (c, t) => `<${c}>${t}</${c}>`)[0], /<dim> · <\/dim><dim>0 need you<\/dim>/);
+	assert.match(core.boardLines({ status: { ...STATUS, counts: { ...STATUS.counts, needsHuman: 0 } }, rows: [], now: 0 }, 120, (c, t) => `<${c}>${t}</${c}>`)[0], /<dim> · <\/dim><dim>0 need you<\/dim>/);
 });
 
 test("board: one line per active ticket with a spinner that moves each second", () => {
 	const tickets = [{ number: "08", activity: "read a.ts", startedAt: 0 }];
-	const at = (now) => core.boardLines({ status: STATUS, tickets, now }, 120, plain)[1];
+	const at = (now) => core.boardLines({ status: STATUS, rows: tickets, now }, 120, plain)[1];
 	assert.equal(at(65_000), "⠴ 08 · 1m 5s · read a.ts");
 	assert.notEqual(at(65_000)[0], at(66_000)[0], "the frame follows the clock");
 	assert.equal(at(65_999)[0], at(65_000)[0], "one frame per second");
-	assert.equal(core.boardLines({ status: STATUS, tickets: [{ number: "09", startedAt: 0 }], now: 0 }, 120, plain)[1], "⠋ 09 · 0s · starting…");
+	assert.equal(core.boardLines({ status: STATUS, rows: [{ number: "09", startedAt: 0 }], now: 0 }, 120, plain)[1], "⠋ 09 · 0s · starting…");
 });
 
 test("board: six lines at most, +N more past five active tickets", () => {
 	const many = (n) => Array.from({ length: n }, (_, i) => ({ number: String(i + 1).padStart(2, "0"), activity: "bash: x", startedAt: 0 }));
-	const lines = (n) => core.boardLines({ status: STATUS, tickets: many(n), now: 0 }, 100, plain);
+	const lines = (n) => core.boardLines({ status: STATUS, rows: many(n), now: 0 }, 100, plain);
 	assert.equal(lines(0).length, 1);
 	assert.equal(lines(5).length, 6);
 	assert.equal(lines(5).at(-1), "⠋ 05 · 0s · bash: x");
@@ -617,11 +638,11 @@ test("board: six lines at most, +N more past five active tickets", () => {
 test("board: every line fits narrow and wide widths, the least needed part goes first", () => {
 	const tickets = [{ number: "15", activity: `bash: ${"x".repeat(200)} 漢字漢字`, startedAt: 0 }, ...Array.from({ length: 7 }, (_, i) => ({ number: String(i), activity: "漢字".repeat(60), startedAt: 0 }))]; // allow-lang: test data, wide characters
 	for (let width = 0; width <= 220; width++) {
-		const out = core.boardLines({ status: STATUS, tickets, now: 3_725_000 }, width, plain);
+		const out = core.boardLines({ status: STATUS, rows: tickets, now: 3_725_000 }, width, plain);
 		assert.ok(out.length <= 6);
 		for (const line of out) assert.ok(core.cellWidth(line) <= width, `width ${width}: ${JSON.stringify(line)} is ${core.cellWidth(line)} cells`);
 	}
-	const at = (w) => core.boardLines({ status: STATUS, tickets: tickets.slice(0, 1), now: 3_725_000 }, w, plain);
+	const at = (w) => core.boardLines({ status: STATUS, rows: tickets.slice(0, 1), now: 3_725_000 }, w, plain);
 	assert.equal(at(60)[0], "grind · 12/18 done · 3 ready · 1 needs you · ETA ~42 min", "the feature name goes first");
 	assert.equal(at(40)[0], "grind · 12/18 done · 1 needs you", "then the ETA, then ready");
 	assert.equal(at(20)[0], "grind · 12/18 done");
@@ -629,7 +650,7 @@ test("board: every line fits narrow and wide widths, the least needed part goes 
 	assert.equal(at(40)[1], `⠴ 15 · 1h 2m · bash: ${"x".repeat(18)}…`);
 	assert.equal(at(14)[1], "⠴ 15 · bash: …", "the elapsed time goes before the activity");
 	assert.equal(core.cellWidth("漢字a\u0301"), 5, "wide CJK and combining marks"); // allow-lang: test data, wide characters
-	const painted = core.boardLines({ status: STATUS, tickets: tickets.slice(0, 1), now: 0 }, 30, (c, t) => `<${c}>${t}</${c}>`);
+	const painted = core.boardLines({ status: STATUS, rows: tickets.slice(0, 1), now: 0 }, 30, (c, t) => `<${c}>${t}</${c}>`);
 	assert.ok(painted.every((l) => core.cellWidth(l.replace(/<\/?\w+>/g, "")) <= 30), "colour wraps the fitted text, never adds cells");
 });
 

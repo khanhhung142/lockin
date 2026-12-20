@@ -31,4 +31,5 @@ A new tool gets its line here in the same commit; `pack-check.ts` fails on a too
 - `~/.claude/skills/rescout/scripts/weekly.sh` - weekly verify skill pass on each repo's base branch, schedulable with launchd; keywords: weekly, rescout, launchd.
 - `~/.claude/skills/diagnosing-bugs/scripts/hitl-loop.template.sh` - template for a reproduction loop where the user performs steps; keywords: human in the loop, repro, manual steps.
 - `~/.agents/bin/waitfor.sh` - waits for a pid, a log line or a port instead of a blind sleep; keywords: wait, sleep, poll, timeout, port, log.
+- `~/.agents/bin/pause-session.ts` - pauses one agent session's subagents and tests so another session gets the host, and resumes them by itself once that session idles or exits (`pause`, `resume`, `status`); keywords: pause, suspend, sigstop, priority, resources, overloaded, two grinds, resume, night.
 - `<lockin repo>/pi/tui.ts` - drives a real pi TUI in kitty with a scripted fake model and takes screenshots; keywords: pi, tui, screenshot, e2e, extension test.

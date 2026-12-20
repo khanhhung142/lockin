@@ -670,9 +670,10 @@ test("board: a grind.sh command shows the Board, a ticket file change refreshes 
 	} finally {
 		process.argv[1] = original;
 	}
-	const line = seen.flat().find((l) => / 02 · /.test(l));
-	assert.match(line ?? "", /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] 02 · \d+s · (starting…|read src\/app\.ts|\{.*)$/, "the child's ticket, its time and activity");
-	assert.ok(seen.every((lines) => lines.length <= 2 && lines.every((l) => l.length <= 60)), "the reviewer matches no ticket; every line fits");
+	const line = seen.flat().find((l) => / 02 fg\d+\.1 · /.test(l));
+	assert.match(line ?? "", /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] 02 fg\d+\.1 · pi · parent-model · \d+s · (starting…|read src\/app\.ts|\{.*)$/, "the child's ticket, id, agent, model, time and activity");
+	assert.ok(seen.flat().some((l) => / fg\d+\.2 · pi · /.test(l)), "the reviewer matches no ticket and still gets its line");
+	assert.ok(seen.every((lines) => lines.length <= 3 && lines.every((l) => l.length <= 60)), "every line fits");
 	assert.ok(view.renders.n > 0, "updates rerender the widget in place");
 	assert.equal(view.render().length, 1, "a finished subagent leaves the Board");
 	h.handlers.session_shutdown({}, ctx);
@@ -704,7 +705,7 @@ test("board: /lockin board toggles it; it goes once nothing runs, no ticket is i
 
 	await h.commands.lockin.handler("board", ctx);
 	await h.commands.lockin.handler("board", ctx);
-	assert.equal(h.notes.at(-1), "Board on; it shows while this session runs a grind.");
+	assert.equal(h.notes.at(-1), "Board on; it shows while a subagent or a grind of this session runs.");
 
 	// after the quiet stop, a grind command through variables an earlier command assigned brings it back
 	h.handlers.tool_execution_start({ toolName: "bash", args: { command: "G=~/.claude/skills/grind/grind.sh; F=.scratch/feat; I=.worktrees/app" } }, ctx);
@@ -712,6 +713,41 @@ test("board: /lockin board toggles it; it goes once nothing runs, no ticket is i
 	h.handlers.tool_execution_start({ toolName: "bash", args: { command: "for n in 02; do t=$(ls $F/issues/$n-*.md); bash \"$G\" recheck $t $I 2>&1 | tail -3; done" } }, ctx);
 	assert.ok(h.widgets["lockin-board"], "back on the next grind command");
 	h.handlers.session_shutdown({}, ctx);
+});
+
+test("board: every running subagent shows outside a grind, foreground and background, any mode, past a /reload, and goes when it ends", async () => {
+	const repo = setupProject();
+	const old = harness();
+	old.handlers.session_start({ reason: "startup" }, old.ctx({ cwd: repo }));
+	assert.equal(old.widgets["lockin-board"], undefined, "nothing runs, no grind: no Board");
+	await withFakePi(async () => {
+		const res = await old.tools.subagent.execute("b", { tasks: [{ task: "SLOW" }, { agent: "scout", task: "SLOW" }], background: true, confirmProjectAgents: false }, undefined, () => {}, old.ctx({ cwd: repo }));
+		const handle = res.details.handle;
+		const lines = await until("both background children on the Board", () => {
+			const out = boardView(old)?.render(120) ?? [];
+			return out.length === 2 ? out : undefined;
+		});
+		assert.match(lines[0], new RegExp(`^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] ${handle}\\.1 · pi · parent-model · \\d+s · `), "a background child of a parallel call: id, agent, model, elapsed, activity");
+		assert.match(lines[1], new RegExp(`^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] ${handle}\\.2 · scout · claude-sonnet-5 · \\d+s · `));
+
+		// a /reload while they run: the next instance shows them
+		old.handlers.session_shutdown({ reason: "reload" }, old.ctx({ cwd: repo }));
+		assert.equal(old.widgets["lockin-board"], undefined, "the closing instance lets go of its widget");
+		old.stale = true;
+		const h = harness();
+		h.handlers.session_start({ reason: "reload" }, h.ctx({ cwd: repo }));
+		assert.equal(boardView(h)?.render(120).length, 2, "the reloaded instance shows the children that go on");
+
+		// a foreground single child beside them, seen from its own progress updates
+		const seen = [];
+		await h.tools.subagent.execute("f", { task: "one" }, undefined, () => seen.push(boardView(h)?.render(120) ?? []), h.ctx({ cwd: repo }));
+		assert.ok(seen.flat().some((l) => /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] fg\d+ · pi · parent-model · \d+s · /.test(l)), `a foreground child gets its line: ${JSON.stringify(seen.at(-1))}`);
+		assert.ok(!(boardView(h)?.render(120) ?? []).some((l) => / fg\d+ · /.test(l)), "its line goes when it ends");
+
+		await until("both background answers", () => h.messages.filter((m) => m.message.customType === "lockin-subagent-result").length === 2, 10_000);
+		await until("the Board to go once no child runs", () => h.widgets["lockin-board"] === undefined);
+		h.handlers.session_shutdown({}, h.ctx({ cwd: repo }));
+	});
 });
 
 /** Every `grind.sh status --json` the Board starts: the count, and a promise for the next one started from now to call back. */
