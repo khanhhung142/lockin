@@ -24,7 +24,7 @@ Hooks stop the most expensive mistakes mechanically instead of trusting prose: w
   `hooks/overrides.ts` is their shared module for reasoned overrides (`ALLOW_LOW_DISK="<reason>"`, `ALLOW_SLEEP="<reason>"`), logged to `~/.agents/hooks/overrides.log`, and for the plumbing every guard needs: `runGuard` (a guard's whole `main()`: `--selftest`, the hook input, Cursor's reply, exit 2), the log line helpers, and `pyJoin`/`normpath`/`expandUser`/`splitlines` (Python's path and line rules the guards were written against).
   Its small file and text helpers (`splitlines`, `fileLines`, `isDir`, `isDict`, `escapeRe`) are the pack's only copy: scripts under `skills/` import them from `hooks/overrides.ts` by relative path instead of keeping their own.
   Guards that split a command into shell words import `shlexSplit` from `hooks/test_guard.ts`, and those that read only the code outside quotes and data heredocs import `QUOTED`, `dropHeredocs` and `unwrapShellC` from it.
-- **bin** (`bin/*`) are helper commands agents call directly, linked into `~/.agents/bin` (`waitfor.sh`).
+- **bin** (`bin/*`) are helper commands agents call directly, linked into `~/.agents/bin` (`waitfor.sh`, `pause-session.ts`).
 - **pi extensions** (`pi/extensions/`) give pi what Claude Code has natively: subagents, sticky mode, guards, a questions UI.
   To see one in a real pi (a screenshot, a narrow terminal, a key press), run `node pi/tui.ts`: kitty, a scripted fake model and PNGs of kitty's own screen buffer, so it works with the display locked; never build that harness by hand.
 - **`pack-check.ts`** checks the three pack rules under "Writing rules" (TypeScript, English, public) and the tools index; `./install.sh --check` runs it.
@@ -141,6 +141,7 @@ node skills/tactics/scripts/request.ts --selftest       # REQUEST.md kept by mac
 node skills/warmup/scripts/check-project-docs.mjs --selftest   # project docs check: the critical flows warning
 bash skills/genre/scripts/repos.sh --selftest && bash skills/genre/scripts/release-diff.sh --selftest
 bin/waitfor.sh --selftest
+node bin/pause-session.ts --selftest                     # pause a session's children, resume on idle, exit or resume
 for f in install.sh skills/*/*.sh skills/*/scripts/*.sh; do bash -n "$f"; done   # shell syntax
 node skills/scout/scripts/check-feature-map.mjs skills/scout/references/feature-map-example --root skills/scout/references/journey-example
 node wire-hooks.ts --selftest                            # hook wiring under a temp HOME: in-place rewrites, the user's own notify entries, --calls, failed files
