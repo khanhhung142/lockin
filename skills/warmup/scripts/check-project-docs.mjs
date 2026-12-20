@@ -13,10 +13,11 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { isDir } from '../../../hooks/overrides.ts'
+import { homes, ranGrind, propose } from '../../grind/budgets.ts'
 
 const NO_CRITICAL = 'AGENTS.md: no `## Critical flows` section'
 if (process.argv[2] === '--selftest') {
-  // Drives this script on temp projects, as /lockin does, and checks only the critical flows warning.
+  // Drives this script on temp projects, as /lockin does, and checks only the critical flows and grind config warnings.
   const tmp = mkdtempSync(join(tmpdir(), 'check-project-docs-'))
   const cases = [
     ['present', '# P\n\n## Critical flows\n\n- checkout\n', false],
@@ -36,6 +37,30 @@ if (process.argv[2] === '--selftest') {
       const ok = out.includes(`warn ${NO_CRITICAL}`) === warns
       if (!ok) bad++
       console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${warns ? 'warns' : 'no warning'}${ok ? '' : `\n${out}`}`)
+    }
+    // grind's per-project config: a project that ran grind without critical-paths or suite-budgets, a glob matching no
+    // tracked file, a measured suite step without a budget line
+    const proj = (name, files) => {
+      const dir = join(tmp, name)
+      for (const [f, s] of Object.entries({ 'AGENTS.md': '# P\n\n## Critical flows\n\n- checkout\n', ...files })) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), s) }
+      const repo = join(dir, 'shop')
+      mkdirSync(join(repo, 'src/billing'), { recursive: true }); writeFileSync(join(repo, 'src/billing/fee.go'), 'package billing\n')
+      execFileSync('git', ['init', '-q', repo]); execFileSync('git', ['-C', repo, 'add', '-A'])
+      return spawnSync(process.execPath, [fileURLToPath(import.meta.url), dir], { encoding: 'utf8' }).stdout
+    }
+    const ran = { '.scratch/.wave-review/feat/LEDGER': '' }
+    const suite = { '.scratch/feat/evidence/suite/suite.log': '# suite 2026-01-01T10:00Z, tips:\nshop:test exit=0 took 8.0 min (no budget in x)\n' }
+    const grindCases = [
+      ['no grind run: no config warning', proj('g-none', {}), [], ['critical-paths', 'suite-budgets']],
+      ['grind ran, no config: both warn', proj('g-missing', ran), ['.agents/critical-paths: missing', '.agents/suite-budgets: missing'], []],
+      ['grind ran, config in place: no warning', proj('g-ok', { ...ran, ...suite, '.agents/critical-paths': '# money\nshop/src/billing/*\nnew */checkout/*\n', '.agents/suite-budgets': 'shop test 10\n' }), [], ['critical-paths', 'suite-budgets']],
+      ['a glob matching no tracked file', proj('g-stale', { ...ran, '.agents/critical-paths': 'shop/src/billing/*\nshop/src/wallet/*\n', '.agents/suite-budgets': '' }), ['`shop/src/wallet/*` matches no tracked file'], ['src/billing']],
+      ['a measured step without a line', proj('g-unbudgeted', { ...ran, ...suite, '.agents/critical-paths': 'shop/*\n', '.agents/suite-budgets': '# none yet\n' }), ['suite-budgets: 1 measured suite step without a line (shop test 10'], []],
+    ]
+    for (const [name, out, want, never] of grindCases) {
+      const ok = want.every((w) => out.split('\n').some((l) => l.startsWith('warn') && l.includes(w))) && never.every((w) => !out.split('\n').some((l) => l.startsWith('warn') && l.includes(w)))
+      if (!ok) bad++
+      console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : `\n${out}`}`)
     }
   } finally {
     rmSync(tmp, { recursive: true, force: true })
@@ -189,6 +214,27 @@ for (const r of ours) {
   if (!touched) { fails.push(`${rel(r)}/AGENTS.md: missing`); continue }
   const n = since(r, touched, BUILD_FILES.filter((f) => existsSync(join(r, f))))
   if (n > 0) warns.push(`${rel(r)}/AGENTS.md: ${n} commit(s) changed build or lint config after it was last updated; recheck its commands`)
+}
+
+// 5. grind's per-project config (grind.sh tier, grind.sh suite) in each home that ran grind: without critical-paths every
+// run is critical and pays every check; without suite-budgets no suite step is timed against a budget.
+const bashGlob = (g) => new RegExp(`^${g.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`)
+for (const home of homes(project).filter(ranGrind)) {
+  const cp = join(home, '.agents/critical-paths')
+  if (!existsSync(cp)) warns.push(`${rel(cp)}: missing, so every grind run here is critical and pays every check; write it from the AGENTS.md "Critical flows" section, or ask the user for them (/warmup, /rescout)`)
+  else {
+    // a glob matching no tracked file on the checked-out branches names code that moved; `new <glob>` lines name files to come
+    const single = existsSync(join(home, '.git'))
+    const tracked = new Map()
+    const files = (repo) => tracked.get(repo) ?? tracked.set(repo, (git(single ? home : join(home, repo), 'ls-files') || '').split('\n').filter(Boolean).map((f) => (single ? f : `${repo}/${f}`))).get(repo)
+    for (const g of readFileSync(cp, 'utf8').split('\n').map((l) => l.replace(/#.*/, '').trim()).filter((l) => l && !l.startsWith('new '))) {
+      if (!files(g.split('/')[0]).some((f) => bashGlob(g).test(f))) warns.push(`${rel(cp)}: \`${g}\` matches no tracked file on the checked-out branch; the code moved, fix the glob (/rescout)`)
+    }
+  }
+  const sb = join(home, '.agents/suite-budgets')
+  const p = propose(home)
+  if (!existsSync(sb)) warns.push(`${rel(sb)}: missing, so no final suite step is timed against a budget; \`grind.sh budgets ${project}\` proposes lines from the suite runs measured (/warmup, /rescout)`)
+  else if (p.added.length) warns.push(`${rel(sb)}: ${p.added.length} measured suite step${p.added.length === 1 ? '' : 's'} without a line (${p.added.map((l) => l.replace(/\s+#.*/, '')).join(', ')}); \`grind.sh budgets ${project}\``)
 }
 
 for (const f of fails) console.log(`FAIL ${f}`)

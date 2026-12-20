@@ -31,7 +31,8 @@ Name notes for a scoped pass `maintain-<date>-scoped.md`, so only full passes co
 
 ## Edit scope
 
-Edit only the verification skill's own directory (`.agents/skills/verify-<app>/`: SKILL.md, `features/`, and the harness scripts it owns).
+Edit only the verification skill's own directory (`.agents/skills/verify-<app>/`: SKILL.md, `features/`, and the harness scripts it owns) and grind's config beside it (`.agents/critical-paths`, `.agents/suite-budgets`).
+A scoped pass leaves grind's config alone.
 Never edit product code during a run.
 Journeys live in the product repos (`~/.claude/skills/scout/references/journeys.md`), so they are product code here: a journey that is wrong, or a main path with none, becomes a ticket, never an edit in this pass.
 A behaviour the map describes that the app no longer does is either doc drift (fix the map) or a product regression (report it to the user, do not paper over it in the map).
@@ -71,7 +72,10 @@ A product defect the pass finds (regression or not) becomes a ticket with `Statu
 5. **Triage**: wrong or missing user-POV description is doc drift, so fix it.
    Working behaviour the harness cannot drive is a harness gap, so fix it (scripts executable, invocation documented).
    App behaviour that is actually broken is a product gap: record it for the user and keep it out of this commit.
-6. **Land or stop**: for `changed`, re-read every changed file and rerun the shape check (exit 0), then commit.
+6. **Grind config** (full pass): run `node ~/.claude/skills/warmup/scripts/check-project-docs.mjs <project>`; for each `critical-paths` or `suite-budgets` warning, write or fix that file per `~/.claude/skills/warmup/references/grind-config.md`.
+   A project with no `## Critical flows` section gets that reference's one business question, asked in the outcome (in the weekly run, the notification); no file is written until the user answers.
+   These files count as `changed`, and in a project folder (not a repo) they are local files, outside the commit.
+7. **Land or stop**: for `changed`, re-read every changed file and rerun the shape check (exit 0), then commit.
    For `clean` or `blocked`, no commit; report the outcome and the coverage honestly.
 
 Keep short run notes (features covered, unreachable prerequisites, confirmed drift, outcome) in `.scratch/verify-<app>/maintain-<date>.md`; do not commit them.

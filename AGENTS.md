@@ -135,11 +135,11 @@ node hooks/<hook>.ts --selftest                          # each hook you changed
 (cd pi/extensions/lockin && node --test)                 # pi extension
 (cd pi/extensions/guards && node --test)                 # pi guards
 node pi/tui.ts --selftest                                # pi TUI harness: screen render, fake model
-bash skills/grind/grind.sh selftest && node skills/grind/metrics.ts --selftest && node skills/grind/trace.ts --selftest   # grind (status.ts, links.ts and subagents.ts --selftest run inside the selftest)
+bash skills/grind/grind.sh selftest && node skills/grind/metrics.ts --selftest && node skills/grind/trace.ts --selftest   # grind (status.ts, links.ts, subagents.ts and budgets.ts --selftest run inside the selftest)
 node skills/replay/scripts/recur.ts --selftest && node skills/replay/scripts/sessions.ts --selftest && node skills/replay/scripts/session-trends.ts --selftest && node skills/replay/scripts/tokens.ts --selftest   # replay scripts
 node skills/lore/scripts/precedent.ts --selftest         # precedent search
 node skills/tactics/scripts/request.ts --selftest       # REQUEST.md kept by machine: bind, backfill, append, the hidden split
-node skills/warmup/scripts/check-project-docs.mjs --selftest   # project docs check: the critical flows warning
+node skills/warmup/scripts/check-project-docs.mjs --selftest   # project docs check: the critical flows warning, grind config warnings
 bash skills/genre/scripts/repos.sh --selftest && bash skills/genre/scripts/release-diff.sh --selftest
 bin/waitfor.sh --selftest
 node bin/pause-session.ts --selftest                     # pause a session's children, resume on idle, exit or resume

@@ -85,7 +85,7 @@ While one lives, `./install.sh` turns each removed hook or `bin/` path into a fo
 
 Project docs (`AGENTS.md`, glossary, ADRs, design rules, the verify skill's feature map) rot as code moves.
 `skills/warmup/scripts/check-project-docs.mjs <project>` fails on provably wrong facts (dead paths, missing branches, a feature map off the feature-map shape).
-It warns on staleness (build config changed after a repo `AGENTS.md`, a week since the last full `/rescout` while code moved), and on a project `AGENTS.md` without a `## Critical flows` section.
+It warns on staleness (build config changed after a repo `AGENTS.md`, a week since the last full `/rescout` while code moved), and on a project `AGENTS.md` without a `## Critical flows` section, and on a grind home (the checkout holding grind's ledgers) without `.agents/critical-paths` or `.agents/suite-budgets`, a glob there matching no tracked file, or a measured suite step without a budget line (`skills/warmup/references/grind-config.md`).
 The check runs when `/lockin` turns on, in grind's docs-sync gate, and at the end of `/warmup`.
 A weekly full `/rescout` pass runs unattended on each repo's latest base branch (`skills/rescout/scripts/weekly.sh --install <project>`, launchd).
 Who updates which file is the "Keeping it true" table in `skills/warmup/SKILL.md`.

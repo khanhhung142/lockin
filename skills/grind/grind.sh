@@ -48,6 +48,9 @@
 #                                            logged to evidence/suite/<name>.log and a line of evidence/suite/suite.log (exit,
 #                                            minutes against <project>/.agents/suite-budgets, over it a POLISH item); pings
 #                                            the user when a step runs past twice its last green time; recheck refuses meanwhile
+#   grind.sh budgets  <project-dir>          the proposed <home>/.agents/suite-budgets per grind home (budgets.ts): its lines as
+#                                            written, a line per measured step it lacks (median green run + 25%), hand-built
+#                                            runs as comments; nothing measured, no line; read-only
 #   grind.sh tier     <feature-dir>          "standard" or "critical" and why: the run's diff touches a glob of
 #                                            <project>/.agents/critical-paths or adds a screen; read-only
 #   grind.sh wave     <feature-dir> <NN>...  append "## Wave <n>" to WAVES.md with its ticket list and four items as TODO,
@@ -1775,6 +1778,7 @@ false red-e2e
   out=$(node "$(dirname "$self")/metrics.ts" --selftest 2>&1); has "selftest ok" && ok "S metrics.ts --selftest" || bad "S metrics: $out"
   out=$(node "$(dirname "$self")/subagents.ts" --selftest 2>&1); has "selftest ok" && ok "S subagents.ts --selftest" || bad "S subagents: $out"
   out=$(node "$(dirname "$self")/findings.ts" --selftest 2>&1); has "selftest ok" && ok "S findings.ts --selftest" || bad "S findings: $out"
+  out=$(node "$(dirname "$self")/budgets.ts" --selftest 2>&1); has "selftest ok" && ok "S budgets.ts --selftest" || bad "S budgets: $out"
 
   # A. sleep periods from a pmset log (the 2026-12-05 idle sleep on AC); off macOS live skips them
   printf '%s\n' "2026-12-05 14:00:00 +0000 Sleep               	Entering Sleep state due to 'Idle Sleep':TCPKeepAlive=active Using AC (Charge:100%) 61 secs" \
@@ -2445,6 +2449,8 @@ false red-e2e
     && [ "$(cat "$iw/where.txt")" = "$iw" ] && [ -f "$fd/evidence/suite/red.log" ] && grep -qE '^su hold.[4-5]$' "$p/.scratch/.wave-review/SUITE_TIMES" && ! grep -q '^su red' "$p/.scratch/.wave-review/SUITE_TIMES" \
     && ok "SU steps run in order in the integration worktree, each logged with its exit and minutes against its budget, over budget a POLISH item, the green times kept" || bad "SU run: $out"
   out=$("$self" recheck "$tk" "$iw" 2>&1) && ok "SU once the suite ends, recheck runs" || bad "SU after: $out"
+  out=$("$self" budgets "$p" 2>&1) && has "su hold 0.01" && has "# measured: su hold median 0.1 min over 1 green run (feat), budget 0.01 kept" && ! grep -qE "^su (hold|red) [0-9]+ " <<< "$out" \
+    && ok "SU budgets keeps the file's lines and reports a measured step beside its budget, a red step measuring nothing" || bad "SU budgets: $out"
 
   # C. only grind.sh merge writes an integration branch: a test fix the orchestrator committed there itself (a 12-ticket
   # round) stops merge, recheck, gate and finish, naming it; merges, .scratch/ records and the base's commits a
@@ -2553,6 +2559,11 @@ cmd_suite(){
   echo "SUITE DONE: $pass pass, $(wc -w <<< "$failed" | tr -d ' ') fail${failed:+ (${failed# })}" >> "$sum"
   [ -z "$failed" ]; }
 
+# suite-budgets proposed from the suite times already measured (budgets.ts), so warmup and rescout write measured
+# budgets instead of guessed ones.
+cmd_budgets(){ [ $# = 1 ] && [ -d "$1" ] || { echo "usage: grind.sh budgets <project-dir>" >&2; return 1; }
+  node "$(dirname "$0")/budgets.ts" "$1"; }
+
 # A review report's findings filed by machine: bugs into their tickets' fix rounds, polish into POLISH.md (findings.ts).
 cmd_findings(){
   [ $# = 2 ] && [ -d "$1" ] && [ -f "$2" ] || { echo "usage: grind.sh findings <feature-dir> <report>" >&2; return 1; }
@@ -2562,11 +2573,11 @@ cmd_findings(){
 # shortcut: --all <project> merges nothing, its feature dirs merge with their next state command.
 cmd_metrics(){ local a; for a in "$@"; do [ ! -d "$a" ] || ! is_feature "$a" || ledger_dir "$a" >/dev/null; done
   node "$(dirname "$0")/metrics.ts" "$@"; }
-usage(){ echo "usage: grind.sh {selftest|status <dir>|reread <dir>|metrics <dir>...|metrics --all <project>|live <dir>|finish <dir> [branch]|frontier <dir>|init <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|recheck --bg <log> <dir> <ticket-file>...|evidence <dir> <dest> <file>...|findings <dir> <report>|gate <dir> [<gate> <artifact|skip: why>]|repos <dir>|check <dir>|wave <dir> <NN>...|merge <ticket-file>|tips <dir>|ask <dir> <n>...|pace <dir> <pace>|plan <dir> <NN>...|stale <ticket-file>|tier <dir>|sync <dir> [--base <branch>] [--force <reason>] [<repo>...]|suite <dir> <name>=<cmd>...}"; }
+usage(){ echo "usage: grind.sh {selftest|status <dir>|reread <dir>|metrics <dir>...|metrics --all <project>|live <dir>|finish <dir> [branch]|frontier <dir>|init <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|recheck --bg <log> <dir> <ticket-file>...|evidence <dir> <dest> <file>...|findings <dir> <report>|gate <dir> [<gate> <artifact|skip: why>]|repos <dir>|check <dir>|wave <dir> <NN>...|merge <ticket-file>|tips <dir>|ask <dir> <n>...|pace <dir> <pace>|plan <dir> <NN>...|stale <ticket-file>|tier <dir>|sync <dir> [--base <branch>] [--force <reason>] [<repo>...]|suite <dir> <name>=<cmd>...|budgets <project>}"; }
 
 # Read-only commands run as they are; any other cmd_<name> is a state command and goes through `logged`, so a command
 # added later is logged unless someone puts it here (the selftest checks the usage line against both).
-READ_ONLY=(selftest status frontier metrics repos check live tips stale tier)
+READ_ONLY=(selftest status frontier metrics repos check live tips stale tier budgets)
 c=${1:-}; [ $# = 0 ] || shift
 if [[ " ${READ_ONLY[*]} " == *" $c "* ]] || { [ "$c" = gate ] && [ $# -le 1 ]; }; then  # gate <dir> alone only prints
   case $c in status) for a in "$@"; do [ "$a" = --json ] || pack_notice "$a"; done ;; frontier) pack_notice "${1:-}" refuse || exit 1 ;; esac
