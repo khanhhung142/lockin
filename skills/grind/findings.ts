@@ -4,8 +4,8 @@
 //     node findings.ts polish <feature-dir> <NN>     stale.ts lines on stdin into POLISH.md (grind.sh recheck, deadline pace)
 //
 // The orchestrator copied findings by hand and folded polish into fix rounds; the longer rewrites drew 2-3 new bugs per
-// round, three rounds on four tickets (a 15-ticket run). A fix round now carries bugs only, and polish waits for the one
-// POLISH ticket at the final gates (wave-review.md "Orchestrator, after the report").
+// round, three rounds on four tickets (a 15-ticket run). A fix round now carries bugs only, and polish waits in
+// POLISH.md for the user's pick at Gate 4 (wave-review.md "Orchestrator, after the report").
 //
 // A finding is a heading `### <n>. \`bug\` <title>` (or `polish`) whose body has a line `- Ticket: <NN>`; the body runs
 // to the next heading. Lines naming the hidden review dir are dropped (copy cited evidence with grind.sh evidence) and

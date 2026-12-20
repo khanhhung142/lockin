@@ -369,6 +369,14 @@ origin_refusal(){ local f=$1 fd feat n o q
     echo "Add \"**Origin:** T:$feat#<NN>\" (split from that ticket), \"Q:$feat#<n>\" (an answer or the user's pick) or \"gate <name>\" (a final gate's fix: $ORIGIN_GATES); any other finding stays needs-triage for the user's pick (SKILL.md, Scope)." >&2
     return 1; fi
   q=$(printf '%s' "$o" | grep -oE "Q:$feat#[0-9]+" | head -1 | grep -oE '[0-9]+$' || true)
+  # POLISH.md is an after-MR list the user picks from at Gate 4: every polish finding opened a fix round, and a
+  # week went on polish loops (Q:replay-20261220#1). A ticket filed mid-run whose Origin or slug names polish needs the pick.
+  if [ -f "$(run_of "$fd")" ] && [[ " $(run_field "$fd" tickets) " != *" $n "* ]] \
+    && { printf '%s' "$o" | grep -qiw polish || [[ $(basename "$f") == *[Pp]olish* ]]; } \
+    && { [ -z "$q" ] || ! node "$(dirname "$0")/questions.ts" answered "$fd" "$q"; }; then
+    echo "$(basename "$f"): not started, it builds POLISH items, which wait for the user's pick at Gate 4 (REVIEW.html lists them): its **Origin:** cites no answered Q:$feat#<n>." >&2
+    echo "Leave it until the user picks; then cite the pick: \"**Origin:** Q:$feat#<n>\"." >&2
+    return 1; fi
   if grep -qi 'older than this run' "$f" && { [ -z "$q" ] || ! node "$(dirname "$0")/questions.ts" answered "$fd" "$q"; }; then
     echo "$(basename "$f"): not started, it fixes something older than this run, which only the user's pick brings into it: its **Origin:** line cites no answered Q:$feat#<n>." >&2
     echo "Leave it needs-triage and list it in the end-of-run ask (SKILL.md, Scope); once the user picks it, cite that answer: \"**Origin:** Q:$feat#<n>\"." >&2
@@ -2056,6 +2064,15 @@ false red-e2e
   out=$("$self" set "$tk" in-progress 2>&1) && bad "O an older defect without the user's pick must not start" \
     || { has "older than this run" && has "answered Q:feat#<n>" && ok "O set in-progress refuses an older-than-this-run ticket whose Origin cites no answer" || bad "O older: $out"; }
   sed -i '' 's/^\*\*Origin:\*\* .*/**Origin:** Q:feat#1/' "$tk"; out=$("$self" set "$tk" in-progress 2>&1) && ok "O the user's pick (an answered Q:) lets it start" || bad "O picked: $out"
+  # polish is an after-MR list the user picks from at Gate 4: every finding opened a fix round and a week went on
+  # polish loops (Q:replay-20261220#1)
+  tk=$(ticket "$fd" 19); printf '**Origin:** gate fixwave, POLISH 1-3\n' >> "$tk"; local tp; tp=$("$self" new "$fd" polish-pass); printf '**Origin:** gate fixwave\n' >> "$tp"
+  sed -i '' 's/needs-triage/ready/; /^\*\*Origin:\*\* </d' "$tp"
+  out=$("$self" set "$tk" in-progress 2>&1) && bad "O a ticket building POLISH items without the user's pick must not start" \
+    || { has "builds POLISH items" && has "Gate 4" && ! "$self" set "$tp" in-progress >/dev/null 2>&1 \
+      && ok "O set in-progress refuses a polish ticket (its Origin names POLISH, or its slug) the user did not pick" || bad "O polish: $out"; }
+  sed -i '' 's/^\*\*Origin:\*\* .*/**Origin:** Q:feat#1 (the user picked POLISH 1-3)/' "$tk"; out=$("$self" set "$tk" in-progress 2>&1) \
+    && ok "O the user's pick cited, a polish ticket starts" || bad "O polish picked: $out"
   # a second /to-tickets batch the user approved (a phase 2) joins the run's planned tickets; a needs-triage one does not
   local pb; pb=$("$self" new "$fd" phase-two 2>&1); out=$("$self" plan "$fd" "$(num_of "$pb")" 2>&1) && bad "O plan must refuse a needs-triage ticket" \
     || { has "is needs-triage" && ok "O plan refuses a needs-triage ticket" || bad "O plan triage: $out"; }

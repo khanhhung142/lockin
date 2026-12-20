@@ -76,11 +76,10 @@ Record the review on the ledger before the next wave's tickets close: `grind.sh 
   On a ticket with a corpus box (`corpus-gate.md`), the cases are the corpus: Expected asks the implementer to rerun the whole corpus comparison against the tip before the fix and list every verdict that changed, so a fix for the shapes the report names cannot break shapes it does not; when the same matcher comes back a second time, the fix round asks for a key recorded where the input is written instead of another parsing rule.
   A `bug` on a user path also asks, in the fix round, for the journey assertion that catches it, red on the old code first (`journeys.md` "When they disagree"): into the journey that missed it, or a new journey when the path is one `journeys.md` says gets one.
   When the defect is two places disagreeing on one value, write the fix round as the rule and its owner (`every place that shows <value> takes it from <owner>; the old copies go`), with the places found so far as examples, and read the implementer's `copies_left` before merging.
-  Review the fix round once, limited to its diff. A `bug` still left after that one round sets the ticket `needs-human` with the defect in the file; never run a second fix round on your own. `polish` from that re-review goes to `POLISH.md`.
-- **`polish` on code this wave wrote: `grind.sh findings` appended it to `.scratch/<feature>/POLISH.md`** (one numbered entry per defect). It runs once, as one ticket, in the final gates' fix wave (grind step 5.4).
-  A new `POLISH.md` ends with the `## Cleanup` section below; the polish ticket is not done until every line of it is done or marked `kept: <reason>`.
+  Review the fix round once, limited to its diff. A `bug` still left after that one round sets the ticket `needs-human` with the defect in the file; never run a second fix round on your own. `polish` from that re-review goes to `POLISH.md` too.
+- **`polish` on code this wave wrote: `grind.sh findings` appended it to `.scratch/<feature>/POLISH.md`** (one numbered entry per defect), an after-MR list: REVIEW.html shows it at Gate 4 and the user picks what gets built (grind step 5.4).
+  A new `POLISH.md` ends with the `## Cleanup` section below; the final fix wave's cleanup ticket is not done until every line of it is done or marked `kept: <reason>`.
 - **An older defect seen on the way** follows the grind "Scope" rule: `needs-triage`, asked at the end of the run.
-- The final `POLISH.md` ticket is reviewed once; whatever is left is reported to the human, never refiled.
 
 ### `POLISH.md` cleanup template
 
