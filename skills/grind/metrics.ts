@@ -48,7 +48,7 @@ function star(dir: string): string[] {
 }
 
 // The checkout that owns .worktrees/ (grind.sh home_of): a feature dir inside a worktree maps to the main one.
-function homeOf(fd: string): string {
+export function homeOf(fd: string): string {
   const p = real(join(fd, "..", ".."));
   const r = spawnSync("git", ["-C", p, "rev-parse", "--git-common-dir"], { encoding: "utf8" });
   if (r.status !== 0) return p;
@@ -57,11 +57,11 @@ function homeOf(fd: string): string {
 
 // The run's records outside the feature dir (grind.sh ledger_dir): <home>/.scratch/.wave-review/<feature>, so removing
 // an integration worktree that holds the feature dir never takes them along.
-const ledgerDir = (fd: string) => join(homeOf(fd), basename(dirname(real(fd))), ".wave-review", basename(real(fd)));
+export const ledgerDir = (fd: string) => join(homeOf(fd), basename(dirname(real(fd))), ".wave-review", basename(real(fd)));
 
-const tickets = (fd: string) => sortStr(star(join(fd, "issues")).filter((f) => f.endsWith(".md") && basename(f) !== "00-index.md"));
+export const tickets = (fd: string) => sortStr(star(join(fd, "issues")).filter((f) => f.endsWith(".md") && basename(f) !== "00-index.md"));
 
-function statusWord(f: string): string {
+export function statusWord(f: string): string {
   for (const x of lines(f)) {
     if (/^\**Status:/i.test(x)) {
       const m = x.replace(/^\**Status:\**\s*/i, "").replaceAll("*", "").trim().toLowerCase().match(/^[a-z-]+/);
@@ -72,7 +72,7 @@ function statusWord(f: string): string {
 }
 
 // bug / polish / untagged / skip per finding heading or numbered tagged line under a Findings section.
-function findings(report: string): string[] {
+export function findings(report: string): string[] {
   const out: string[] = [];
   let inf = false;
   const excl = /[Oo]ut.of.scope|Known|not findings|Not findings|Notes|Cleared|Older/;
@@ -93,7 +93,7 @@ function findings(report: string): string[] {
   return out;
 }
 
-function spar(p: string): number {
+export function spar(p: string): number {
   let n = 0, s = false;
   for (const x of lines(p)) {
     if (x.startsWith("## ")) s = /Dropped|Business|Intent/.test(x);
@@ -148,7 +148,7 @@ function metrics(fd0: string): Metrics {
 }
 
 // Feature dirs with 5+ tickets; a feature in several checkouts counts once, the copy with the newest ticket edit.
-function features(project0: string): string[] {
+export function features(project0: string): string[] {
   const project = real(project0);
   const best = new Map<string, [number, string]>();
   const issues = [
@@ -188,7 +188,7 @@ function table(fds: string[], project?: string): string {
 }
 
 // The Event log grind.sh writes beside the ledger (grind.sh events_of): time, command, ticket, exit, first stderr line, session.
-const eventsOf = (fd: string) => join(ledgerDir(fd), "EVENTS.tsv");
+export const eventsOf = (fd: string) => join(ledgerDir(fd), "EVENTS.tsv");
 
 // Whether an Event log line is a refusal, for this report and replay's recur.ts alike: exit not 0, except a recheck whose
 // commands ran and failed, which is the mistake running, not a block (no reason: older grind.sh printed its FAIL line on
