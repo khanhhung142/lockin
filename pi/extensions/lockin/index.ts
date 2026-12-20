@@ -57,7 +57,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 // @ts-ignore -- plain .mjs core, no types needed
-import * as core from "./core.mjs";
+import * as core from "./core.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fs.realpathSync(fileURLToPath(import.meta.url))), "../../..");
 const LOCKIN_AGENTS_DIR = path.join(REPO_ROOT, "agents");
@@ -78,8 +78,23 @@ const MAX_DEPTH = 3;
 // How long a child may linger after agent_settled before it is stopped.
 const SETTLE_GRACE_MS = 2_000;
 
-/** A component whose lines core already fit to the width; truncateToWidth only catches a cell pi-tui counts differently. */
-const fitted = (lines: (width: number) => string[]) => ({ render: (width: number) => lines(width).map((line) => truncateToWidth(line, width)), invalidate() {} });
+/**
+ * A component whose lines core already fit to the width; truncateToWidth only catches a cell pi-tui counts differently.
+ * pi renders widgets from a timer, where a throw is an uncaught exception that ends pi, so a failing render shows its
+ * error as the component's one line instead.
+ */
+const fitted = (what: string, lines: (width: number) => string[]) => ({
+	render: (width: number) => {
+		let out: string[];
+		try {
+			out = lines(width);
+		} catch (e) {
+			out = [`lockin ${what}: render failed: ${(e as Error)?.message ?? e}`];
+		}
+		return out.map((line) => truncateToWidth(line, width));
+	},
+	invalidate() {},
+});
 
 const TaskSchema = Type.Object({
 	agent: Type.Optional(Type.String()),
@@ -389,7 +404,7 @@ export default function (pi: ExtensionAPI) {
 		else
 			ui.setWidget(BOARD_WIDGET, (tui: any, theme: any) => {
 				board.tui = tui;
-				return fitted((width) => core.boardLines(boardState(), width, (color: string, text: string) => theme.fg(color, text)));
+				return fitted("board", (width) => core.boardLines(boardState(), width, (color: string, text: string) => theme.fg(color, text)));
 			});
 	};
 	const boardStop = () => {
@@ -657,7 +672,7 @@ export default function (pi: ExtensionAPI) {
 		// Every row is one terminal line at any width, cut like the Board (core.liveLines); only the expanded output wraps.
 		renderCall(args: any, theme: any) {
 			const paint = (color: string, text: string) => theme.fg(color, color === "toolTitle" ? theme.bold(text) : text);
-			return fitted((width) => [core.liveCallLine(args, width, paint)]);
+			return fitted("subagent call", (width) => [core.liveCallLine(args, width, paint)]);
 		},
 
 		renderResult(result: any, { expanded }: { expanded: boolean }, theme: any, context: any) {
@@ -669,7 +684,7 @@ export default function (pi: ExtensionAPI) {
 			const list: any[] = context?.args?.chain ?? context?.args?.tasks ?? [];
 			const body = !details.running && result.content?.[0]?.type === "text" ? result.content[0].text : "";
 			const output = expanded && body ? new Text(body, 0, 0) : undefined;
-			return fitted((width) => {
+			return fitted("subagent result", (width) => {
 				const lines = core.liveLines(details, list, width, (color: string, text: string) => theme.fg(color, text));
 				if (output) return [...lines, "", ...output.render(width)];
 				return body ? [...lines, `     ${theme.fg("muted", "(ctrl+o to expand)")}`] : lines;

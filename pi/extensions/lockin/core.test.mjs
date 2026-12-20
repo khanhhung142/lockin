@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
-import * as core from "./core.mjs";
+import * as core from "./core.ts";
 
 test("frontmatter: Claude Code agent with comma tools and Cursor keys", () => {
 	const text = `---
