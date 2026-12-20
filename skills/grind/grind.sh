@@ -2436,7 +2436,7 @@ false red-e2e
   mkdir -p "$p/.agents" "$fd/evidence/01"; printf '# repo step minutes\nsu hold 0.01\nsu red 30\n' > "$p/.agents/suite-budgets"; echo true > "$fd/evidence/01/tests.sh"
   mkdir -p "$p/.scratch/.wave-review"; printf 'su hold\t1\n' > "$p/.scratch/.wave-review/SUITE_TIMES"
   out=$("$self" suite "$fd" 'hold' 2>&1) && bad "SU a step without its command must refuse" || { has "is no <name>=<cmd>" && ok "SU suite refuses a step that is no <name>=<cmd>" || bad "SU usage: $out"; }
-  out=$(GRIND_SUITE_POLL=0.2 GRIND_NOTIFY=$t/notify-ok.mjs SENT=$t/su-sent.txt "$self" suite "$fd" 'hold=sleep 4; pwd > where.txt' 'red=exit 3' 2>&1)
+  out=$(GRIND_SUITE_POLL=0.2 GRIND_NOTIFY=$t/notify-ok.mjs SENT=$t/su-sent.txt "$self" suite "$fd" 'hold=sleep 4; pwd > where.txt; echo "$SUITE_JOBS $(ps -o nice= -p $$)" > jobs.txt' 'red=exit 3' 2>&1)
   has "started suite (pid" && has "waitfor.sh --log $fd/evidence/suite/suite.log --until '^SUITE DONE'" || bad "SU start: $out"
   WAITFOR_INTERVAL=0.2 "$(dirname "$self")/../../bin/waitfor.sh" --log "$fd/evidence/suite/suite.log" --until '^== hold start' --timeout 20 >/dev/null
   local rc; rc=$("$self" recheck "$tk" "$iw" 2>&1) && bad "SU recheck while the suite runs must refuse" || { grep -qF "recheck refused: suite feat hold is running" <<< "$rc" || bad "SU hold: $rc"; }
@@ -2446,8 +2446,8 @@ false red-e2e
     && ok "SU a step past twice its last green time pings the user once; recheck and another suite wait for the runner" || bad "SU overrun: $out / $rc / $s2"
   has "hold exit=0 took 0.1 min, over its budget of 0.01 min: POLISH 1" && grep -q '^1\. Ticket -\. test budget: su hold took 0.1 min, budget 0.01; cut or merge tests' "$fd/POLISH.md" \
     && has "red exit=3 took 0.0 min (budget 30 min)" && has "red has no green run to time it by yet" && has "SUITE DONE: 1 pass, 1 fail (red)" && has "su feature/feat" \
-    && [ "$(cat "$iw/where.txt")" = "$iw" ] && [ -f "$fd/evidence/suite/red.log" ] && grep -qE '^su hold.[4-5]$' "$p/.scratch/.wave-review/SUITE_TIMES" && ! grep -q '^su red' "$p/.scratch/.wave-review/SUITE_TIMES" \
-    && ok "SU steps run in order in the integration worktree, each logged with its exit and minutes against its budget, over budget a POLISH item, the green times kept" || bad "SU run: $out"
+    && [ "$(cat "$iw/where.txt")" = "$iw" ] && grep -qE '^[1-9][0-9]* +10$' "$iw/jobs.txt" && [ -f "$fd/evidence/suite/red.log" ] && grep -qE '^su hold.[4-5]$' "$p/.scratch/.wave-review/SUITE_TIMES" && ! grep -q '^su red' "$p/.scratch/.wave-review/SUITE_TIMES" \
+    && ok "SU steps run in order in the integration worktree, at nice 10 with SUITE_JOBS, each logged with its exit and minutes against its budget, over budget a POLISH item, the green times kept" || bad "SU run: $out"
   out=$("$self" recheck "$tk" "$iw" 2>&1) && ok "SU once the suite ends, recheck runs" || bad "SU after: $out"
   out=$("$self" budgets "$p" 2>&1) && has "su hold 0.01" && has "# measured: su hold median 0.1 min over 1 green run (feat), budget 0.01 kept" && ! grep -qE "^su (hold|red) [0-9]+ " <<< "$out" \
     && ok "SU budgets keeps the file's lines and reports a measured step beside its budget, a red step measuring nothing" || bad "SU budgets: $out"
@@ -2531,13 +2531,17 @@ cmd_suite(){
     return 0; fi
   local i sum=$sdir/suite.log times budgets lock last dl start pid code el warned dur mins b line pl pass=0 failed="" log
   times=$(dirname "$(ledger_dir "$fd")")/SUITE_TIMES; budgets=$proj/.agents/suite-budgets; lock=$(suite_lock "$fd")
-  { echo "# suite $(date -u +%Y-%m-%dT%H:%MZ), tips:"; cmd_tips "$fd" 2>&1 || true; } > "$sum"
+  # The suite shares the laptop with the user and the other agents: each step runs at nice 10 and gets SUITE_JOBS, half
+  # the cores, for the commands to cap their workers with (HARNESS_JOBS=$SUITE_JOBS, --workers=$SUITE_JOBS); a harness at
+  # 8 processes held the database at 450% CPU and the host at load 23 (Hung, 2026-12-21: "chạy vừa thôi đừng có bế hết").
+  local jobs; jobs=${GRIND_SUITE_JOBS:-$(( ($(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 2) + 1) / 2 ))}
+  { echo "# suite $(date -u +%Y-%m-%dT%H:%MZ), SUITE_JOBS=$jobs, nice ${GRIND_SUITE_NICE:-10}, tips:"; cmd_tips "$fd" 2>&1 || true; } > "$sum"
   for i in "${!names[@]}"; do name=${names[$i]}; log=$sdir/${name//:/.}.log
     printf '%s\t%s\t%s\t%s\n' "$$" "$feat" "$name" "$sum" > "$lock"
     last=$(awk -F'\t' -v k="${keys[$i]}" '$1 == k {s = $2} END {print s + 0}' "$times" 2>/dev/null || true); last=${last:-0}; dl=$((last * 2))
     echo "== $name start $(date +%H:%M:%S): ${cmds[$i]}" >> "$sum"
     [ "$dl" -gt 0 ] || echo "   $name has no green run to time it by yet: no deadline this run" >> "$sum"
-    start=$(date +%s); (cd "${dirs[$i]}" && exec bash -c "${cmds[$i]}") > "$log" 2>&1 < /dev/null & pid=$!; warned=0
+    start=$(date +%s); (cd "${dirs[$i]}" && SUITE_JOBS=$jobs exec nice -n "${GRIND_SUITE_NICE:-10}" bash -c "${cmds[$i]}") > "$log" 2>&1 < /dev/null & pid=$!; warned=0
     while kill -0 "$pid" 2>/dev/null; do sleep "${GRIND_SUITE_POLL:-15}"; el=$(( $(date +%s) - start ))
       if [ "$dl" -gt 0 ] && [ "$el" -gt "$dl" ] && [ "$warned" = 0 ]; then warned=1
         line="$feat suite: $name overran, $((el / 60)) min against $((last / 60)) min on its last green run; it may be stuck or the host overloaded (grind.sh live $fd)"
