@@ -43,6 +43,11 @@
 #                                            conflict or a red test undoes it and asks for a sync ticket; refuses a second
 #                                            sync within 24 h without --force; after gate suite, a base change to a file the
 #                                            feature changed clears suite and the later gates (gate suite records its base)
+#   grind.sh suite    <feature-dir> <name>=<cmd>...  the final suites, one step after another, detached: <name> is
+#                                            <repo>:<step> (<step> in a single-repo project), run in its integration worktree,
+#                                            logged to evidence/suite/<name>.log and a line of evidence/suite/suite.log (exit,
+#                                            minutes against <project>/.agents/suite-budgets, over it a POLISH item); pings
+#                                            the user when a step runs past twice its last green time; recheck refuses meanwhile
 #   grind.sh tier     <feature-dir>          "standard" or "critical" and why: the run's diff touches a glob of
 #                                            <project>/.agents/critical-paths or adds a screen; read-only
 #   grind.sh wave     <feature-dir> <NN>...  append "## Wave <n>" to WAVES.md with its ticket list and four items as TODO,
@@ -704,6 +709,7 @@ recheck_bg(){
   local log=${1:-} dir=${2:-} t self; shift 2 2>/dev/null || shift $#
   [ -n "$log" ] && [ -d "$dir" ] && [ $# -ge 1 ] || { echo "usage: grind.sh recheck --bg <log> <dir> <ticket-file>..." >&2; return 1; }
   for t in "$@"; do [ -f "$t" ] || { echo "no ticket file $t" >&2; return 1; }; integration_dir_refusal "$t" "$dir" || return 1; done
+  suite_refusal "$1" || return 1
   self="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; mkdir -p "$(dirname "$log")"
   nohup bash -c 'self=$1 dir=$2; shift 2; pass=0 failed=""
     for t in "$@"; do echo "== recheck $t"
@@ -731,12 +737,16 @@ integration_dir_refusal(){ local f=$1 dir=$2 wd repo br want
   if [ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" != "$wd" ]; then
     echo "recheck refused: $dir is not the top of a git worktree; give the integration worktree${want:+ $want}" >&2; return 1; fi
   [ -z "$want" ] || [ "$want" = "$wd" ] || { echo "recheck refused: $dir is not on $br; give the integration worktree $want" >&2; return 1; }; }
+# Rechecks beside a suite made two suite rounds fail from host load (8 h for nothing): a running suite holds them.
+suite_refusal(){ local feat step pid log; IFS=$'\t' read -r feat step pid log <<< "$(suite_running "$(feature_of "$1")")"; [ -n "$pid" ] || return 0
+  echo "recheck refused: suite $feat $step is running (pid $pid); rechecks wait for it: waitfor.sh --log $log --until '^SUITE DONE' --timeout <s>" >&2; return 1; }
 cmd_recheck(){
   [ "${1:-}" != --bg ] || { shift; recheck_bg "$@"; return; }
   local fresh=0; [ "${1:-}" = --fresh ] && { fresh=1; shift; }
   local f=${1:-} dir=${2:-}; shift 2 2>/dev/null || true
   [ -f "$f" ] && [ -d "$dir" ] || { echo "usage: grind.sh recheck [--fresh] <ticket-file> <dir> [<cmd>...]" >&2; return 1; }
   integration_dir_refusal "$f" "$dir" || return 1
+  suite_refusal "$f" || return 1
   local ev l; ev="$(feature_of "$f")/evidence/$(num_of "$f")"
   if [ $# = 0 ]; then
     [ -f "$ev/tests.sh" ] || { echo "no commands given and no $ev/tests.sh (the implementer writes its tests field there)" >&2; echo "$TESTS_RULES" >&2; return 1; }
@@ -2385,6 +2395,27 @@ false red-e2e
     && ok "SY after gate suite, a base change to a file the feature changed clears suite" || bad "SY suite overlap: $out"
   else ok "SY skipped: no go on this host"; fi
 
+  # SU. the final suites through one runner: hand-built ones wrote a wrong exit=, ran beside rechecks (8 h of host-load
+  # reds) and crawled 5 h unwatched (Q:replay-20261220#6); budgets per step, over budget a POLISH item
+  p=$t/su; git init -q -b main "$p"; git -C "$p" commit -q --allow-empty -m init; printf '.scratch/\n.worktrees/\n.agents/\n' > "$p/.git/info/exclude"
+  iw=$p/.worktrees/int; git -C "$p" worktree add -q -b feature/feat "$iw" main; fd=$p/.scratch/feat; tk=$(ticket "$fd" 01)
+  mkdir -p "$p/.agents" "$fd/evidence/01"; printf '# repo step minutes\nsu hold 0.01\nsu red 30\n' > "$p/.agents/suite-budgets"; echo true > "$fd/evidence/01/tests.sh"
+  mkdir -p "$p/.scratch/.wave-review"; printf 'su hold\t1\n' > "$p/.scratch/.wave-review/SUITE_TIMES"
+  out=$("$self" suite "$fd" 'hold' 2>&1) && bad "SU a step without its command must refuse" || { has "is no <name>=<cmd>" && ok "SU suite refuses a step that is no <name>=<cmd>" || bad "SU usage: $out"; }
+  out=$(GRIND_SUITE_POLL=0.2 GRIND_NOTIFY=$t/notify-ok.mjs SENT=$t/su-sent.txt "$self" suite "$fd" 'hold=sleep 4; pwd > where.txt' 'red=exit 3' 2>&1)
+  has "started suite (pid" && has "waitfor.sh --log $fd/evidence/suite/suite.log --until '^SUITE DONE'" || bad "SU start: $out"
+  WAITFOR_INTERVAL=0.2 "$(dirname "$self")/../../bin/waitfor.sh" --log "$fd/evidence/suite/suite.log" --until '^== hold start' --timeout 20 >/dev/null
+  local rc; rc=$("$self" recheck "$tk" "$iw" 2>&1) && bad "SU recheck while the suite runs must refuse" || { grep -qF "recheck refused: suite feat hold is running" <<< "$rc" || bad "SU hold: $rc"; }
+  local s2; s2=$("$self" suite "$fd" 'x=true' 2>&1) && bad "SU a second suite must refuse"
+  WAITFOR_INTERVAL=0.2 "$(dirname "$self")/../../bin/waitfor.sh" --log "$fd/evidence/suite/suite.log" --until '^SUITE DONE' --timeout 60 >/dev/null; out=$(cat "$fd/evidence/suite/suite.log")
+  has "feat suite: hold overran" && grep -q 'hold overran' "$t/su-sent.txt" 2>/dev/null && grep -qF "recheck refused: suite feat hold is running" <<< "$rc" && grep -qF "is still running" <<< "$s2" \
+    && ok "SU a step past twice its last green time pings the user once; recheck and another suite wait for the runner" || bad "SU overrun: $out / $rc / $s2"
+  has "hold exit=0 took 0.1 min, over its budget of 0.01 min: POLISH 1" && grep -q '^1\. Ticket -\. test budget: su hold took 0.1 min, budget 0.01; cut or merge tests' "$fd/POLISH.md" \
+    && has "red exit=3 took 0.0 min (budget 30 min)" && has "red has no green run to time it by yet" && has "SUITE DONE: 1 pass, 1 fail (red)" && has "su feature/feat" \
+    && [ "$(cat "$iw/where.txt")" = "$iw" ] && [ -f "$fd/evidence/suite/red.log" ] && grep -qE '^su hold.[4-5]$' "$p/.scratch/.wave-review/SUITE_TIMES" && ! grep -q '^su red' "$p/.scratch/.wave-review/SUITE_TIMES" \
+    && ok "SU steps run in order in the integration worktree, each logged with its exit and minutes against its budget, over budget a POLISH item, the green times kept" || bad "SU run: $out"
+  out=$("$self" recheck "$tk" "$iw" 2>&1) && ok "SU once the suite ends, recheck runs" || bad "SU after: $out"
+
   # C. only grind.sh merge writes an integration branch: a test fix the orchestrator committed there itself (a 12-ticket
   # round) stops merge, recheck, gate and finish, naming it; merges, .scratch/ records and the base's commits a
   # fast-forward brings in once the feature merged into its base do not
@@ -2425,6 +2456,73 @@ false red-e2e
   [ "$fails" = 0 ] && echo "selftest ok" || { echo "selftest: $fails failed"; return 1; }
 }
 
+# The final suites ran from hand-built runners: one wrote a wrong exit=, rechecks ran beside them and the host load
+# turned two rounds (8 h) into nothing, and an admin e2e crawled for 5 h with nobody told (Q:replay-20261220#6).
+# suite runs <name>=<cmd> steps one after another, detached; <name> is <repo>:<step> (<step> alone in a single-repo
+# project) and the command runs in that repo's integration worktree. Each step logs to evidence/suite/<name>.log and
+# gets a line in evidence/suite/suite.log (exit, minutes against <project>/.agents/suite-budgets, "<repo> <step>
+# <minutes>" per line), which starts with the tips and ends "SUITE DONE: <n> pass, <n> fail (<names>)". A step
+# running past twice its last green time (SUITE_TIMES beside the ledgers) pings the user once; one over its budget
+# goes to POLISH.md as a test-budget item. While it runs, SUITE.lock beside the ledgers holds every recheck and suite.
+suite_lock(){ local d; d=$(dirname "$(ledger_dir "$1")"); mkdir -p "$d"; echo "$d/SUITE.lock"; }
+# "<feature>\t<step>\t<pid>\t<summary log>" of a suite running in this project, or nothing (a dead runner's lock goes).
+suite_running(){ local l pid feat step log; l=$(suite_lock "$1"); [ -f "$l" ] || return 0
+  IFS=$'\t' read -r pid feat step log < "$l" || true
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then printf '%s\t%s\t%s\t%s\n' "$feat" "$step" "$pid" "$log"; else rm -f "$l"; fi; }
+SUITE_USE='usage: grind.sh suite <feature-dir> <name>=<cmd>... (<name>: <repo>:<step>, or <step> in a single-repo project)'
+cmd_suite(){
+  local fd=${1:-} s name repo step cmd proj feat br iw guard g sdir run; shift 2>/dev/null || true
+  [ -d "$fd" ] && [ $# -ge 1 ] || { echo "$SUITE_USE" >&2; return 1; }
+  fd=$(cd "$fd" && pwd -P); feat=$(basename "$fd"); proj=$(home_of "$fd"); sdir=$fd/evidence/suite
+  guard=${GRIND_TEST_GUARD:-$HOME/.agents/hooks/test_guard.ts}
+  local names=() dirs=() cmds=() keys=()
+  for s in "$@"; do name=${s%%=*}; cmd=${s#*=}
+    [[ $s == *=* && $name =~ ^([A-Za-z0-9._-]+:)?[A-Za-z0-9._-]+$ && -n $cmd ]] || { echo "suite refused: '$s' is no <name>=<cmd>" >&2; echo "$SUITE_USE" >&2; return 1; }
+    step=${name#*:}; repo=""; [ "$step" = "$name" ] || repo=${name%%:*}
+    if git -C "$proj" rev-parse --show-toplevel >/dev/null 2>&1; then [ -z "$repo" ] || [ "$repo" = "$(basename "$proj")" ] || { echo "suite refused: $proj is a single-repo project, not $repo" >&2; return 1; }; repo=$proj
+    else [ -n "$repo" ] || { echo "suite refused: name the repo of '$name' (<repo>:<step>=<cmd>), a multi-repo project" >&2; return 1; }; repo=$proj/$repo; fi
+    br=$(integration_branch "$repo" "$feat" 2>/dev/null) && iw=$(integration_worktree "$repo" "$br") && [ -n "$iw" ] \
+      || { echo "suite refused: $repo has no checked-out integration branch of $feat" >&2; return 1; }
+    [ ! -f "$guard" ] || g=$(node "$guard" --check "$cmd") || { echo "suite refused: ${g:-the test guard refused $cmd}" >&2; return 1; }
+    names+=("$name"); dirs+=("$iw"); cmds+=("$cmd"); keys+=("$(basename "$repo") $step"); done
+  if [ -z "${GRIND_SUITE_FG:-}" ]; then
+    run=$(suite_running "$fd")
+    [ -z "$run" ] || { echo "suite refused: suite $(cut -f1,2 <<< "$run" | tr '\t' ' ') is still running (pid $(cut -f3 <<< "$run"))" >&2; return 1; }
+    mkdir -p "$sdir"; : > "$sdir/suite.log"
+    GRIND_SUITE_FG=1 nohup "$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")" suite "$fd" "$@" > "$sdir/suite.out" 2>&1 < /dev/null &
+    printf '%s\t%s\t%s\t%s\n' "$!" "$feat" "${names[0]}" "$sdir/suite.log" > "$(suite_lock "$fd")"
+    echo "started suite (pid $!): ${names[*]}; rechecks wait for it; wait with: waitfor.sh --log $sdir/suite.log --until '^SUITE DONE' --timeout <s>"
+    return 0; fi
+  local i sum=$sdir/suite.log times budgets lock last dl start pid code el warned dur mins b line pl pass=0 failed="" log
+  times=$(dirname "$(ledger_dir "$fd")")/SUITE_TIMES; budgets=$proj/.agents/suite-budgets; lock=$(suite_lock "$fd")
+  { echo "# suite $(date -u +%Y-%m-%dT%H:%MZ), tips:"; cmd_tips "$fd" 2>&1 || true; } > "$sum"
+  for i in "${!names[@]}"; do name=${names[$i]}; log=$sdir/${name//:/.}.log
+    printf '%s\t%s\t%s\t%s\n' "$$" "$feat" "$name" "$sum" > "$lock"
+    last=$(awk -F'\t' -v k="${keys[$i]}" '$1 == k {s = $2} END {print s + 0}' "$times" 2>/dev/null || true); last=${last:-0}; dl=$((last * 2))
+    echo "== $name start $(date +%H:%M:%S): ${cmds[$i]}" >> "$sum"
+    [ "$dl" -gt 0 ] || echo "   $name has no green run to time it by yet: no deadline this run" >> "$sum"
+    start=$(date +%s); (cd "${dirs[$i]}" && exec bash -c "${cmds[$i]}") > "$log" 2>&1 < /dev/null & pid=$!; warned=0
+    while kill -0 "$pid" 2>/dev/null; do sleep "${GRIND_SUITE_POLL:-15}"; el=$(( $(date +%s) - start ))
+      if [ "$dl" -gt 0 ] && [ "$el" -gt "$dl" ] && [ "$warned" = 0 ]; then warned=1
+        line="$feat suite: $name overran, $((el / 60)) min against $((last / 60)) min on its last green run; it may be stuck or the host overloaded (grind.sh live $fd)"
+        echo "   $line" >> "$sum"; printf '%s\n' "$line" | node "$NOTIFY" say grind >/dev/null 2>&1 || true; fi; done
+    code=0; wait "$pid" || code=$?; dur=$(( $(date +%s) - start )); mins=$(awk -v d="$dur" 'BEGIN {printf "%.1f", d / 60}')
+    b=$(awk -v r="${keys[$i]% *}" -v s="${keys[$i]#* }" '$1 == r && $2 == s {print $3}' "$budgets" 2>/dev/null || true)
+    line="$name exit=$code took $mins min"
+    if [ -z "$b" ]; then line="$line (no budget in $budgets)"
+    elif awk -v d="$dur" -v b="$b" 'BEGIN {exit !(d > b * 60)}'; then
+      pl=$(node "$(dirname "$0")/findings.ts" note "$fd" "(suite $(date -u +%Y-%m-%dT%H:%MZ) ${keys[$i]})" "test budget: ${keys[$i]} took $mins min, budget $b; cut or merge tests" 2>&1) || pl="POLISH.md not written: $pl"
+      line="$line, over its budget of $b min: $pl"
+    else line="$line (budget $b min)"; fi
+    echo "$line" >> "$sum"
+    if [ "$code" = 0 ]; then pass=$((pass + 1))
+      { awk -F'\t' -v k="${keys[$i]}" '$1 != k' "$times" 2>/dev/null || true; printf '%s\t%s\n' "${keys[$i]}" "$dur"; } > "$times.tmp" && mv "$times.tmp" "$times"
+    else failed="$failed $name"; fi
+  done
+  rm -f "$lock"
+  echo "SUITE DONE: $pass pass, $(wc -w <<< "$failed" | tr -d ' ') fail${failed:+ (${failed# })}" >> "$sum"
+  [ -z "$failed" ]; }
+
 # A review report's findings filed by machine: bugs into their tickets' fix rounds, polish into POLISH.md (findings.ts).
 cmd_findings(){
   [ $# = 2 ] && [ -d "$1" ] && [ -f "$2" ] || { echo "usage: grind.sh findings <feature-dir> <report>" >&2; return 1; }
@@ -2434,7 +2532,7 @@ cmd_findings(){
 # shortcut: --all <project> merges nothing, its feature dirs merge with their next state command.
 cmd_metrics(){ local a; for a in "$@"; do [ ! -d "$a" ] || ! is_feature "$a" || ledger_dir "$a" >/dev/null; done
   node "$(dirname "$0")/metrics.ts" "$@"; }
-usage(){ echo "usage: grind.sh {selftest|status <dir>|reread <dir>|metrics <dir>...|metrics --all <project>|live <dir>|finish <dir> [branch]|frontier <dir>|init <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|recheck --bg <log> <dir> <ticket-file>...|evidence <dir> <dest> <file>...|findings <dir> <report>|gate <dir> [<gate> <artifact|skip: why>]|repos <dir>|check <dir>|wave <dir> <NN>...|merge <ticket-file>|tips <dir>|ask <dir> <n>...|pace <dir> <pace>|plan <dir> <NN>...|stale <ticket-file>|tier <dir>|sync <dir> [--base <branch>] [--force <reason>] [<repo>...]}"; }
+usage(){ echo "usage: grind.sh {selftest|status <dir>|reread <dir>|metrics <dir>...|metrics --all <project>|live <dir>|finish <dir> [branch]|frontier <dir>|init <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|recheck --bg <log> <dir> <ticket-file>...|evidence <dir> <dest> <file>...|findings <dir> <report>|gate <dir> [<gate> <artifact|skip: why>]|repos <dir>|check <dir>|wave <dir> <NN>...|merge <ticket-file>|tips <dir>|ask <dir> <n>...|pace <dir> <pace>|plan <dir> <NN>...|stale <ticket-file>|tier <dir>|sync <dir> [--base <branch>] [--force <reason>] [<repo>...]|suite <dir> <name>=<cmd>...}"; }
 
 # Read-only commands run as they are; any other cmd_<name> is a state command and goes through `logged`, so a command
 # added later is logged unless someone puts it here (the selftest checks the usage line against both).

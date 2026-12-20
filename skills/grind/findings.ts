@@ -2,6 +2,7 @@
 //
 //     node findings.ts <feature-dir> <report>        (grind.sh findings <feature-dir> <report>)
 //     node findings.ts polish <feature-dir> <NN>     stale.ts lines on stdin into POLISH.md (grind.sh recheck, deadline pace)
+//     node findings.ts note <feature-dir> <mark> <text>  one item into POLISH.md, once per mark (grind.sh suite, a test budget)
 //
 // The orchestrator copied findings by hand and folded polish into fix rounds; the longer rewrites drew 2-3 new bugs per
 // round, three rounds on four tickets (a 15-ticket run). A fix round now carries bugs only, and polish waits in
@@ -156,10 +157,11 @@ function selftest(): number {
 if (import.meta.main) {
 	const a = process.argv.slice(2);
 	if (a[0] === "--selftest") process.exitCode = selftest();
+	else if (a[0] === "note" && a.length === 4 && existsSync(a[1])) console.log(`POLISH ${addPolish(a[1], [{ ticket: "", title: a[3], mark: a[2], body: [] }])[0] ?? "(already filed)"}`);
 	else if (a[0] === "polish" && a.length === 3 && existsSync(a[1])) console.log(polishStale(a[1], a[2], readFileSync(0, "utf8").split("\n")));
 	else if (a.length === 2 && existsSync(a[0]) && existsSync(a[1])) {
 		const r = file(a[0], a[1]);
 		for (const l of r.lines) (r.code ? console.error : console.log)(l);
 		process.exitCode = r.code;
-	} else { console.error("usage: findings.ts <feature-dir> <report> | polish <feature-dir> <NN> < stale.ts lines | --selftest"); process.exitCode = 2; }
+	} else { console.error("usage: findings.ts <feature-dir> <report> | polish <feature-dir> <NN> < stale.ts lines | note <feature-dir> <mark> <text> | --selftest"); process.exitCode = 2; }
 }
