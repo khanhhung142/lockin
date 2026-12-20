@@ -82,7 +82,7 @@ Renaming them silently orphans existing data, so they kept their old names on pu
 
 | Name | Where | Why it stays |
 | --- | --- | --- |
-| `LOCKIN_ENTRY = "lockin-mode"` | `pi/extensions/lockin/core.mjs` | Session entry type stored in pi sessions; resumed sessions look it up. |
+| `LOCKIN_ENTRY = "lockin-mode"` | `pi/extensions/lockin/core.ts` | Session entry type stored in pi sessions; resumed sessions look it up. |
 | `~/.agents/lockin/retro/` | `replay` log and backups | Holds the existing change log and the backups used to revert. |
 | `~/.agents/lockin/event-logs.txt` | Event log registry: `grind.sh` appends, `replay/scripts/recur.ts` reads | Lists every grind Event log; replay scores refusals from the logs it names. |
 | `~/.agents/lockin/maintain/` | `rescout/scripts/weekly.sh` logs | Existing weekly run logs. |

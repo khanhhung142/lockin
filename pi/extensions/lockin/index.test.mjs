@@ -247,7 +247,7 @@ test("keep awake: an agent run holds one caffeinate -w <pi pid>, a child process
 	h.handlers.agent_start({}, h.ctx());
 	await settle();
 	// This Mac may be on battery under 30%, where the user's rule releases it; core.holdAwake covers that case.
-	const { parsePower, holdAwake } = await import("./core.mjs");
+	const { parsePower, holdAwake } = await import("./core.ts");
 	const power = parsePower(execFileSync("pmset", ["-g", "batt"], { encoding: "utf8" }));
 	const want = holdAwake({ running: true, now: Date.now(), power }) ? 1 : 0;
 	assert.equal(held(), want, `one caffeinate for the process (power ${JSON.stringify(power)})`);
@@ -916,4 +916,73 @@ test("stopped grind runs: a banner at session start while the run's last session
 		syncBuiltinESMExports();
 		fs.rmSync(path.join(lockin, "event-logs.txt"));
 	}
+});
+
+// ---------------------------------------------------------------------------
+// /reload and render failures
+// ---------------------------------------------------------------------------
+
+test("board: a render that throws shows its error as the Board's line instead of ending pi", async () => {
+	const h = harness();
+	const { project } = grindProject();
+	const ctx = h.ctx({ cwd: project });
+	h.handlers.tool_execution_start({ toolName: "bash", args: { command: "~/.claude/skills/grind/grind.sh status .scratch/feat" } }, ctx);
+	const view = boardView(h);
+	await until("status", () => view.render()[0].includes("done"));
+	// pi draws widgets from a timer, where a throw is an uncaught exception: a theme without a color, or a core export
+	// the running index.ts expects and an older core lacks (the /reload crash)
+	const { visibleWidth } = await import("@earendil-works/pi-tui");
+	const broken = h.widgets["lockin-board"]({ requestRender() {} }, { fg: () => { throw new TypeError("core.runningRows is not a function"); } });
+	assert.deepEqual(broken.render(80), ["lockin board: render failed: core.runningRows is not a function"]);
+	assert.ok(visibleWidth(broken.render(20)[0]) <= 20, "the error line fits the width too");
+	h.handlers.session_shutdown({}, ctx);
+});
+
+test("/reload runs index.ts against the core on disk, through pi's own loader (jiti, moduleCache off)", async () => {
+	// pi loads extensions with jiti and moduleCache: false: a .ts module is transpiled and run again on every /reload, but
+	// jiti hands a .mjs or .js module to Node's import(), whose cache no /reload clears, so a reloaded index.ts once ran
+	// against the core.mjs of the session's start and crashed pi on the first Board render (core.runningRows is not a function).
+	const { createJiti } = await import(pathToFileURL(path.join(piModules, "jiti", "lib", "jiti.mjs")).href);
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "lockin-reload-"));
+	fs.cpSync(path.join(here, "../../../hooks"), path.join(root, "hooks"), { recursive: true });
+	const dir = path.join(root, "pi", "extensions", "lockin");
+	fs.mkdirSync(dir, { recursive: true });
+	const index = path.join(dir, "index.ts");
+	fs.copyFileSync(path.join(here, "index.ts"), index);
+	const coreName = fs.readFileSync(index, "utf8").match(/^import \* as core from "\.\/(core\.[a-z]+)";$/m)?.[1];
+	assert.ok(coreName, "index.ts imports its core as `import * as core from \"./core.<ext>\"`");
+	const coreFile = path.join(dir, coreName);
+	fs.copyFileSync(path.join(here, coreName), coreFile);
+	const alias = {
+		typebox: path.join(piModules, "typebox", "build", "index.mjs"),
+		"@earendil-works/pi-tui": path.join(piModules, "@earendil-works", "pi-tui", "dist", "index.js"),
+	};
+	const load = () => createJiti(import.meta.url, { moduleCache: false, fsCache: false, alias }).import(index);
+	assert.equal(typeof (await load()).default, "function", "the session's start");
+	// a commit lands while pi runs: core gains an export and index.ts calls it, as 9741835 did with runningRows
+	fs.appendFileSync(coreFile, '\nexport function reloadProbe() {\n\treturn "the new core";\n}\n');
+	fs.appendFileSync(index, "\nexport const reloadProbe = () => core.reloadProbe();\n");
+	assert.equal((await load()).reloadProbe(), "the new core", "the /reload");
+	fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("every module a pi extension imports by a relative path is TypeScript, so /reload loads it again", () => {
+	// Follows static imports and literal import() of relative paths from every extension file. Not followed: an import() of
+	// a computed path (guards' `${g}.ts` under ~/.agents/hooks, notify's NOTIFY), each of which names a .ts file in its code.
+	const extensions = path.join(here, "..");
+	const queue = fs.readdirSync(extensions, { recursive: true }).map(String).filter((f) => /\.ts$/.test(f) && !f.includes("fixtures")).map((f) => path.join(extensions, f));
+	const seen = new Set();
+	const bad = [];
+	while (queue.length) {
+		const file = queue.pop();
+		if (seen.has(file)) continue;
+		seen.add(file);
+		for (const [, spec] of fs.readFileSync(file, "utf8").matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|^import\s*)["'](\.{1,2}\/[^"']+)["']/gm)) {
+			const target = path.resolve(path.dirname(file), spec);
+			if (/\.ts$/.test(target)) queue.push(target);
+			else bad.push(`${path.relative(extensions, file)} imports ${spec}`);
+		}
+	}
+	assert.ok(seen.size > 4, `the walk reached the extensions and their imports: ${[...seen].length}`);
+	assert.deepEqual(bad, [], "jiti hands a non-.ts module to Node's import(), whose cache outlives /reload; make it .ts");
 });
