@@ -2162,6 +2162,9 @@ false red-e2e
   p=$t/tps; for r in api web; do git init -q -b main "$p/$r"; git -C "$p/$r" commit -q --allow-empty -m init; git -C "$p/$r" branch feature/feat; done
   fd=$p/.scratch/feat; mkdir -p "$fd/issues"; printf '**Status:** done\n**Repo:** api\n' > "$fd/issues/01-a.md"; printf '**Status:** done\n**Repo:** web\n' > "$fd/issues/02-w.md"
   local wold api; bump(){ git -C "$p/$1" update-ref refs/heads/feature/feat "$(git -C "$p/$1" commit-tree -p feature/feat -m "Merge ticket" "$(git -C "$p/$1" rev-parse 'feature/feat^{tree}')")"; }
+  # tips_refusal names an old tip only when it holds a letter and a digit (no plain number): an all-digit short SHA
+  # (about 4% of them) failed this case now and then
+  until x=$(git -C "$p/web" rev-parse --short feature/feat); [[ $x =~ [a-f] && $x =~ [0-9] ]]; do bump web; done
   wold=$(git -C "$p/web" rev-parse --short feature/feat); bump web; api=$(git -C "$p/api" rev-parse --short feature/feat)
   for c in review coverage verify fixwave; do "$self" gate "$fd" "$c" "skip: selftest" >/dev/null 2>&1; done
   "$self" tips "$fd" > "$fd/REPORT.md"; printf '<p>tips <code>%s</code> <code>%s</code></p>\n' "$api" "$wold" > "$fd/REVIEW-round2.html"
