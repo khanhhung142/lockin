@@ -63,7 +63,8 @@
 #                                            a failing git (a hook) exits with its code; prints the SHA
 #   grind.sh tips     <feature-dir>          "<repo> <integration branch> <tip>" per repo, the SHAs reports cite; read-only
 #                                            (gate suite, gate deploy and finish refuse an artifact, DEPLOY.md or the newest
-#                                            REVIEW*.html of the feature dir lacking a repo's current tip)
+#                                            REVIEW*.html of the feature dir lacking a repo's current tip, or that page
+#                                            carrying a screenshot)
 #   grind.sh ask      <feature-dir> <n>...   send each open QUESTIONS.md item through notify.ts say grind, then stamp it
 #                                            "asked <UTC>"; check and set in-progress refuse while a question of the run
 #                                            (past RUN's floor) is unanswered and unsent, or last sent over 12 h ago
@@ -334,6 +335,12 @@ plain_commits(){ local repo=$1 br=$2 start=$3 feat=$4 c
     --exclude="*/$br" --exclude="*/$feat-*" --remotes --tags 2>/dev/null | while read -r c; do
     git -C "$repo" diff-tree --no-commit-id --name-only -r "$c" | grep -qv '^\.scratch/' && git -C "$repo" log -1 --format='%h %s' "$c" | cut -c1-120
   done || true; }
+# Review pages carried a screenshot per requirement, hours of shots the user never opened; he reads the change list and
+# how to check each (Q:replay-20261220#5). <what> <feature-dir>: refuse while the newest REVIEW*.html holds an image.
+shots_refusal(){ local x s; x=$(ls -t "$2"/REVIEW*.html 2>/dev/null | head -1); [ -n "$x" ] || return 0
+  s=$(grep -oiE '<img[^>]*>|url\(data:image[^)]{0,40}' "$x" | cut -c1-120) || return 0
+  echo "$1: $(basename "$x") carries $(wc -l <<< "$s" | tr -d ' ') screenshot(s); it holds the change list and how to check each, no image:" >&2
+  sed 's/^/  /' <<< "$s" >&2; return 1; }
 # <what> ("merge refused", "gate review refused") <feature-dir> [<repo>]: refuse, on stderr, while an integration branch
 # (every repo's, or the one named) holds such a commit.
 plain_refusal(){ local what=$1 fd=$2 feat r br st pc out=""
@@ -1199,6 +1206,7 @@ cmd_gate(){
   local pq; pq=$(checker_report "$(dirname "$0")/questions.ts" prereqs "$fd")
   if [ -n "$pq" ]; then echo "gate $g refused: an answer names a prerequisite that no ticket cites:" >&2; echo "$pq" >&2; echo "$PREREQ_FIX" >&2; return 1; fi
   plain_refusal "gate $g refused" "$fd" || return 1
+  case $g in suite|deploy) shots_refusal "gate $g refused" "$fd" || return 1 ;; esac
   case $g:$a in suite:skip:*|deploy:skip:*) tips_refusal "gate $g refused" "$fd" || return 1 ;; suite:*|deploy:*) tips_refusal "gate $g refused" "$fd" "$a" || return 1 ;; esac
   due=$(missing_gates "$fd"); due=${due%%$'\n'*}
   for x in "${GATES[@]}"; do
@@ -1315,6 +1323,7 @@ cmd_finish(){
   plain_refusal "finish refused" "$1" || return 1
   local dp; dp=$(awk -F'\t' '$1 == "deploy" {print $2}' "$(gates_of "$1")"); [ -f "$dp" ] || dp=""
   tips_refusal "finish refused" "$1" ${dp:+"$dp"} || return 1
+  shots_refusal "finish refused" "$1" || return 1
   out=$(finish_worktrees "$@")
   [ -z "$out" ] || printf '%s\n' "$out" | grep -v '^kept ' || true
   ! printf '%s\n' "$out" | grep '^kept ' >&2
@@ -2328,6 +2337,10 @@ false red-e2e
   out=$("$self" gate "$fd" suite "$fd/REPORT.md" 2>&1) && bad "N gate suite with a stale tip on the newest review page must fail" \
     || { has "gate suite refused: REVIEW-round2.html lacks web's tip" && has "holding $wold instead" && ! has "REVIEW.html" && ! has "lacks api" && has "grind.sh tips" \
       && ok "N gate suite refuses the newest REVIEW*.html holding an old tip, naming repo and old tip; an older round's page and a current tip pass" || bad "N suite: $out"; }
+  # the user reads the change list and how to check each, never the screenshots (Q:replay-20261220#5)
+  { "$self" tips "$fd"; echo '<p>login</p><img src="evidence/03/login.png">'; } > "$fd/REVIEW-round2.html"
+  out=$("$self" gate "$fd" suite "$fd/REPORT.md" 2>&1) && bad "N gate suite with a screenshot on the review page must fail" \
+    || { has "gate suite refused: REVIEW-round2.html carries 1 screenshot(s)" && has 'evidence/03/login.png' && ok "N gate suite refuses a review page carrying a screenshot, naming it" || bad "N shots: $out"; }
   "$self" tips "$fd" > "$fd/REVIEW-round2.html"; out=$("$self" gate "$fd" suite "$fd/REPORT.md" 2>&1) && ok "N tips pasted into the page, gate suite records" || bad "N suite ok: $out"
   sed "s/web feature\/feat .*/web feature\/feat $wold/" "$fd/REPORT.md" > "$fd/DEPLOY.md"
   out=$("$self" gate "$fd" deploy "$fd/DEPLOY.md" 2>&1) && bad "N gate deploy with a stale tip in DEPLOY.md must fail" \
