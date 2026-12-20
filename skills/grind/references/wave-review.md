@@ -25,7 +25,7 @@ Read the wave's merge diffs and the implementers' results, then size the review 
 
 - **Size and kind of change**: a new screen or flow, a shared component, or a core path (the product's speed budget, money, security, data) earns a wide review; a contained fix or copy change earns its own items plus direct regressions.
 - **Merge risk**: tickets of the wave that touched the same files, or a merge you resolved by hand, earn a cross-ticket retest; independent tickets do not.
-- **Merges from outside the run**: a sync ticket's commits (the MR target or a hotfix merged in) are this wave's like any ticket's, and nobody has reviewed them; one that touches auth, sessions, secrets or money earns the wide review (a hotfix that put a refresh token in page-readable storage reached the final gate unseen, retro 2026-12-05).
+- **Merges from outside the run**: a sync ticket's commits (a base merge `grind.sh sync` could not make alone) are this wave's like any ticket's, and nobody has reviewed them; one that touches auth, sessions, secrets or money earns the wide review (a hotfix that put a refresh token in page-readable storage reached the final gate unseen, retro 2026-12-05).
 - **What is already proven**: an implementer's targeted tests and gate screenshots are evidence; the reviewer reruns them only where the merge combined code or the evidence looks thin.
 - **Which variants the diff reaches**: only the viewports, themes, font scales, orientations and locales where a changed rule actually shows.
 

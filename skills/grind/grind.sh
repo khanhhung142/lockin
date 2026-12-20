@@ -37,6 +37,12 @@
 #   grind.sh reviewed <feature-dir> "<## Wave heading>"|<n> <report|"skip: why">  record a wave's review on the ledger
 #                                            outside the feature dir; set done refuses while a wave before the newest has none;
 #                                            "skip: tier standard" refuses on a critical run
+#   grind.sh sync     <feature-dir> [--base <branch>] [--force "<reason>"] [<repo>...]  merge origin/<base> (recorded by
+#                                            the first --base) into each integration branch, no ticket: a clean merge commits
+#                                            and runs the tests its diff touches (vitest related, the Go packages); a
+#                                            conflict or a red test undoes it and asks for a sync ticket; refuses a second
+#                                            sync within 24 h without --force; after gate suite, a base change to a file the
+#                                            feature changed clears suite and the later gates (gate suite records its base)
 #   grind.sh tier     <feature-dir>          "standard" or "critical" and why: the run's diff touches a glob of
 #                                            <project>/.agents/critical-paths or adds a screen; read-only
 #   grind.sh wave     <feature-dir> <NN>...  append "## Wave <n>" to WAVES.md with its ticket list and four items as TODO,
@@ -903,7 +909,7 @@ recheck_reds(){ [ -f "$1" ] || return 0
 # diff from, or a project without the file, counts as critical. Paths are <repo>/<path> in a multi-repo project, <path> in a single-repo one.
 CRITICAL_PATHS=.agents/critical-paths
 NEW_SCREENS='*/routes/* */pages/* */screens/*'
-base_of(){ awk -F'\t' -v r="$2" '$1 == r {b = $2} END {if (b != "") print b}' "$(ledger_dir "$1")/BASE" 2>/dev/null; }
+base_of(){ awk -F'\t' -v r="$2" '$1 == r {b = $2} END {if (b != "") print b}' "$(ledger_dir "$1")/BASE" 2>/dev/null || true; }
 tier_reasons(){ local fd feat proj l g r br b from pre st path globs=() news=()
   fd=$(cd "$1" && pwd -P); feat=$(basename "$fd"); proj=$(home_of "$fd")
   read -r -a news <<< "$NEW_SCREENS"
@@ -1195,9 +1201,95 @@ cmd_gate(){
   cleared=$(awk -F'\t' -v later="$from" -v g="$g" '$1 != g && index(later, " " $1 " ") { printf "%s%s", s, $1; s = " " }' "$f" 2>/dev/null || true)
   { awk -F'\t' -v later="$from" 'index(later, " " $1 " ") == 0' "$f" 2>/dev/null || true; printf '%s\t%s\t%s\n' "$g" "$(oneline "$a")" "$(date '+%Y-%m-%dT%H:%M')"; } > "$f.tmp"
   mv "$f.tmp" "$f"; echo "recorded gate $g"
+  # the base each repo's suite ran on, so a later sync knows which base changes it never saw (cmd_sync)
+  if [ "$g" = suite ]; then local r b br; : > "$(dirname "$f")/SUITE_BASE"
+    while IFS= read -r r; do b=$(base_of "$fd" "$r"); br=$(integration_branch "$r" "$(basename "$(cd "$fd" && pwd -P)")" 2>/dev/null) || continue
+      [ -z "$b" ] || printf '%s\t%s\n' "$r" "$(git -C "$r" merge-base "refs/remotes/origin/$b" "refs/heads/$br" 2>/dev/null || true)" >> "$(dirname "$f")/SUITE_BASE"
+    done < <(repo_dirs "$fd"); fi
   # on stderr, so the Event log names them: a silent clear left the run unsure why finish refused
   [ -z "$cleared" ] || echo "cleared gates $cleared: recorded before $g, they ran on the old code; record them again in order" >&2
 }
+
+# The base moved 5 times in a week and each move became a sync ticket per feature, with its implementer, recheck and
+# wave review (Q:replay-20261220#4). sync merges origin/<base> into each integration branch itself: a clean merge is
+# committed and the tests its diff touches run, no ticket; a conflict or a red test undoes it and asks for a sync ticket.
+# At most once a day (SYNC beside the ledger), --force "<reason>" aside. After gate suite, a base change to a file the
+# feature changed clears suite and the later gates: the suite ran on code that no longer ships.
+# shortcut: Go packages are those holding a changed .go file, not their importers; GOWORK=off when the repo is outside
+# the go.work Go finds, which breaks a repo that builds only through a parent go.work.
+sync_tests(){ local iw=$1 fs=$2 x pre=""
+  if grep -q '"vitest"' "$iw/package.json" 2>/dev/null; then
+    x=$(grep -E '^src/' <<< "$fs" | grep -vE '\.(test|spec)\.|/(__tests__|generated)/|\.(css|md|json)$' || true)
+    # shellcheck disable=SC2046
+    [ -z "$x" ] || printf 'pnpm vitest related --run --passWithNoTests %s\n' "$(printf '%q ' $(tr '\n' ' ' <<< "$x") | sed 's/ $//')"
+  fi
+  if [ -f "$iw/go.mod" ]; then
+    x=$(grep -E '\.go$' <<< "$fs" | grep -v '^vendor/' | while read -r f; do d=$(dirname "$f"); [ ! -d "$iw/$d" ] || echo "./$d"; done | sort -u | paste -sd' ' -)
+    [ -n "$(cd "$iw" && go env GOWORK 2>/dev/null)" ] && ! (cd "$iw" && go list -m >/dev/null 2>&1) && pre="GOWORK=off "
+    [ -z "$x" ] || echo "${pre}go test -count=1 $x"
+  fi; }
+SYNC_USE='usage: grind.sh sync <feature-dir> [--base <branch>] [--force "<reason>"] [<repo>...]'
+cmd_sync(){
+  local fd=${1:-} base="" force="" repos=() r; shift 2>/dev/null || true
+  [ -d "$fd" ] || { echo "$SYNC_USE" >&2; return 1; }
+  while [ $# -gt 0 ]; do case $1 in
+    --base) base=${2:-}; [ -n "$base" ] || { echo "$SYNC_USE" >&2; return 1; }; shift 2 ;;
+    --force) force=${2:-}; [[ $force =~ [^[:space:]] ]] || { echo "sync: --force needs its reason" >&2; return 1; }; shift 2 ;;
+    *) repos+=("$1"); shift ;; esac; done
+  local feat proj ld last now; fd=$(cd "$fd" && pwd -P); feat=$(basename "$fd"); proj=$(home_of "$fd"); ld=$(ledger_dir "$fd"); now=$(date +%s)
+  last=$(tail -1 "$ld/SYNC" 2>/dev/null | cut -f2 || true)
+  if [ -n "$last" ] && [ $((now - last)) -lt 86400 ]; then
+    [ -n "$force" ] || { echo "sync refused: the last sync was $(( (now - last) / 3600 )) h ago ($(tail -1 "$ld/SYNC" | cut -f1)); base moves wait for one sync a day (the user, 2026-12-20), or --force \"<reason>\"" >&2; return 1; }
+    echo "sync forced within 24 h: $force" >&2; fi
+  [ ${#repos[@]} -gt 0 ] || while IFS= read -r r; do integration_branch "$r" "$feat" >/dev/null 2>&1 && repos+=("$r"); done < <(repo_dirs "$fd")
+  [ ${#repos[@]} -gt 0 ] || { echo "sync refused: no repo of $feat has its integration branch" >&2; return 1; }
+  local i b br iw fda iwa ex dirty out code conf head fs cmds c log g mine theirs sb overlap from x merged="" bad=0
+  for i in "${!repos[@]}"; do r=${repos[$i]}; [ -d "$r" ] || r=$proj/$r; [ -d "$r" ] && r=$(cd "$r" && pwd -P); repos[$i]=$r
+    integration_branch "$r" "$feat" >/dev/null 2>&1 || { echo "sync refused: $r has no integration branch of $feat" >&2; return 1; }
+    b=${base:-$(base_of "$fd" "$r")}
+    [ -n "$b" ] || { echo "sync refused: no base recorded for $(basename "$r"); give --base <branch> once (its MR target, from the project AGENTS.md)" >&2; return 1; }
+  done
+  [ -z "$base" ] || for r in "${repos[@]}"; do mkdir -p "$ld"; printf '%s\t%s\n' "$r" "$base" >> "$ld/BASE"; done
+  for r in "${repos[@]}"; do b=$(base_of "$fd" "$r"); br=$(integration_branch "$r" "$feat"); iw=$(integration_worktree "$r" "$br")
+    [ -n "$iw" ] || { echo "sync refused: $br is checked out nowhere in $r" >&2; bad=1; continue; }
+    fda=$fd; iwa=$(cd "$iw" && pwd -P); ex=""; case $fda/ in "$iwa"/*) ex=":(exclude)${fda#"$iwa"/}" ;; esac
+    dirty=$(git -C "$iw" status --porcelain --untracked-files=no -- . ${ex:+"$ex"})
+    [ -z "$dirty" ] || { echo "sync refused: uncommitted changes in $iw" >&2; bad=1; continue; }
+    out=$(git -C "$r" fetch -q origin "$b" 2>&1) || { echo "sync refused: git fetch origin $b in $r failed: $(oneline "$out")" >&2; bad=1; continue; }
+    if git -C "$iw" merge-base --is-ancestor "refs/remotes/origin/$b" HEAD; then echo "$(basename "$r"): $br already holds origin/$b"; continue; fi
+    head=$(git -C "$iw" rev-parse HEAD); code=0
+    out=$(git -C "$iw" merge --no-ff -m "Merge origin/$b into $br (grind.sh sync)" "refs/remotes/origin/$b" 2>&1) || code=$?
+    if [ "$code" != 0 ]; then conf=$(git -C "$iw" diff --name-only --diff-filter=U | paste -sd' ' -)
+      git -C "$iw" rev-parse -q --verify MERGE_HEAD >/dev/null && git -C "$iw" merge --abort >/dev/null 2>&1
+      echo "sync refused: ${conf:+conflict in $conf }merging origin/$b into $br ($(basename "$r")), merge aborted; open a sync ticket: grind.sh new $fd sync-${b//\//-} (**Origin:** gate sync), built through grind.sh wave" >&2
+      [ -n "$conf" ] || echo "$out" >&2; bad=1; continue; fi
+    fs=$(git -C "$iw" diff --name-only "$head" HEAD); cmds=$(sync_tests "$iw" "$fs")
+    log=$fd/evidence/sync/$(date -u +%Y%m%dT%H%M%SZ)-$(basename "$r").log; mkdir -p "$(dirname "$log")"
+    echo "# sync $(basename "$r") $br@$(git -C "$iw" rev-parse --short HEAD) from origin/$b" > "$log"; code=0
+    while IFS= read -r c; do [ -n "$c" ] || continue
+      g=$(node "${GRIND_TEST_GUARD:-$HOME/.agents/hooks/test_guard.ts}" --check "$c" 2>&1) || { echo "sync: test guard refused $c: $g" >&2; code=1; break; }
+      echo "\$ $c" >> "$log"; (cd "$iw" && bash -c "$c") >> "$log" 2>&1 || { code=$?; echo "exit=$code" >> "$log"; break; }; echo "exit=0" >> "$log"
+    done <<< "$cmds"
+    if [ "$code" != 0 ]; then git -C "$iw" reset -q --hard "$head"
+      echo "sync refused: targeted tests red after merging origin/$b into $br ($log); merge undone; open a sync ticket: grind.sh new $fd sync-${b//\//-} (**Origin:** gate sync)" >&2; bad=1; continue; fi
+    merged="$merged $(basename "$r")"
+    echo "$(basename "$r"): merged origin/$b into $br at $(git -C "$iw" rev-parse --short HEAD); tests: ${cmds:-none touch it}${cmds:+ pass} ($log)"
+    echo "  base commits it brought in (a change to security policy is a question for the user):"; git -C "$iw" log --oneline --no-merges "$head..HEAD" | head -20 | sed 's/^/    /'
+    # after gate suite: the base's changes since the suite's base against the feature's own files
+    if awk -F'\t' '$1 == "suite" {f = 1} END {exit !f}' "$(gates_of "$fd")" 2>/dev/null; then
+      sb=$(awk -F'\t' -v r="$r" '$1 == r {s = $2} END {print s}' "$ld/SUITE_BASE" 2>/dev/null || true); [ -n "$sb" ] || sb=$(git -C "$iw" merge-base "$head" "refs/remotes/origin/$b")
+      theirs=$(git -C "$iw" diff --name-only "$sb" "refs/remotes/origin/$b"); mine=$(git -C "$iw" diff --name-only "refs/remotes/origin/$b" HEAD)
+      overlap=$(comm -12 <(sort -u <<< "$theirs") <(sort -u <<< "$mine") | grep . | head -5 | paste -sd' ' - || true)
+      if [ -n "$overlap" ]; then from=""
+        for x in "${GATES[@]}"; do [ "$x" != suite ] && [ -z "$from" ] || from="$from $x "; done
+        awk -F'\t' -v later="$from" 'index(later, " " $1 " ") == 0' "$(gates_of "$fd")" > "$(gates_of "$fd").tmp" && mv "$(gates_of "$fd").tmp" "$(gates_of "$fd")"
+        echo "suite must rerun: the base changed $overlap, which this feature changed too; gate suite and the later gates are cleared" >&2
+      else echo "  gate suite stands: the base changed no file this feature changed"; fi
+    fi
+  done
+  [ -z "$merged" ] || { mkdir -p "$ld"; printf '%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%MZ)" "$now" "${merged# }" "$force" >> "$ld/SYNC"
+    echo "tips moved: paste grind.sh tips $fd into REVIEW.html and DEPLOY.md again"; }
+  return "$bad"; }
 
 # A finished run left feature/<feature> checked out in its integration worktree, so the user could not check it out
 # in their own checkout (retro 2026-12-06). Removing a clean worktree loses nothing: the branch keeps every commit.
@@ -1756,7 +1848,7 @@ false red-e2e
     n0=$(wc -l < "$ev"); "$self" "$c" "$arg" $([ "$c" != gate ] || echo review) >/dev/null 2>&1  # gate <dir> alone only prints
     if [[ " ${READ_ONLY[*]} " == *" $c "* ]]; then [ "$(wc -l < "$ev")" = "$n0" ] || miss="$miss $c:read-only-but-logged"
     else [ $(($(wc -l < "$ev") - n0)) = 1 ] && [ "$(tail -1 "$ev" | cut -f2 | cut -d' ' -f1)" = "$c" ] || miss="$miss $c:not-logged"
-      case $c in finish|reread|init|merge) ;; *) tail -1 "$ev" | cut -f4-5 | grep -q $'^[12]\tusage: grind.sh' || miss="$miss $c:no-usage-line" ;; esac; fi
+      case $c in finish|reread|init|merge|sync) ;; *) tail -1 "$ev" | cut -f4-5 | grep -q $'^[12]\tusage: grind.sh' || miss="$miss $c:no-usage-line" ;; esac; fi
   done
   [ -z "$miss" ] && ok "E each usage-line command is logged (missing argument: its usage line) or on READ_ONLY" || bad "E dispatch:$miss"
   # evidence, finish and reread: success, refusal, usage error
@@ -2255,6 +2347,44 @@ false red-e2e
   out=$("$self" tier "$fd" 2>&1); [ "$(head -1 <<< "$out")" = critical ] && has "src/routes/agents.tsx is a new screen or route" && ! has "agents.test.tsx" \
     && ok "TR tier: a new screen (an added file under routes/, tests aside) is critical" || bad "TR new screen: $out"
 
+  # SY. a base move is grind.sh sync, not a ticket: the base moved 5 times in a week, each a sync ticket per feature
+  # with its implementer, recheck and review (Q:replay-20261220#4)
+  if command -v go >/dev/null; then
+  local o=$t/sy-origin.git up=$t/sy-up head; git init -q --bare -b main "$o"
+  p=$t/sy; git init -q -b main "$p"; printf '.scratch/\n.worktrees/\n' > "$p/.git/info/exclude"; mkdir -p "$p/calc"
+  printf 'module sy\n\ngo 1.21\n' > "$p/go.mod"; printf 'package calc\n\nfunc Add(a, b int) int { return a + b }\n' > "$p/calc/calc.go"
+  printf 'package calc\n\nimport "testing"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(1, 2) != 3 {\n\t\tt.Fatal("add")\n\t}\n}\n' > "$p/calc/calc_test.go"
+  echo a > "$p/a.txt"; seq 7 > "$p/notes.txt"; git -C "$p" add -A; git -C "$p" commit -qm init; git -C "$p" remote add origin "$o"; git -C "$p" push -q origin main
+  iw=$p/.worktrees/int; git -C "$p" worktree add -q -b feature/feat "$iw" main; fd=$p/.scratch/feat; ticket "$fd" 01 >/dev/null
+  echo feat > "$iw/a.txt"; sed -i '' 's/^1$/one/' "$iw/notes.txt"; git -C "$iw" commit -qam feature
+  git clone -q "$o" "$up"; upc(){ (cd "$up" && bash -c "$1" && git add -A && git commit -qm "$2" && git push -q origin main); }
+  upc 'printf "package calc\n\n// Add sums.\nfunc Add(a, b int) int { return a + b }\n" > calc/calc.go' "doc Add"
+  out=$("$self" sync "$fd" 2>&1) && bad "SY sync with no base recorded must refuse" \
+    || { has "no base recorded for sy; give --base <branch>" && ok "SY sync refuses without a base, asking for --base once" || bad "SY no base: $out"; }
+  out=$("$self" sync "$fd" --base main 2>&1); has "sy: merged origin/main into feature/feat" && has "tests: go test -count=1 ./calc pass" && has "doc Add" \
+    && [ "$(git -C "$iw" rev-list --parents -1 HEAD | wc -w | tr -d ' ')" = 3 ] && grep -qx 'exit=0' "$fd"/evidence/sync/*-sy.log \
+    && ok "SY a clean base merge is committed with no ticket, the Go packages it touched tested, its commits listed" || bad "SY clean: $out"
+  out=$("$self" sync "$fd" 2>&1) && bad "SY a second sync the same day must refuse" \
+    || { has "sync refused: the last sync was 0 h ago" && has "--force" && ok "SY a second sync within 24 h refuses without --force" || bad "SY 24 h: $out"; }
+  upc 'echo base > a.txt' "base a"; head=$(git -C "$iw" rev-parse HEAD)
+  out=$("$self" sync "$fd" --force "selftest conflict" 2>&1) && bad "SY a conflicting base merge must refuse" \
+    || { has "conflict in a.txt" && has "open a sync ticket: grind.sh new $fd sync-main" && [ "$(git -C "$iw" rev-parse HEAD)" = "$head" ] \
+      && ! git -C "$iw" rev-parse -q --verify MERGE_HEAD >/dev/null && ok "SY a conflict aborts the merge and asks for a sync ticket" || bad "SY conflict: $out"; }
+  upc 'echo feat > a.txt; printf "package calc\n\nfunc Add(a, b int) int { return a - b }\n" > calc/calc.go' "break Add"
+  out=$("$self" sync "$fd" --force "selftest red" 2>&1) && bad "SY a base merge with a red test must refuse" \
+    || { has "targeted tests red after merging origin/main" && has "merge undone" && [ "$(git -C "$iw" rev-parse HEAD)" = "$head" ] \
+      && ok "SY a red targeted test undoes the merge and asks for a sync ticket" || bad "SY red: $out"; }
+  for c in review coverage verify fixwave; do "$self" gate "$fd" "$c" "skip: selftest" >/dev/null 2>&1; done; "$self" gate "$fd" suite "skip: selftest" >/dev/null 2>&1
+  [ "$(cut -f2 "$(ledger_dir "$fd")/SUITE_BASE" 2>/dev/null)" = "$(git -C "$p" merge-base refs/remotes/origin/main feature/feat)" ] \
+    && ok "SY gate suite records the base commit it ran on" || bad "SY suite base: $(cat "$(ledger_dir "$fd")/SUITE_BASE" 2>&1)"
+  upc 'echo x > other.txt; printf "package calc\n\nfunc Add(a, b int) int { return a + b }\n" > calc/calc.go' "fix Add, other"
+  out=$("$self" sync "$fd" --force "selftest after suite" 2>&1) && has "gate suite stands" && "$self" gate "$fd" | grep -q '^next due: deploy' \
+    && ok "SY after gate suite, a base change to files the feature did not change keeps suite" || bad "SY suite stands: $out"
+  upc 'sed -i "" "s/^7\$/seven/" notes.txt' "base notes"
+  out=$("$self" sync "$fd" --force "selftest overlap" 2>&1) && has "suite must rerun: the base changed notes.txt" && "$self" gate "$fd" | grep -q '^next due: suite' \
+    && ok "SY after gate suite, a base change to a file the feature changed clears suite" || bad "SY suite overlap: $out"
+  else ok "SY skipped: no go on this host"; fi
+
   # C. only grind.sh merge writes an integration branch: a test fix the orchestrator committed there itself (a 12-ticket
   # round) stops merge, recheck, gate and finish, naming it; merges, .scratch/ records and the base's commits a
   # fast-forward brings in once the feature merged into its base do not
@@ -2304,7 +2434,7 @@ cmd_findings(){
 # shortcut: --all <project> merges nothing, its feature dirs merge with their next state command.
 cmd_metrics(){ local a; for a in "$@"; do [ ! -d "$a" ] || ! is_feature "$a" || ledger_dir "$a" >/dev/null; done
   node "$(dirname "$0")/metrics.ts" "$@"; }
-usage(){ echo "usage: grind.sh {selftest|status <dir>|reread <dir>|metrics <dir>...|metrics --all <project>|live <dir>|finish <dir> [branch]|frontier <dir>|init <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|recheck --bg <log> <dir> <ticket-file>...|evidence <dir> <dest> <file>...|findings <dir> <report>|gate <dir> [<gate> <artifact|skip: why>]|repos <dir>|check <dir>|wave <dir> <NN>...|merge <ticket-file>|tips <dir>|ask <dir> <n>...|pace <dir> <pace>|plan <dir> <NN>...|stale <ticket-file>|tier <dir>}"; }
+usage(){ echo "usage: grind.sh {selftest|status <dir>|reread <dir>|metrics <dir>...|metrics --all <project>|live <dir>|finish <dir> [branch]|frontier <dir>|init <dir>|new <dir> <slug>|reviewed <dir> <heading> <report|skip: why>|set <ticket-file> <status>|tick <ticket-file> <n> <proof>|tick <ticket-file> --from-evidence|recheck [--fresh] <ticket-file> <dir> [<cmd>...]|recheck --bg <log> <dir> <ticket-file>...|evidence <dir> <dest> <file>...|findings <dir> <report>|gate <dir> [<gate> <artifact|skip: why>]|repos <dir>|check <dir>|wave <dir> <NN>...|merge <ticket-file>|tips <dir>|ask <dir> <n>...|pace <dir> <pace>|plan <dir> <NN>...|stale <ticket-file>|tier <dir>|sync <dir> [--base <branch>] [--force <reason>] [<repo>...]}"; }
 
 # Read-only commands run as they are; any other cmd_<name> is a state command and goes through `logged`, so a command
 # added later is logged unless someone puts it here (the selftest checks the usage line against both).
