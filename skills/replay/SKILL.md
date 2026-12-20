@@ -95,8 +95,8 @@ Other angles still apply when choosing the change: navigation pointers for slow 
 
 - Who may commit depends on whose repo it is (the user, 2026-12-07); nothing is pushed without the user's go.
   The user's own instructions (`~/AGENTS.md`) say which folders hold their own projects and which hold an employer's or a client's; when they do not say, treat the project as an employer's.
-  - The user's own projects (the lockin pack included): commit freely.
-    The lockin pack is live by symlink from its main checkout, so its fix lands on `main` in the same run (a big one built on a `replay/<date>-<class>` branch in a worktree outside the repo, then merged), since an unmerged fix never reaches an agent.
+  - The user's own projects (the lockin pack included): commit freely, but only on a `replay/<date>-<class>` branch in a worktree outside the repo; merge into `main` only when the user says so in this run (the user, 2026-12-13: no merge into `main` until they ask).
+    The lockin pack is live by symlink from its main checkout, so an unmerged fix reaches no agent: name each waiting branch and what it fixes in the closing reply.
   - An employer's or a client's projects: never commit to `main`.
     One commit per class on a `replay/<date>-<class>` branch in its own worktree (never the checked-out tree another agent may be using); the user merges it.
 - Files outside git (project-level `AGENTS.md`, `~/.claude/CLAUDE.md`, `~/AGENTS.md`, `~/.pi/agent/extensions/memory`): copy the file to `~/.agents/lockin/retro/backups/<YYYYMMDD-HHMMSS>/` with its full path before editing.
