@@ -37,7 +37,7 @@ Replay runs on its own; the user does not have to ask.
 - **Repeat**: when you notice you are making a mistake you (or an earlier session) already made, run `/replay --since 14d` in a background subagent (`opus`) so the user's task is not blocked.
 - **Grind**: the last step of every `/grind` run is `/replay grind <feature>`.
 
-Automatic runs skip step 7's wait and go straight to Apply.
+Automatic runs skip step 7's wait and go straight to Apply, product repo changes aside (Apply, first bullet).
 Close the turn with one line per applied change (class, file, level) and the log path.
 
 ## Steps
@@ -93,6 +93,11 @@ Other angles still apply when choosing the change: navigation pointers for slow 
 
 ## Apply
 
+- A replay changes the agent's environment: skills, hooks, agent roles, steering files, config under a project's `.agents/`, memory.
+  A change to a product repo of the project (its code, tests, build, lint config, CI) is never applied by a replay, automatic or user-invoked, even when an approved class or workflow rule implies it (a new check the code fails, a test the class says to fix).
+  Ask it as its own question (the repo, the change, why), apart from the approval of the environment fixes, and make it only on an explicit yes to that question; until then it stays in the closing reply as a proposal.
+  The user, 2026-12-20: a replay changed a project's test code they had not asked for.
+  Levels 1-3 of "Fix at the highest level" (architecture, static checks, tests) reach a product repo only this way.
 - Who may commit depends on whose repo it is (the user, 2026-12-07); nothing is pushed without the user's go.
   The user's own instructions (`~/AGENTS.md`) say which folders hold their own projects and which hold an employer's or a client's; when they do not say, treat the project as an employer's.
   - The user's own projects (the lockin pack included): commit freely, but only on a `replay/<date>-<class>` branch in a worktree outside the repo; merge into `main` only when the user says so in this run (the user, 2026-12-13: no merge into `main` until they ask).
