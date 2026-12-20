@@ -40,7 +40,8 @@ pi gets what Claude Code has natively from four extensions under `pi/extensions/
 - A prompt sent after the prompt cache expired compacts a context of 100k+ tokens first: re-caching it costs about as much, and every later request then reads a small context.
 - Subagents start without `PI_CACHE_RETENTION`, so `export PI_CACHE_RETENTION=long` gives the 1 h cache to the sessions you run (worth it for one that waits long on subagents) and not to subagents, whose requests come seconds apart.
 - The Mac is kept awake (`caffeinate -i`) while agents run, on battery only above 30%.
-- While the session runs a grind, the Board, at most six lines above the editor, shows done of total, ready tickets, how many need you and `grind.sh live`'s ETA, then each ticket a subagent works on with its current activity.
+- While a subagent runs (foreground or background, any mode) or the session runs a grind, the Board, at most six lines above the editor, shows one line per running subagent: its ticket when it has one, its id (`bg2`, `fg3.1`), agent, model, elapsed time and current activity.
+  A grind adds a head line: done of total, ready tickets, how many need you and `grind.sh live`'s ETA.
   `/lockin board` toggles it.
 - A grind run that stops mid-run is announced: a turn ending on an error or abort in the session that drives it pings Telegram (`notify.ts say grind`) with the resume command.
   A pi session start shows a banner for each run with tickets in progress whose last session no longer runs.

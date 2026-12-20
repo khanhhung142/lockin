@@ -26,12 +26,14 @@
  *   `notify.ts say grind` with the resume command; each session start shows a banner per such run whose last session
  *   is gone (core.grindRuns over ~/.agents/lockin/event-logs.txt, live marks in ~/.agents/lockin/live/).
  *
- * - Board: while this session runs a grind (a `grind.sh` command on a feature dir, also through a shell variable), a
- *   widget of at most 6 lines above the editor: done of total, ready, needs-you and live's ETA from
+ * - Board: a widget of at most 6 lines above the editor while a subagent of this process runs (foreground or background,
+ *   any mode, after a /reload too) or this session runs a grind (a `grind.sh` command on a feature dir, also through a
+ *   shell variable). A grind adds a head line: done of total, ready, needs-you and live's ETA from
  *   `grind.sh status --json` (rerun when a ticket file changes, and while shown when its ETA next changes; a failure
- *   shows instead of the counts and is retried after 2 s, doubling up to 5 min), then each ticket a subagent works on,
- *   matched by the child's worktree, with a spinner on the live view's 1 s ticker. Gone once no subagent runs, no ticket
- *   is in progress and the feature dir has not changed for 10 min; `/lockin board` toggles it.
+ *   shows instead of the counts and is retried after 2 s, doubling up to 5 min). Then one line per running child:
+ *   spinner, the ticket it works on (matched by its worktree), its id (`bg2`, `fg3.1`), agent, model, elapsed and last
+ *   activity, redrawn each second; a child's line goes when it ends. The grind part goes once no subagent runs, no ticket
+ *   is in progress and the feature dir has not changed for 10 min; `/lockin board` toggles the widget.
  * - Cold compaction (input): a prompt that starts a run after the prompt cache expired (no reply or cache warming
  *   refresh within the model's cache lifetime) compacts a context of 100k+ tokens first (core.coldCompact).
  * - Cache counter (footer): the main session's cache hit share, replies that re-wrote the cache and their cost, its dollars
@@ -128,8 +130,28 @@ type BackgroundCall = { controller: AbortController; total: number; open: Map<nu
  * `post` is the current instance's sendMessage, unset between a session's close and the next session_start; a message
  * that finds none waits in `outbox`.
  */
-const backgroundState: { seq: number; calls: Map<string, BackgroundCall>; limit: <T>(fn: () => Promise<T>) => Promise<T>; post?: (message: Post) => void; outbox: Post[]; lastBusyAt?: number } =
-	((globalThis as any)[Symbol.for("lockin.background")] ??= { seq: 0, calls: new Map(), limit: core.limiter(core.MAX_CONCURRENCY), outbox: [] });
+const backgroundState: {
+	seq: number;
+	calls: Map<string, BackgroundCall>;
+	limit: <T>(fn: () => Promise<T>) => Promise<T>;
+	post?: (message: Post) => void;
+	outbox: Post[];
+	lastBusyAt?: number;
+	// Every running child of this process by id, foreground and background, for the Board; `changed` is the current
+	// instance's redraw, so a background child that outlives a /reload shows through the next instance.
+	running: Map<string, ChildResult>;
+	fgSeq: number;
+	changed?: () => void;
+} = ((globalThis as any)[Symbol.for("lockin.background")] ??= { seq: 0, calls: new Map(), limit: core.limiter(core.MAX_CONCURRENCY), outbox: [] });
+// a process whose state an older instance made, before the Board listed every child
+backgroundState.running ??= new Map();
+backgroundState.fgSeq ??= 0;
+
+function runningChanged() {
+	try {
+		backgroundState.changed?.();
+	} catch {} // the instance went stale mid-reload: the next one redraws
+}
 
 /** A background child's message into the session that started it: now, or at the next session_start after a reload. */
 function postBackground(message: Post) {
@@ -321,15 +343,15 @@ function agentCatalog(): string {
 
 export default function (pi: ExtensionAPI) {
 	// ------------------------------------------------------------------- board
-	// No polling: the status reruns on a ticket file change and, while shown, when its ETA next changes; the spinner moves
-	// on the subagent live view's 1 s ticker.
+	// No polling: the status reruns on a ticket file change and, while shown, when its ETA next changes; while a child runs,
+	// a 1 s ticker moves the spinner and the elapsed times.
 	const board: {
 		enabled: boolean;
 		dir?: string;
 		status?: any;
 		error?: string;
-		children: Map<string, (ChildResult | undefined)[]>; // per subagent tool call
 		ctx?: ExtensionContext;
+		tick?: ReturnType<typeof setInterval>;
 		tui?: { requestRender(): void };
 		watcher?: fs.FSWatcher;
 		lastChange: number;
@@ -340,19 +362,27 @@ export default function (pi: ExtensionAPI) {
 		again?: boolean;
 		failures: number; // status reads failed in a row
 		vars: Record<string, string>; // shell variables the session's bash commands assigned, for grindDir
-	} = { enabled: true, children: new Map(), lastChange: 0, vars: {}, failures: 0 };
+	} = { enabled: true, lastChange: 0, vars: {}, failures: 0 };
 
 	const boardState = () => ({
-		status: board.status,
+		status: board.dir ? board.status : undefined,
 		feature: path.basename(board.dir ?? ""),
-		error: board.error,
-		tickets: board.status ? core.activeTickets([...board.children.values()].flat(), board.status) : [],
+		error: board.dir ? board.error : undefined,
+		rows: core.runningRows([...backgroundState.running].map(([id, r]) => ({ ...r, id })), board.dir ? board.status : undefined),
 		now: Date.now(),
 	});
 	const boardShow = () => {
 		const ui = board.ctx?.hasUI ? board.ctx.ui : undefined;
 		if (!ui) return;
-		if (!board.enabled || !board.dir) {
+		const visible = board.enabled && (board.dir || backgroundState.running.size > 0);
+		if (visible && backgroundState.running.size) {
+			board.tick ??= setInterval(() => board.tui?.requestRender(), 1000);
+			board.tick.unref?.();
+		} else {
+			clearInterval(board.tick);
+			board.tick = undefined;
+		}
+		if (!visible) {
 			ui.setWidget(BOARD_WIDGET, undefined);
 			board.tui = undefined;
 		} else if (board.tui) board.tui.requestRender();
@@ -411,7 +441,7 @@ export default function (pi: ExtensionAPI) {
 	const boardArmQuiet = () => {
 		clearTimeout(board.quiet);
 		// re-armed when the last subagent call ends, or a status read shows no ticket in progress
-		if (!board.dir || board.children.size || core.inProgress(board.status)) return;
+		if (!board.dir || backgroundState.running.size || core.inProgress(board.status)) return;
 		board.quiet = setTimeout(() => (Date.now() - board.lastChange >= BOARD_QUIET_MS ? boardStop() : boardArmQuiet()), Math.max(0, board.lastChange + BOARD_QUIET_MS - Date.now()));
 		board.quiet.unref?.();
 	};
@@ -440,12 +470,18 @@ export default function (pi: ExtensionAPI) {
 		boardRead();
 		boardShow();
 	};
-	const boardChildren = (id: string, results?: (ChildResult | undefined)[]) => {
-		if (results) board.children.set(id, results);
-		else board.children.delete(id);
-		if (!board.dir) return;
+	// a child started, changed or ended: redraw, and once none runs let the grind part's quiet period start
+	const boardChildren = () => {
 		boardShow();
-		if (!results) boardArmQuiet();
+		boardArmQuiet();
+	};
+	backgroundState.changed = boardChildren;
+	const boardHide = () => {
+		if (backgroundState.changed === boardChildren) backgroundState.changed = undefined;
+		clearInterval(board.tick);
+		board.tick = undefined;
+		if (board.ctx?.hasUI) board.ctx.ui.setWidget(BOARD_WIDGET, undefined);
+		Object.assign(board, { ctx: undefined, tui: undefined });
 	};
 
 	pi.on("tool_execution_start", (event, ctx) => {
@@ -525,17 +561,26 @@ export default function (pi: ExtensionAPI) {
 				}
 				if (!depth) notifyGrind(message.content, cwd);
 			};
-			const start = (task: any, onProgress: (result: ChildResult) => void) => {
+			// The Board lists every running child by id: the background handle, or fg<n>, with .<k> per task of a parallel or chain call.
+			if (ctx.hasUI) board.ctx ??= ctx;
+			const base = bg ? bg.handle : `fg${++backgroundState.fgSeq}`;
+			const start = (task: any, index: number, onProgress: (result: ChildResult) => void) => {
 				const agent = task.agent ? byName.get(task.agent) : undefined;
 				const model = core.resolveModel({ requested: task.model, agentModel: agent?.model, aliases, parentModel: parent });
-				const run = () => runChild(agent, task, model, cwd, sessionId, bg ? bg.controller.signal : signal, onProgress, stall);
+				const key = tasks.length > 1 ? `${base}.${index + 1}` : base;
+				const shown = (r: ChildResult) => {
+					backgroundState.running.set(key, r);
+					runningChanged();
+					onProgress(r);
+				};
+				const gone = () => backgroundState.running.delete(key) && runningChanged();
+				const run = () => runChild(agent, task, model, cwd, sessionId, bg ? bg.controller.signal : signal, shown, stall).finally(gone);
 				return bg ? backgroundState.limit(run) : run();
 			};
 			const update = bg ? undefined : onUpdate; // a returned call's row no longer updates
 			let latest: (ChildResult | undefined)[] = [];
 			const progress = (results: (ChildResult | undefined)[]) => {
 				latest = results;
-				boardChildren(id, results);
 				update?.({
 					content: [{ type: "text", text: results.map((r, i) => (r ? `${r.agent}: ${r.activity ?? "starting"} (${core.statsLine(r)})` : `task ${i + 1}: queued`)).join("\n") }],
 					details: { mode, running: true, total: tasks.length, results: Array.from({ length: tasks.length }, (_, i) => (results[i] ? summary(results[i]!) : undefined)) },
@@ -549,7 +594,7 @@ export default function (pi: ExtensionAPI) {
 				if (mode === "chain") {
 					const live: ChildResult[] = [];
 					const { results, failedAt } = await core.runChain(tasks, (step: any, index: number) =>
-						start(step, (current) => {
+						start(step, index, (current) => {
 							live[index] = current;
 							progress(live);
 						}),
@@ -566,7 +611,7 @@ export default function (pi: ExtensionAPI) {
 				if (mode === "parallel") {
 					const live: (ChildResult | undefined)[] = new Array(tasks.length);
 					const results: ChildResult[] = await core.runLimited(tasks, core.MAX_CONCURRENCY, (task: any, index: number) =>
-						start(task, (current) => {
+						start(task, index, (current) => {
 							live[index] = current;
 							progress(live);
 						}).then((r) => (announce(r, index), r)),
@@ -578,7 +623,7 @@ export default function (pi: ExtensionAPI) {
 					return { content: [{ type: "text", text: core.truncate(report) }], details: { mode, results: results.map(summary) }, usage: usage(results), isError: allFailed };
 				}
 
-				const result = await start(tasks[0], (current) => progress([current]));
+				const result = await start(tasks[0], 0, (current) => progress([current]));
 				announce(result, 0);
 				const details = { mode, results: [summary(result)] };
 				if (core.isFailure(result)) {
@@ -588,7 +633,6 @@ export default function (pi: ExtensionAPI) {
 			};
 			const done = () => {
 				if (ticker) clearInterval(ticker);
-				boardChildren(id);
 			};
 			if (!bg) return await work().finally(done);
 			backgroundState.calls.set(bg.handle, bg);
@@ -795,6 +839,7 @@ export default function (pi: ExtensionAPI) {
 		}
 		unmarkLive();
 		boardStop();
+		boardHide(); // after a /reload the next instance shows the children that go on
 		// this instance lets go of the Mac; the next one holds it again while background children run
 		awake.running = false;
 		clearInterval(awake.timer);
@@ -820,6 +865,9 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", (_event, ctx) => {
 		backgroundState.post = (message) => pi.sendMessage(message, { triggerTurn: true, deliverAs: "followUp" });
 		for (const message of backgroundState.outbox.splice(0)) postBackground(message);
+		backgroundState.changed = boardChildren;
+		if (ctx.hasUI) board.ctx = ctx;
+		boardShow(); // children that survived a /reload
 		if (backgroundState.calls.size && awakeApplies()) awakeArm(); // children that survived a /reload
 		showCache(ctx);
 		state.enabled = core.lockinFromEntries(ctx.sessionManager.getBranch());
@@ -921,7 +969,7 @@ export default function (pi: ExtensionAPI) {
 				boardShow();
 				if (board.enabled) boardRead(); // fresh after being hidden; it arms the ETA reread
 				else boardArmEta();
-				const why = board.enabled && !board.dir ? "; it shows while this session runs a grind" : "";
+				const why = board.enabled && !board.dir && !backgroundState.running.size ? "; it shows while a subagent or a grind of this session runs" : "";
 				if (ctx.hasUI) ctx.ui.notify(`Board ${board.enabled ? "on" : "off"}${why}.`, "info");
 				return;
 			}
