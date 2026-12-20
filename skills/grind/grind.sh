@@ -818,6 +818,11 @@ stale_report(){ local f=$1 fd feat n repo base tip x b others=() earlier
   [ -n "${tip:-}" ] || { [ -z "${2:-}" ] || return 0; echo "no ticket branch or integration branch to compare: nothing to check"; return 0; }
   fd=$(feature_of "$f"); feat=$(basename "$(cd "$fd" && pwd -P)"); n=$(num_of "$f")
   while IFS= read -r x; do [ "$x" = "$repo" ] || ! b=$(integration_branch "$x" "$feat") || others+=(--other "$x=$b"); done < <(repo_dirs "$fd")
+  # a merge on the ticket branch's own line brings another branch in (the moved release branch, a feature re-merged,
+  # the integration branch caught up): the text that branch removed is its own, tested by its own run (sync tickets
+  # were refused over 46 tests of the release's module rename); the ticket's own change is its resolution and commits
+  while read -r x b; do [ -n "${b:-}" ] && others+=(--upstream "$(git -C "$repo" merge-base "$x" "$b")" "$b"); done \
+    < <(git -C "$repo" rev-list --first-parent --merges --parents "$base..$tip" | awk '{ print $2, $3 }')
   node "$(dirname "$0")/stale.ts" "$repo" "$base" "$tip" --tests "${2:-$fd/evidence/$n/tests.sh}" --evidence "$fd/evidence/$n" \
     --decisions "$fd/DECISIONS.md" ${others[@]+"${others[@]}"}; }
 # Tests that import a source file the ticket changed run in its recheck whether or not the implementer named them: a
@@ -1051,6 +1056,7 @@ subagents(){ [ -d "$SUBAGENT_SESSIONS" ] || return 0; node "$(dirname "$0")/suba
 
 # "What is the grind doing / how long left" cost 39-66 tool calls per answer, six times in two weeks (retro 2026-12-06).
 cmd_live(){
+  [ $# -ge 1 ] || { echo "usage: grind.sh live <feature-dir>" >&2; return 2; }
   local fd proj wt hits now; fd=$(cd "$1" && pwd -P); proj=$(home_of "$fd"); wt="$proj/.worktrees/"; now=$(date +%s)
   hits=$(cwds | awk -v p="$wt" '{c=$0; sub(/^[0-9]+ /, "", c)} index(c,p)==1')
   # pmset -g log takes ~15 s, so it reads in the background while the rest prints; || true because a process lsof
