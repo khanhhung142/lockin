@@ -1622,7 +1622,7 @@ false red-e2e
     > "$t/pmset.log"
   sleeps "2026-12-05 14:10:00" < "$t/pmset.log" > "$t/sleeps"; out=$(print_sleeps "2026-12-05 14:10:00" "$t/sleeps")
   has "asleep 2026-12-05 14:21:33 -> 2026-12-05 15:40:21    78 min  Idle Sleep, AC" && has "asleep 2026-12-06 10:27:00 -> now" \
-    && [ "$(grep -c '^asleep 2026' <<< "$out")" = 2 ] && ok "A sleep periods from Entering Sleep to the next full Wake" || bad "A sleeps: $out"
+    && [ "$(grep -c '^asleep 2026-' <<< "$out")" = 2 ] && ok "A sleep periods from Entering Sleep to the next full Wake" || bad "A sleeps: $out"
 
   # G. live names each recent subagent session with its last tool call
   mkdir -p "$t/sub/0199abcd-parent"
