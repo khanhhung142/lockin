@@ -22,7 +22,7 @@
 #   grind.sh recheck  [--fresh] <ticket-file> <dir> [<cmd>...]  rerun the implementer's commands in <dir> (the integration
 #                                            worktree, after the merge; any other dir refuses); appends to evidence/<NN>/recheck.log, ends "recheck: pass|fail";
 #                                            with no <cmd>, the lines of evidence/<NN>/tests.sh (blank and # lines skipped);
-#                                            skips journeys.sh commands (journeys run once, at the final gates' last step);
+#                                            skips journeys.sh commands (the final gates' journeys step runs them all);
 #                                            a red command's Playwright traces are copied to evidence/<NN>/red-<n>/ before
 #                                            anything reruns, and set done refuses a red-then-green at one commit until
 #                                            FLAKY.md names that dir
@@ -87,7 +87,8 @@
 # the run's start tip (RUN): a first-parent commit that is no merge, touches more than .scratch/, and no other branch holds.
 #   grind.sh gate     <feature-dir> <gate> <artifact|"skip: why">  record a final gate (review coverage verify fixwave
 #                                            suite deploy journeys replay, in that order; an earlier one missing refuses,
-#                                            naming the one due; recording one again clears every later one) beside the ledger
+#                                            naming the one due; recording one again clears every later one) beside the ledger;
+#                                            a journeys skip cites an answered Q: while the project has a journeys runner
 #   grind.sh gate     <feature-dir>          the gates recorded (artifact or skip reason), and the next due; read-only
 #   grind.sh evidence <feature-dir> <dest> <file>...  copy wave-review evidence into <feature-dir>/evidence/<dest>/,
 #                                            the hidden review's paths cut from text files; prints each path to cite
@@ -732,7 +733,7 @@ TESTS_RULES='tests.sh rules (evidence/<NN>/tests.sh; grind.sh recheck runs each 
 - one command per line, runnable from the repo root, every prefix it needs kept (ANDROID_HOME=... ./gradlew ...); typecheck and lint included
 - no VERIFY_<REPO>_DIR= prefix: recheck points each repo at its integration worktree itself
 - no path into a ticket worktree (.worktrees/<repo>/<feature>-<NN>-...): it is gone or stale by recheck time
-- journeys.sh lines are skipped by recheck (journeys run once, at the final gates): prove a journey in evidence/<NN>/ instead (its command and log)'
+- journeys.sh lines are skipped by recheck (the final gates run every journey): prove a journey in evidence/<NN>/ instead (its command and log)'
 
 # recheck --bg given the feature dir ran every pnpm command in .scratch and reported 7 false reds (a 45-ticket run), and a
 # repo name pointing at the user's checkout reran the base branch: <dir> is the top of a git worktree and, once the
@@ -802,7 +803,7 @@ cmd_recheck(){
     echo "recheck: refused, no test guard at $guard (run ./install.sh in the lockin repo)" | tee -a "$log" >&2; return 1
   fi
   for c in "$@"; do
-    # Journeys are the slowest check; a run proves them once, after the user's go at the final gates (the user, 2026-12-04).
+    # Each journey launches a stack of its own; the final gates' journeys step runs them all once.
     if echo "$c" | grep -q 'journeys\.sh'; then echo "skipped, journeys run at the final gates: $c" >> "$log"; continue; fi
     # The hook sees this command quoted, so it would miss a whole suite inside it.
     local g; if ! g=$(node "$guard" --check "$c"); then echo "recheck: refused" >> "$log"; echo "${g:-test guard refused: $c}" >&2; return 1; fi
@@ -1207,6 +1208,11 @@ cmd_gate(){
   if [ -n "$pq" ]; then echo "gate $g refused: an answer names a prerequisite that no ticket cites:" >&2; echo "$pq" >&2; echo "$PREREQ_FIX" >&2; return 1; fi
   plain_refusal "gate $g refused" "$fd" || return 1
   case $g in suite|deploy) shots_refusal "gate $g refused" "$fd" || return 1 ;; esac
+  # Journeys waited for the user's go at every run's end, though the full set takes minutes: they are a normal step
+  # (Q:replay-20261220#8), so with a runner in the project only the user's answer skips them.
+  if [[ $g:$a == journeys:skip:* ]]; then local jr q ok=""; jr=$(ls "$(home_of "$fd")"/.agents/skills/verify-*/scripts/journeys.sh 2>/dev/null | head -1 || true)
+    for q in $(grep -oE "Q:$(basename "$fd")#[0-9]+" <<< "$a" | grep -oE '[0-9]+$' || true); do node "$(dirname "$0")/questions.ts" answered "$fd" "$q" && ok=1 && break; done
+    [ -z "$jr" ] || [ -n "$ok" ] || { echo "gate journeys refused: $jr runs this project's journeys; run them (SKILL.md step 5.7), or cite the user's answer to skip: \"skip: <reason> (Q:$(basename "$fd")#<n>)\"" >&2; return 1; }; fi
   case $g:$a in suite:skip:*|deploy:skip:*) tips_refusal "gate $g refused" "$fd" || return 1 ;; suite:*|deploy:*) tips_refusal "gate $g refused" "$fd" "$a" || return 1 ;; esac
   due=$(missing_gates "$fd"); due=${due%%$'\n'*}
   for x in "${GATES[@]}"; do
@@ -2345,7 +2351,15 @@ false red-e2e
   sed "s/web feature\/feat .*/web feature\/feat $wold/" "$fd/REPORT.md" > "$fd/DEPLOY.md"
   out=$("$self" gate "$fd" deploy "$fd/DEPLOY.md" 2>&1) && bad "N gate deploy with a stale tip in DEPLOY.md must fail" \
     || { has "gate deploy refused: DEPLOY.md lacks web's tip" && ok "N gate deploy refuses DEPLOY.md holding an old tip" || bad "N deploy: $out"; }
-  "$self" tips "$fd" > "$fd/DEPLOY.md"; for c in deploy journeys replay; do "$self" gate "$fd" "$c" "$([ $c = deploy ] && echo "$fd/DEPLOY.md" || echo 'skip: selftest')" >/dev/null 2>&1; done
+  "$self" tips "$fd" > "$fd/DEPLOY.md"; "$self" gate "$fd" deploy "$fd/DEPLOY.md" >/dev/null 2>&1
+  # journeys are a normal final step, no longer run on the user's go (Q:replay-20261220#8): with a journeys runner in
+  # the project, only the user's answer skips them
+  mkdir -p "$p/.agents/skills/verify-x/scripts"; touch "$p/.agents/skills/verify-x/scripts/journeys.sh"
+  out=$("$self" gate "$fd" journeys "skip: the human said no" 2>&1) && bad "N a journeys skip in a project with journeys must cite the user's answer" \
+    || { has "gate journeys refused" && has ".agents/skills/verify-x/scripts/journeys.sh" && has "Q:feat#<n>" && ok "N gate journeys refuses a skip citing no answered Q: while the project has a journeys runner" || bad "N journeys: $out"; }
+  printf '1. Run the journeys?\n   -> 2026-12-20: no, the host is reserved\n' > "$fd/QUESTIONS.md"
+  out=$("$self" gate "$fd" journeys "skip: the host is reserved (Q:feat#1)" 2>&1) && ok "N a journeys skip citing the user's answer records" || bad "N journeys Q: $out"
+  "$self" gate "$fd" replay "skip: selftest" >/dev/null 2>&1
   bump api; out=$("$self" finish "$fd" 2>&1) && bad "N finish after the tip moved must fail" \
     || { has "finish refused: DEPLOY.md lacks api's tip" && has "REVIEW-round2.html lacks api's tip" && ok "N finish refuses DEPLOY.md and the review page once a tip moved after them" || bad "N finish: $out"; }
   "$self" tips "$fd" | tee "$fd/DEPLOY.md" > "$fd/REVIEW-round2.html"; out=$("$self" finish "$fd" 2>&1) && ok "N finish passes once both hold the current tips" || bad "N finish ok: $out"
