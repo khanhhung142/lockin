@@ -6,7 +6,10 @@
 // implementer's prose rule ("grep the tests for the old value") had failed, so grind.sh stale and recheck run this.
 //
 //   stale.ts <repo> <base> <tip> [--range <base> <tip>]... --tests <file> --evidence <dir> --decisions <file>
-//            [--other <repo dir>=<ref>]...
+//            [--other <repo dir>=<ref>]... [--upstream <base> <tip>]...
+//
+// --upstream: a range an upstream merge brought in (a sync ticket merged the moved release branch); the text it removed
+// is the upstream's, whose own run tested it: a sync ticket was refused over 46 tests of the release's module rename.
 //
 // Old text: string literals ("...", '...', `...` without ${}), text between tags (>text<) and locale keys on the lines
 // the ticket removed (<base>...<tip>, and each --range: a ticket merged twice, a fix round after its first merge, is
@@ -54,7 +57,10 @@ const good = (s: string) => {
 
 export function literals(line: string, path: string): string[] {
   const out: string[] = [];
-  for (const m of line.matchAll(/"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`([^`$]*)`/g)) out.push(...good((m[1] ?? m[2] ?? m[3]).replace(/\\(.)/g, "$1")));
+  // a comment line holds no literal: two apostrophes in prose ("the agent's ... the tool's note") read as one; in Go a single quote is a rune, never a string
+  if (/^\s*(\/\/|\/\*|\*)/.test(line)) return out;
+  const q = path.endsWith(".go") ? /"((?:[^"\\]|\\.)*)"|(?!)()|`([^`$]*)`/g : /"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`([^`$]*)`/g;
+  for (const m of line.matchAll(q)) out.push(...good((m[1] ?? m[2] ?? m[3]).replace(/\\(.)/g, "$1")));
   for (const m of line.matchAll(/>([^<>{}]+)</g)) out.push(...good(m[1]));
   if (LOCALE.test(path)) {
     const k = line.match(/^\s*["']?([A-Za-z_][\w.-]{3,})["']?\s*:/);
@@ -87,19 +93,27 @@ export function lostRuns(old: string, now: string): string[] {
   return runs;
 }
 
+const SQL = /\b(SELECT|FROM|WHERE|JOIN|GROUP BY|ORDER BY|INSERT INTO|UPDATE|DELETE FROM)\b/;
+
 // lost, when given, receives the fragments lostRuns found (they count while still shipped elsewhere, see the header).
 export function oldText(diff: string, lost?: Set<string>): Set<string> {
   const out = new Set<string>();
+  // a whole literal a line lost that the diff writes again as a whole literal elsewhere moved (a value into a shared
+  // constant), so it is no lost fragment; a fragment of a longer label stays one
+  const whole = new Set<string>(), added = new Set<string>();
   let path = "", rem: string[] = [], add: string[] = [];
   const hunk = () => {
     if (!notCode(path)) {
+      for (const l of add) for (const x of literals(l, path)) added.add(x);
       const moved = new Set(add.map((l) => l.trim()));
       rem.forEach((l, i) => {
         const lits = literals(l, path);
         for (const x of lits) out.add(x);
         // only words inside a literal: a reworded code comment is no text a test asserts (it matched test comments);
         // a line the hunk adds again (indented anew) lost nothing, whatever line its index pairs it with
-        if (i < add.length && !moved.has(l.trim())) for (const x of lostRuns(l, add[i])) if (lits.some((y) => y.includes(x))) { out.add(x); lost?.add(x); }
+        // a fragment of SQL text is no text a test asserts (a rewritten query lost "created_at" and 9
+        // gateway tests asserting the JSON field were flagged)
+        if (i < add.length && !moved.has(l.trim())) for (const x of lostRuns(l, add[i])) if (lits.some((y) => y.includes(x) && !SQL.test(y))) { out.add(x); (lits.includes(x) ? whole : lost)?.add(x); }
       });
     }
     rem = []; add = [];
@@ -111,6 +125,7 @@ export function oldText(diff: string, lost?: Set<string>): Set<string> {
     else if (l.startsWith("+") && !l.startsWith("+++")) add.push(l.slice(1));
   }
   hunk();
+  for (const x of whole) if (!added.has(x)) lost?.add(x);
   return out;
 }
 
@@ -192,7 +207,12 @@ export function run(a: string[]): { out: string; code: number } {
   const tmp = mkdtempSync(join(tmpdir(), "stale-"));
   try {
     const lost = new Set<string>();
-    const texts = [...new Set(ranges.flatMap(([b, t]) => [...oldText(git(repo, ["diff", "--no-color", "--no-ext-diff", "--no-renames", "-U0", `${b}...${t}`]), lost)]))];
+    const diff = (b: string, t: string) => git(repo, ["diff", "--no-color", "--no-ext-diff", "--no-renames", "-U0", `${b}...${t}`]);
+    const ups = a.flatMap((x, i) => (x === "--upstream" && a[i + 2] !== undefined ? [[a[i + 1], a[i + 2]]] : []));
+    const upLost = new Set<string>(), upText = new Set(ups.flatMap(([b, t]) => [...oldText(diff(b, t), upLost)]));
+    const texts = [...new Set(ranges.flatMap(([b, t]) => [...oldText(diff(b, t), lost)]))].filter((t) => !upText.has(t) && !upLost.has(t));
+    for (const t of upText) lost.delete(t);
+    for (const t of upLost) lost.delete(t);
     const live = new Map<string, boolean>();
     const ships = (r: string, ref: string, t: string) => {
       const k = `${r}\0${ref}\0${t}`;
@@ -250,6 +270,15 @@ function selftest(): number {
   ok("lostRuns: a single word a literal lost, its brackets cut", JSON.stringify(r1) === '["price_missing"]', r1);
   const r2 = lostRuns("'keep that path'", "'keep the path'");
   ok("lostRuns: a plain word a sentence lost is rewording, no fragment", r2.length === 0, r2);
+  const mv = (more: string) => { const l = new Set<string>(); oldText(`diff --git a/c/w.go b/c/w.go\n@@ -1 +1 @@\n-var t = map[string]string{"": "normal", K: "handoff"}\n+var t = map[string]string{"": "normal", K: C}\n${more}`, l); return l; };
+  ok("oldText: a whole literal moved into a constant the diff adds is no lost fragment; dropped outright it is",
+    !mv('diff --git a/k/k.go b/k/k.go\n@@ -0,0 +1 @@\n+const C = "handoff"\n').has("handoff") && mv("").has("handoff"), [...mv("")]);
+  const sq = new Set<string>();
+  oldText('diff --git a/c/q.go b/c/q.go\n@@ -1 +1 @@\n-q := "(SELECT c.created_at FROM orders c WHERE c.id = ?"\n+q := "(SELECT m.id FROM items m WHERE m.at = ?"\n', sq);
+  ok("literals: a comment line and a Go apostrophe pair hold none",
+    literals("// the agent's note, the tool's note", "c/r.go").length === 0 && literals("x := f('a', \"Shown text\") // it's", "c/r.go").join() === "Shown text",
+    [literals("// the agent's note, the tool's note", "c/r.go"), literals("x := f('a', \"Shown text\") // it's", "c/r.go")]);
+  ok("oldText: a fragment a SQL literal lost is no lost fragment", !sq.has("created_at"), [...sq]);
   ok("oldText skips test, doc and generated files", oldText("diff --git a/e2e/a.spec.ts b/e2e/a.spec.ts\n@@ -1 +1 @@\n-'Old title here'\ndiff --git a/README.md b/README.md\n@@ -1 +1 @@\n-'Old title here'\ndiff --git a/src/api/generated/x.ts b/src/api/generated/x.ts\n@@ -1 +1 @@\n-'Old title here'\n").size === 0);
   ok("covered: path, file name or directory in the commands; a journey in the evidence; another repo by a follow-up",
     covered({ repo: "a", own: true, path: "internal/calllog/query_test.go", line: "1", text: "x" }, "GOWORK=off go test ./internal/calllog/ -run TestX", "", "")
@@ -350,6 +379,21 @@ function selftest(): number {
   x = run([t, "main", "t3", "--tests", join(t, "t3.sh"), "--evidence", join(t, "none"), "--decisions", join(t, "D.md"), "--other", `${o}=main`]);
   ok("a fragment a changed literal lost is a hit while the code still ships it elsewhere, in the ticket's own repo only",
     x.code === 1 && /e2e\/prices\.spec\.ts:1 asserts "price_missing" - MISSING from the targeted commands/.test(x.out) && !/p_test\.go/.test(x.out), x);
+  // a sync ticket merged the moved release branch, which dropped a label itself: the upstream's removed text is no hit
+  g("checkout", "-q", "main");
+  writeFileSync(join(t, "src/r.ts"), "export const r = 'Release only label'\n");
+  writeFileSync(join(t, "e2e/r.spec.ts"), "expect(b).toHaveText('Release only label')\n");
+  g("add", "-A");
+  g("commit", "-qm", "r");
+  g("checkout", "-qb", "rel");
+  writeFileSync(join(t, "src/r.ts"), "export const r = 1\n");
+  g("commit", "-qam", "release drops the label");
+  g("checkout", "-q", "main");
+  g("checkout", "-qb", "sync");
+  g("merge", "-q", "--no-ff", "-X", "theirs", "-m", "sync", "rel");
+  x = run([t, "main", "sync", "--tests", join(t, "none.sh"), "--evidence", join(t, "none"), "--decisions", join(t, "D.md")]);
+  const u = run([t, "main", "sync", "--upstream", "main", "rel", "--tests", join(t, "none.sh"), "--evidence", join(t, "none"), "--decisions", join(t, "D.md")]);
+  ok("--upstream drops the text the merged release branch removed", x.code === 1 && /"Release only label"/.test(x.out) && u.code === 0, [x, u]);
   rmSync(o, { recursive: true, force: true });
   rmSync(t, { recursive: true, force: true });
   console.log(bad ? `selftest: ${bad} failed` : "selftest ok");

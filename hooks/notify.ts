@@ -17,6 +17,7 @@ import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, rea
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 
 type Json = Record<string, unknown>;
 type Post = (url: string, body: URLSearchParams) => Promise<{ ok: boolean; status: number }>;
@@ -25,6 +26,9 @@ export type Opts = { dir?: string; now?: () => number; min?: number; cwd?: strin
 
 const DIR = join(homedir(), ".agents", "hooks");
 const stderr: Note = (line) => process.stderr.write(`notify: ${line}\n`);
+// Node tries IPv6 then IPv4 with 250 ms per address; api.telegram.org answers slower than that here, so every
+// attempt timed out (ETIMEDOUT) while curl worked (2026-12-18).
+setDefaultAutoSelectFamilyAttemptTimeout(2000);
 const telegram: Post = (url, body) => fetch(url, { method: "POST", body, signal: AbortSignal.timeout(10_000) });
 
 // Code points, not UTF-16 units, so an emoji is never cut in half (Python's str slicing).
