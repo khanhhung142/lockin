@@ -42,10 +42,10 @@ A journey asserts the observable end state (what the user sees, what the caller 
 
 ## When journeys run
 
-Journeys are the slowest check, so a grind run proves them all once, at its end, on the human's go (grind final gates, step 7; the user, 2026-12-04).
+A grind run proves them all once, at its end, as a normal final gate (step 7), without asking: the full set takes minutes.
 Inside the run:
 
-- an implementer runs only the journeys its unit adds or changes, once, after its change;
+- an implementer runs the journeys its unit adds or changes, once, after its change, and any other journey that proves its unit;
 - the merge recheck, spar and the final verify run none;
 - a red journey found at the end is handled as "When they disagree" says.
 

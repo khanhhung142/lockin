@@ -33,6 +33,7 @@ Commit only on a local branch `chore/warmup` cut from each repo's base branch; n
 
 1. **Project `AGENTS.md`**, with `CLAUDE.md` as a symlink to it.
    A `## Critical flows` section lists the answer to question 6, one flow per line; agents propose additions, only the user adds one.
+   Write each flow's code paths as globs to `<project>/.agents/critical-paths` (format: grind `SKILL.md`, `grind.sh tier`), which sizes a grind run's reviews.
    Beside it, `docs/resource-budget.md` per `references/resource-budget.md`.
    Repo table: what each repo does, stack, base branch, MR target, contracts it owns.
    Who calls whom, including hosts and services outside the project (name their repo path).

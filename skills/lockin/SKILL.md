@@ -63,7 +63,7 @@ Pick the first row that matches.
 6. **Build** with `/grind <feature>`.
    It runs unattended; business questions block only their own ticket.
 7. **Ship** through `~/.claude/skills/genre/genre.sh show opening-an-mr` once the whole feature is done.
-   **Gate 4**: the user tests the running stack with `.scratch/<feature>/REVIEW.html`, then gives the go to push and open the MR (never into `main`/`master`, unless the repo lands by direct merge).
+   **Gate 4**: the user tests the running stack with `.scratch/<feature>/REVIEW.html`, picks the `POLISH.md` items to build, then gives the go to push and open the MR (never into `main`/`master`, unless the repo lands by direct merge).
 
 ## Readback
 
