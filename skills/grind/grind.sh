@@ -271,7 +271,8 @@ tickets(){ [ -d "${2:-}" ] || { echo "usage: grind.sh status [--json] <feature-d
 # --json before or after the dir: written after it, the table once came back with exit 0
 cmd_status(){ local m=table; [ "${1:-}" != --json ] || { m=json; shift; }; [ "${2:-}" != --json ] || { m=json; set -- "$1"; }
   [ $# = 1 ] || set -- ""; tickets "$m" "$1" || return $?
-  [ "$m" = json ] || [ -z "$1" ] || { echo "pace: $(pace_shown "$1") ($(pace_says "$(pace_of "$1")"); grind.sh pace sets it)"; user_asks "$1"; }; }
+  [ "$m" = json ] || [ -z "$1" ] || { echo "pace: $(pace_shown "$1") ($(pace_says "$(pace_of "$1")"); grind.sh pace sets it)"; user_asks "$1"
+    node "$(dirname "$0")/trace.ts" alerts "$1" 2>/dev/null || true; }; }  # past 2x the estimate, or more tickets outside the spec (Q:replay-20261220#11)
 # The user's messages in the run's sessions (the Event log's) since its first line: a resumed orchestrator never saw two
 # asks made in the session before (retro 2026-12-10). Best effort: no Event log or no Node prints nothing.
 user_asks(){ local ev ids out
@@ -1170,6 +1171,7 @@ cmd_live(){
   for f in "$dir"/[0-9]*.md; do [ -e "$f" ] && status_of "$f" | grep -qi human && echo "needs-human: $(basename "$f")"; done || true
   echo "pace: $(pace_shown "$fd") ($(pace_says "$(pace_of "$fd")"))"
   node "$(dirname "$0")/status.ts" eta "$fd"   # one ETA rule with status --json, which the pi Board shows
+  node "$(dirname "$0")/trace.ts" alerts "$fd" --telegram 2>/dev/null || true   # each alert kind reaches the user once per run
 }
 
 # The end-of-run steps were prose, so their order depended on memory: a run ran the full suite before review and paid two
@@ -1327,6 +1329,7 @@ cmd_finish(){
     return 1
   fi
   plain_refusal "finish refused" "$1" || return 1
+  node "$(dirname "$0")/trace.ts" feature "$1" 2>/dev/null | sed -n 1p || true   # where the lead time went (Q:replay-20261220#10)
   local dp; dp=$(awk -F'\t' '$1 == "deploy" {print $2}' "$(gates_of "$1")"); [ -f "$dp" ] || dp=""
   tips_refusal "finish refused" "$1" ${dp:+"$dp"} || return 1
   shots_refusal "finish refused" "$1" || return 1

@@ -12,7 +12,8 @@ prompt to the agent's last message before the next prompt, projects worked on 5+
 at month end. Subagent work is not counted: Claude Code sidechains are skipped, and pi saves subagent sessions under
 sessions/subagents/<parent>/, outside the sessions/*\/*.jsonl glob.
 Then a `grind.sh metrics --all` table (gate metrics of grind runs) per project folder with .scratch/*\/issues that a
-session worked in during those months.
+session worked in during those months, and its workflow trace of the last 31 days (`grind/trace.ts week`: where each
+feature's lead time went).
 --pack defaults to the repo this script sits in.
 --telegram also sends the table through the notify hook's `say` (the user's Telegram bot); --remind adds a line asking
 for the prune pass and saves last month's token report (`tokens.ts save`, its path and total in the message); the
@@ -209,16 +210,21 @@ function grindProjects(cwds: Set<string>): string[] {
 	return [...out].sort();
 }
 
-/** grind.sh metrics --all per project worked on since the first shown month; empty when there is none. */
+/** grind.sh metrics --all and the workflow trace of the last 31 days (grind/trace.ts week) per project worked on since
+ * the first shown month; empty when there is none. */
 function grindMetrics(months: string[]): string {
 	if (!months.length) return "";
 	const grind = path.join(path.dirname(SCRIPT), "..", "..", "grind", "grind.sh");
+	const trace = path.join(path.dirname(grind), "trace.ts");
 	const [y, m] = months[0].split("-").map(Number);
 	const parts = [];
 	for (const proj of grindProjects(sessionCwds(new Date(y, m - 1, 1).getTime()))) {
 		const r = spawnSync("bash", [grind, "metrics", "--all", proj], { encoding: "utf8" });
 		const out = (r.stdout ?? "").trimEnd();
 		if (r.status === 0 && out && !out.split("\n").at(-1)!.startsWith("0 features")) parts.push(`grind metrics: ${proj.replaceAll(HOME, "~")}\n${out}`);
+		const tr = spawnSync(process.execPath, [trace, "week", "--project", proj, "--days", "31"], { encoding: "utf8" });
+		const tt = (tr.stdout ?? "").trimEnd();
+		if (tr.status === 0 && tt && !tt.includes("no feature with grind events")) parts.push(`workflow trace: ${proj.replaceAll(HOME, "~")}\n${tt}`);
 	}
 	return parts.join("\n\n");
 }
@@ -307,8 +313,11 @@ function selftest(): number {
 	// A grind project the sessions worked in, with the 5 tickets grind metrics counts a feature from.
 	fs.mkdirSync(path.join(proj, ".scratch/feat/issues"), { recursive: true });
 	for (const n of [1, 2, 3, 4, 5]) fs.writeFileSync(path.join(proj, `.scratch/feat/issues/0${n}-a.md`), `# 0${n}: a\n\n**Status:** ready-for-agent\n\n- [ ] it works\n`);
+	// a grind event this month, so the workflow trace lists the feature
+	fs.mkdirSync(path.join(proj, ".scratch/.wave-review/feat"), { recursive: true });
+	fs.writeFileSync(path.join(proj, ".scratch/.wave-review/feat/EVENTS.tsv"), `${new Date(Date.now() - 3600e3).toISOString()}\tset in-progress\t01\t0\t\ts9\n`);
 
-	const r = spawnSync(process.execPath, [SCRIPT, "--months", "3", "--pack", pack], { env: { ...process.env, HOME: home }, encoding: "utf8" });
+	const r = spawnSync(process.execPath, [SCRIPT, "--months", "3", "--pack", pack], { env: { ...process.env, HOME: home, TRACE_PMSET: "none" }, encoding: "utf8" });
 	const got = r.stdout + r.stderr;
 	// Dec: before the pack's first commit. Jan: 5 turns on 2 days (2.5 a day prints 2, ties go to even), 5+30+1+2+1 = 39
 	// minutes (0.325 h a day prints 0.3, the 7-hour gap is no turn); sorted 1, 1, 2, 5, 30: p50 is d[2] (2.0), p90 d[4] (30.0).
@@ -318,6 +327,7 @@ function selftest(): number {
 			"2026-01            2          0.3   2.0  30.0           0           3\n" +
 			"2026-02            1          0.2  12.0  12.0           0           3\n", "the monthly table"],
 		[new RegExp(`grind metrics: ${proj.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}\\nfeature`), "a project with grind issues gets its metrics, worktree sessions included"],
+		[new RegExp(`workflow trace: ${proj.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}\\nworkflow trace, last 31 days to .*: 1 features with grind events\\nfeature +state`), "a project with a grind run in the last 31 days gets its workflow trace table"],
 	];
 	const bad = checks.filter(([want]) => (typeof want === "string" ? !got.includes(want) : !want.test(got))).map(([, why]) => why);
 

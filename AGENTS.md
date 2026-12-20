@@ -88,6 +88,7 @@ Renaming them silently orphans existing data, so they kept their old names on pu
 | `~/.agents/lockin/maintain/` | `rescout/scripts/weekly.sh` logs | Existing weekly run logs. |
 | `lockin.rescout.<project>` | launchd label | Installed plists in `~/Library/LaunchAgents`. |
 | `lockin.ram-sample`, `lockin.ram-report`, `~/.agents/lockin/ram/` | launchd labels, samples | `replay/scripts/ram.ts schedule`; the report reads every past sample there. |
+| `lockin.workflow-trace` | launchd label | Weekly `grind/trace.ts week --telegram` (`trace.ts schedule`), Mondays 09:00. |
 | `lockin.session-trends` | launchd label | Monthly `replay/scripts/session-trends.ts --telegram --remind`, which also runs `tokens.ts save`. |
 | `~/.agents/lockin/limits/<YYYY-MM>.tsv` | Plan limit ledger: the pi lockin extension appends, `replay/scripts/tokens.ts limits` reads | Holds the 5 hour and weekly usage history; its columns are its header line. |
 | `~/.agents/lockin/tokens/<YYYY-MM>.md` | `replay/scripts/tokens.ts save` | Monthly token reports kept after the session logs are gone. |
@@ -134,7 +135,7 @@ node hooks/<hook>.ts --selftest                          # each hook you changed
 (cd pi/extensions/lockin && node --test)                 # pi extension
 (cd pi/extensions/guards && node --test)                 # pi guards
 node pi/tui.ts --selftest                                # pi TUI harness: screen render, fake model
-bash skills/grind/grind.sh selftest && node skills/grind/metrics.ts --selftest   # grind (status.ts, links.ts and subagents.ts --selftest run inside the selftest)
+bash skills/grind/grind.sh selftest && node skills/grind/metrics.ts --selftest && node skills/grind/trace.ts --selftest   # grind (status.ts, links.ts and subagents.ts --selftest run inside the selftest)
 node skills/replay/scripts/recur.ts --selftest && node skills/replay/scripts/sessions.ts --selftest && node skills/replay/scripts/session-trends.ts --selftest && node skills/replay/scripts/tokens.ts --selftest   # replay scripts
 node skills/lore/scripts/precedent.ts --selftest         # precedent search
 node skills/tactics/scripts/request.ts --selftest       # REQUEST.md kept by machine: bind, backfill, append, the hidden split
