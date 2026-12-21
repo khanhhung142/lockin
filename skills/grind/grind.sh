@@ -295,7 +295,13 @@ cmd_frontier(){ local out n k; out=$(tickets frontier "${1:-}") || return
 
 cmd_set(){
   [ -f "${1:-}" ] && [ -n "${2:-}" ] || { echo "usage: grind.sh set <ticket-file> <status>" >&2; return 1; }
-  local f=$1 st=$2 out
+  local f=$1 st=$2 out sk=""
+  # A standard run reviews no wave (SKILL.md, Wave review), so its record is bookkeeping: set done writes the skip for each
+  # earlier wave itself; forgetting it by hand refused set done in each standard run so far (retro 2026-12-21).
+  if echo "$st" | grep -qi done; then local fdx h; fdx=$(feature_of "$f"); sk=$(unreviewed "$fdx")
+    if [ -n "$sk" ] && [ -z "$(tier_reasons "$fdx")" ]; then mkdir -p "$(ledger_dir "$fdx")"
+      while IFS= read -r h; do printf '%s\t%s\t%s\n' "$h" "skip: tier standard" "$(date '+%Y-%m-%dT%H:%M')" >> "$(ledger_of "$fdx")"; done <<< "$sk"
+    else sk=""; fi; fi
   set_refusal "$f" "$st" || return 1
   grep -qiE '^\**Status:' "$f" \
     && sed -i '' -E "s/^(\**Status:\**[[:space:]]*).*/\1$st/" "$f" \
@@ -303,6 +309,7 @@ cmd_set(){
   # every side effect before the first line printed (logged also holds stdout until the Event log line is written)
   if echo "$st" | grep -qi done; then out=$(drop_worktrees "$f"); fi
   echo "set $(num_of "$f") -> $st"; [ -z "${out:-}" ] || echo "$out"
+  [ -z "$sk" ] || echo "recorded skip: tier standard (a standard run): $(paste -sd, - <<< "$sk")"
 }
 
 # The run's start, beside the ledger (RUN: started <UTC>, tickets <NN ...>, questions <highest item>), written by the
@@ -1214,6 +1221,12 @@ cmd_gate(){
   local pq; pq=$(checker_report "$(dirname "$0")/questions.ts" prereqs "$fd")
   if [ -n "$pq" ]; then echo "gate $g refused: an answer names a prerequisite that no ticket cites:" >&2; echo "$pq" >&2; echo "$PREREQ_FIX" >&2; return 1; fi
   plain_refusal "gate $g refused" "$fd" || return 1
+  # fixwave means the fix work is finished: a refused `set done` sat in the same command as `gate fixwave`, which recorded
+  # the gate over a ticket still in-progress (three runs; retro 2026-12-21). Later gates follow it, and a fix sent back
+  # records it again; review, coverage and verify may overlap fix tickets of their own findings.
+  case $g in fixwave) local ip
+    ip=$(for x in "$(issues_dir "$fd")"/[0-9]*.md; do [ -e "$x" ] && status_of "$x" | grep -qix in-progress && basename "$x" || true; done | paste -sd' ' -)
+    [ -z "$ip" ] || { echo "gate $g refused: ticket(s) still in-progress: $ip; finish each (grind.sh set <ticket> done) or set it back, then record the gate" >&2; return 1; } ;; esac
   case $g in suite|deploy) shots_refusal "gate $g refused" "$fd" || return 1 ;; esac
   # Journeys waited for the user's go at every run's end, though the full set takes minutes: they are a normal step
   # (Q:replay-20261220#8), so with a runner in the project only the user's answer skips them.
@@ -1502,8 +1515,12 @@ logged(){ # <command> <args...>: run cmd_<command>, stderr shown as it comes and
   if [ -n "$fd" ] && [ -d "$fd" ]; then local s; s=$(session_id)
     [ -z "$s" ] || node "$(dirname "$0")/../tactics/scripts/request.ts" bind "$s" "$fd" "$(dirname "$(events_of "$fd")")" >/dev/null 2>&1 || true
   fi
+  local first=""; [ "$code" = 0 ] || first=$(field "$(head -1 "$e" 2>/dev/null)")
   [ "$e" = /dev/null ] || rm -f "$e"
   [ -z "$o" ] || { cat "$o" 2>/dev/null || true; rm -f "$o"; }
+  # The verdict goes last: a refusal ends with its fix hint, and `set ... done 2>&1 | tail -1` showed only the hint, so
+  # the orchestrator took the ticket for done and recorded the next gate in the same command (retro 2026-12-21).
+  [ "$code" = 0 ] || echo "grind.sh $c${t:+ $t} failed (exit $code)${first:+: $first}" >&2
   return "$code"
 }
 
@@ -1530,6 +1547,14 @@ cmd_selftest(){
     echo "$name" > "$w/$name.txt"; git -C "$w" add -A; git -C "$w" commit -qm "$name"
     [ -z "$into" ] || git -C "$into" merge -q --ff-only "$name"; }
   finish_ticket(){ "$self" tick "$1" 1 selftest >/dev/null && "$self" recheck "$1" "$2" true >/dev/null; }
+  # gates <feature-dir> <artifact> <gate>...: record each; a ticket in-progress passes fixwave as done, then is in-progress
+  # again (the fixtures keep their tickets open; gate fixwave refuses while one is in-progress)
+  gates(){ local fd=$1 a=$2 c f ip; shift 2; ip=$(grep -lx '[*][*]Status:[*][*] in-progress' "$fd"/issues/[0-9]*.md 2>/dev/null || true)
+    for c in "$@"; do
+      [ "$c" != fixwave ] || for f in $ip; do sed -i '' 's/^[*][*]Status:[*][*] in-progress$/**Status:** done/' "$f"; done
+      "$self" gate "$fd" "$c" "$a" >/dev/null 2>&1
+      [ "$c" != fixwave ] || for f in $ip; do sed -i '' 's/^[*][*]Status:[*][*] done$/**Status:** in-progress/' "$f"; done
+    done; return 0; }
 
   # B. normal layout: feature dir in the main checkout
   p=$t/normal; git init -q -b main "$p"; git -C "$p" commit -q --allow-empty -m init; printf '.scratch/\n.worktrees/\n' > "$p/.git/info/exclude"
@@ -1569,7 +1594,7 @@ cmd_selftest(){
   finish_ticket "$tk" "$p/app"; out=$("$self" set "$tk" done 2>&1)
   has "removed worktree $p/.worktrees/app/feat-01-x" && [ ! -d "$p/.worktrees/app/feat-01-x" ] && ok "B multi-repo: set done removes the merged ticket worktree" || bad "B multi-repo: $out"
   printf '**Status:** done\n**Repo:** gone\n' > "$fd/issues/02-gone.md"; git -C "$p/app" worktree add -q -b feature/feat "$p/.worktrees/app/feat"
-  for c in "${GATES[@]}"; do "$self" gate "$fd" "$c" "skip: selftest" >/dev/null 2>&1; done
+  gates "$fd" "skip: selftest" "${GATES[@]}"
   out=$("$self" finish "$fd" 2>&1); [ $? = 0 ] && has "skipped $p/gone: not a git repo" && has "removed $p/.worktrees/app/feat " \
     && ok "B multi-repo: finish with a ticket naming a missing repo still removes and lists the worktrees" || bad "B missing repo: $out"
 
@@ -1894,14 +1919,14 @@ false red-e2e
   "$self" evidence "$fd" 01/fix >/dev/null 2>&1; last | grep -q $'^evidence\t01/fix\t2\tusage: grind.sh evidence' || miss="$miss evidence-usage"
   GRIND_LOCKIN_REPO=$t/none "$self" reread "$fd" >/dev/null 2>&1; [ "$(last)" = "$(printf 'reread\t\t1\tno lockin git repo found beside grind.sh')" ] || miss="$miss reread-refused"
   "$self" reread "$fd" >/dev/null 2>&1; [ "$(last)" = "$(printf 'reread\t\t0\t')" ] || miss="$miss reread-ok"
-  for c in "${GATES[@]}"; do "$self" gate "$fd" "$c" "skip: selftest" >/dev/null 2>&1; done
+  gates "$fd" "skip: selftest" "${GATES[@]}"
   git -C "$t/ev" commit -q --allow-empty -m init; iw=$t/ev/.worktrees/feat; git -C "$t/ev" worktree add -q -b feature/feat "$iw"; touch "$iw/dirty"
   out=$("$self" finish "$fd" 2>&1 >/dev/null); [ $? = 1 ] && [ "$(last)" = "$(printf 'finish\t\t1\tkept %s: uncommitted or untracked files' "$iw")" ] && has "kept $iw" || miss="$miss finish-refused"
   rm "$iw/dirty"; out=$("$self" finish "$fd" 2>/dev/null); [ $? = 0 ] && [ "$(last)" = "$(printf 'finish\t\t0\t')" ] && has "removed $iw" || miss="$miss finish-ok"
   [ -z "$miss" ] && ok "E evidence, finish and reread log a success, a refusal and a usage error" || bad "E evidence/finish/reread:$miss / $(tail -3 "$ev")"
   # the gates finish needs are recorded first, then the log's dir made unwritable with no log in it
   fd=$t/ro/.scratch/feat; tk=$(ticket "$fd" 01); ev=$t/ro/.scratch/.wave-review/feat
-  for c in "${GATES[@]}"; do "$self" gate "$fd" "$c" "skip: selftest" >/dev/null 2>&1; done; rm -f "$ev/EVENTS.tsv"; chmod 500 "$ev"
+  gates "$fd" "skip: selftest" "${GATES[@]}"; rm -f "$ev/EVENTS.tsv"; chmod 500 "$ev"
   out=$("$self" tick "$tk" 1 proof 2>&1 >/dev/null) && [ -z "$out" ] && ok "E an unwritable log dir: a success still exits 0, nothing on stderr" || bad "E unwritable ok: $out"
   "$self" set "$tk" done >/dev/null 2>&1; [ $? = 1 ] && [ ! -e "$ev/EVENTS.tsv" ] && ok "E an unwritable log dir: a refusal still exits 1" || bad "E unwritable refusal"
   miss=""; out=$("$self" evidence "$fd" 01/fix "$t/a.txt" 2>&1 >/dev/null) && [ -z "$out" ] || miss="$miss evidence-ok"
@@ -1934,7 +1959,14 @@ false red-e2e
   iw=$t/fg/.worktrees/feat; git -C "$t/fg" worktree add -q -b feature/feat "$iw"; "$self" tips "$fd" >> "$t/suite.log"
   out=$("$self" finish "$fd" 2>&1); [ $? = 1 ] && has "final gates not recorded: verify fixwave suite deploy journeys replay" && [ -d "$iw" ] \
     && [ "$(tail -1 "$ev" | cut -f2-4)" = "$(printf 'finish\t\t1')" ] && ok "F finish refuses while gates are missing, naming them, and keeps the worktree" || bad "F finish: $out"
-  for c in verify fixwave suite deploy journeys; do "$self" gate "$fd" "$c" "$t/suite.log" >/dev/null 2>&1; done
+  "$self" gate "$fd" verify "$t/suite.log" >/dev/null 2>&1
+  # a refused set done chained with the gate: fixwave recorded over a ticket still in-progress; the verdict goes last
+  out=$("$self" set "$fd/issues/01-x.md" done 2>&1 | tail -1)
+  grep -q '^grind.sh set done 01 failed (exit 1): 01-x.md: not done, acceptance boxes still open' <<< "$out" \
+    && out=$("$self" gate "$fd" fixwave "$t/suite.log" 2>&1 | tail -1 || true) && has "grind.sh gate fixwave failed (exit 1): gate fixwave refused: ticket(s) still in-progress: 01-x.md" && ! grep -q '^fixwave' "$(dirname "$ev")/GATES.tsv" \
+    && ok "F a refused command ends with its verdict; fixwave is refused while a ticket is in-progress" || bad "F in-progress: $out / $(cat "$(dirname "$ev")/GATES.tsv")"
+  sed -i '' 's/in-progress/done/' "$fd/issues/01-x.md"
+  for c in fixwave suite deploy journeys; do "$self" gate "$fd" "$c" "$t/suite.log" >/dev/null 2>&1; done
   out=$("$self" finish "$fd" 2>&1); [ $? = 1 ] && has "final gates not recorded: replay" && ok "F finish names the one gate left" || bad "F finish one: $out"
   # the fix wave loops back after the suite ran: the suite and every step after it ran on the old code
   local cl; cl=$("$self" gate "$fd" fixwave "$t/review.md" 2>&1 >/dev/null)
@@ -2066,7 +2098,7 @@ false red-e2e
     # ignored: a run started before the move kept its records in the worktree; they move out with its next command
     [ "$w" = plain ] || { mkdir -p "$iw/.scratch/.wave-review/v2"; printf 'old\tset in-progress\t01\t0\n' > "$iw/.scratch/.wave-review/v2/EVENTS.tsv"
       out=$("$self" metrics "$fd" 2>&1); has "== v2 event log: 1 commands" || bad "W $w metrics, the first command, reads the old Event log: $out"; }
-    for c in "${GATES[@]}"; do "$self" gate "$fd" "$c" "skip: n/a" >/dev/null 2>&1; done
+    gates "$fd" "skip: n/a" "${GATES[@]}"
     out=$("$self" metrics "$fd" 2>&1); has "== v2 event log: " || bad "W $w metrics finds the Event log: $out"
     out=$(cd "$p" && "$self" finish "$fd" 2>&1); c=$?
     [ "$c" = 0 ] && has "removed $iw " && [ ! -d "$iw" ] && [ -s "$ev/GATES.tsv" ] && [ "$(tail -1 "$ev/EVENTS.tsv" | cut -f2-4)" = "$(printf 'finish\t\t0')" ] \
@@ -2090,7 +2122,7 @@ false red-e2e
     && ok "W merge: gate <dir> lists the gates the worktree's old ledger recorded, and the old copy is gone" || bad "W merge gate: $out / $(ls -aR "$iw/.scratch" | head)"
   finish_ticket "$tk" "$iw"; out=$("$self" set "$tk" done 2>&1)
   [ $? = 0 ] && ok "W merge: set done sees the wave the old ledger reviewed" || bad "W merge set done: $out"
-  for c in "${GATES[@]:2}"; do "$self" gate "$fd" "$c" "skip: n/a" >/dev/null 2>&1; done
+  gates "$fd" "skip: n/a" "${GATES[@]:2}"
   git -C "$iw" add -A; git -C "$iw" commit -qm done; out=$(cd "$p" && "$self" finish "$fd" 2>&1); c=$?
   [ "$c" = 0 ] && [ ! -d "$iw" ] && [ "$(cat "$ev/w1/report.md" "$ev/report-2.md" "$ev/notes.md" "$ev/notes.md.from-worktree" "$ev/same.md")" = "$(printf 'r1\nr2\nnew\nold\nsame')" ] \
     && [ ! -e "$ev/same.md.from-worktree" ] && [ "$(cat "$ev/LEDGER")" = "$(printf '## Wave 1\t%s\t2026-01-01T00:00' "$ev/w1/report.md")" ] \
@@ -2349,7 +2381,7 @@ false red-e2e
   # (about 4% of them) failed this case now and then
   until x=$(git -C "$p/web" rev-parse --short feature/feat); [[ $x =~ [a-f] && $x =~ [0-9] ]]; do bump web; done
   wold=$(git -C "$p/web" rev-parse --short feature/feat); bump web; api=$(git -C "$p/api" rev-parse --short feature/feat)
-  for c in review coverage verify fixwave; do "$self" gate "$fd" "$c" "skip: selftest" >/dev/null 2>&1; done
+  gates "$fd" "skip: selftest" review coverage verify fixwave
   "$self" tips "$fd" > "$fd/REPORT.md"; printf '<p>tips <code>%s</code> <code>%s</code></p>\n' "$api" "$wold" > "$fd/REVIEW-round2.html"
   echo 'round 1: 0000aaa1' > "$fd/REVIEW.html"; touch -t 202601010000 "$fd/REVIEW.html"
   out=$("$self" gate "$fd" suite "$fd/REPORT.md" 2>&1) && bad "N gate suite with a stale tip on the newest review page must fail" \
@@ -2395,6 +2427,14 @@ false red-e2e
   printf 'src/other/*\n' > "$p/.agents/critical-paths"; echo s > "$iw/src/routes/agents.tsx"; echo t > "$iw/src/routes/agents.test.tsx"; git -C "$iw" add -A; git -C "$iw" commit -qm screen
   out=$("$self" tier "$fd" 2>&1); [ "$(head -1 <<< "$out")" = critical ] && has "src/routes/agents.tsx is a new screen or route" && ! has "agents.test.tsx" \
     && ok "TR tier: a new screen (an added file under routes/, tests aside) is critical" || bad "TR new screen: $out"
+  # a standard run's set done records the skip for each earlier wave itself (forgotten by hand, it refused set done)
+  p=$t/tier2; git init -q -b main "$p"; git -C "$p" commit -q --allow-empty -m init; printf '.scratch/\n.worktrees/\n.agents/\n' > "$p/.git/info/exclude"
+  git -C "$p" worktree add -q -b feature/feat "$p/.worktrees/int" main; mkdir -p "$p/.agents"; printf '# nothing critical here\n' > "$p/.agents/critical-paths"
+  fd=$p/.scratch/feat; tk=$(ticket "$fd" 01); "$self" set "$tk" in-progress >/dev/null 2>&1; finish_ticket "$tk" "$p/.worktrees/int"
+  printf '# Waves\n\n## Wave 1\n\n## Wave 2\n\n## Wave 3\n' > "$fd/WAVES.md"
+  out=$("$self" set "$tk" done 2>&1) && [ "$(cut -f1,2 "$(ledger_of "$fd")")" = "$(printf '## Wave 1\tskip: tier standard\n## Wave 2\tskip: tier standard')" ] \
+    && has "recorded skip: tier standard (a standard run): ## Wave 1,## Wave 2" \
+    && ok "TR set done on a standard run records the skip for each earlier wave itself" || bad "TR auto skip: $out / $(cat "$(ledger_of "$fd")" 2>&1)"
 
   # SY. a base move is grind.sh sync, not a ticket: the base moved 5 times in a week, each a sync ticket per feature
   # with its implementer, recheck and review (Q:replay-20261220#4)
@@ -2423,7 +2463,7 @@ false red-e2e
   out=$("$self" sync "$fd" --force "selftest red" 2>&1) && bad "SY a base merge with a red test must refuse" \
     || { has "targeted tests red after merging origin/main" && has "merge undone" && [ "$(git -C "$iw" rev-parse HEAD)" = "$head" ] \
       && ok "SY a red targeted test undoes the merge and asks for a sync ticket" || bad "SY red: $out"; }
-  for c in review coverage verify fixwave; do "$self" gate "$fd" "$c" "skip: selftest" >/dev/null 2>&1; done; "$self" gate "$fd" suite "skip: selftest" >/dev/null 2>&1
+  gates "$fd" "skip: selftest" review coverage verify fixwave; "$self" gate "$fd" suite "skip: selftest" >/dev/null 2>&1
   [ "$(cut -f2 "$(ledger_dir "$fd")/SUITE_BASE" 2>/dev/null)" = "$(git -C "$p" merge-base refs/remotes/origin/main feature/feat)" ] \
     && ok "SY gate suite records the base commit it ran on" || bad "SY suite base: $(cat "$(ledger_dir "$fd")/SUITE_BASE" 2>&1)"
   upc 'echo x > other.txt; printf "package calc\n\nfunc Add(a, b int) int { return a + b }\n" > calc/calc.go' "fix Add, other"
@@ -2467,7 +2507,7 @@ false red-e2e
   grep -qx "$(printf 'tip\t%s\t%s' "$(git -C "$iw" rev-parse HEAD)" "$p")" "$(run_of "$fd")" && ok "C the run's first set in-progress records each integration tip in RUN" || bad "C RUN tip: $(cat "$(run_of "$fd")")"
   ticket_wt "$p" "$p/.worktrees/feat-01-x" feature/feat; out=$("$self" merge "$tk" 2>&1)
   git -C "$iw" add -A; git -C "$iw" commit -qm "01 in-progress"  # the run's own records, on the branch holding the feature dir
-  for c in review coverage verify fixwave suite deploy journeys replay; do "$self" gate "$fd" "$c" "skip: selftest" >/dev/null 2>&1; done
+  gates "$fd" "skip: selftest" review coverage verify fixwave suite deploy journeys replay
   out=$out,$("$self" gate "$fd" 2>&1)
   [[ $out == *"all 8 gates recorded"* ]] && ok "C grind.sh merge's merges and a .scratch/-only commit pass the gates" || bad "C clean: $out"
   echo fix > "$iw/a.txt"; git -C "$iw" commit -qam "fix the test by hand"; local pc; pc=$(git -C "$iw" rev-parse --short HEAD)
