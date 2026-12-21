@@ -958,7 +958,9 @@ cmd_tier(){ [ -d "${1:-}" ] && [ $# = 1 ] || { echo "usage: grind.sh tier <featu
 cmd_reviewed(){
   local fd=${1:-} h=${2:-} r=${3:-} l
   [ -f "$fd/WAVES.md" ] && [ -n "$h" ] && [ -n "$r" ] || { echo 'usage: grind.sh reviewed <feature-dir> "<## Wave heading>" <report path | "skip: <reason>">' >&2; return 1; }
-  # a plain wave number names its heading (the orchestrator retyped headings, and a mismatch refused)
+  # a plain wave number names its heading (the orchestrator retyped headings, and a mismatch refused); so do "Wave 4" and
+  # "## Wave 4", refused in four runs while the heading was "## Wave 4" (retro 2026-12-21)
+  [[ $h =~ ^(##[[:space:]]*)?[Ww]ave[[:space:]]+([0-9]+)$ ]] && ! grep -qxF -- "$h" "$fd/WAVES.md" && h=${BASH_REMATCH[2]}
   if [[ $h =~ ^[0-9]+$ ]]; then local m; m=$(grep -E "^## Wave $h([^0-9]|\$)" "$fd/WAVES.md" || true)
     [ -n "$m" ] || { echo "no heading '## Wave $h' in $fd/WAVES.md" >&2; return 1; }
     [ "$(printf '%s\n' "$m" | wc -l | tr -d ' ')" = 1 ] || { echo "several headings for wave $h in $fd/WAVES.md; give the whole heading:" >&2; echo "$m" >&2; return 1; }
@@ -2130,6 +2132,9 @@ false red-e2e
   out=$("$self" reviewed "$fd" 2 "skip: selftest" 2>&1) && grep -q $'^## Wave 2 (fix round)\tskip: selftest' "$(ledger_of "$fd")" \
     && ok "Y reviewed takes a plain wave number and records its whole heading" || bad "Y reviewed 2: $out"
   out=$("$self" reviewed "$fd" 7 "skip: selftest" 2>&1) && bad "Y reviewed with no such wave must fail" || { has "no heading" && ok "Y reviewed refuses a wave number with no heading" || bad "Y reviewed 7: $out"; }
+  out=$("$self" reviewed "$fd" "Wave 1" "skip: selftest" 2>&1) && out=$("$self" reviewed "$fd" "## Wave 3" "skip: selftest" 2>&1) \
+    && grep -q $'^## Wave 1\tskip: selftest' "$(ledger_of "$fd")" && grep -q $'^## Wave 3\tskip: selftest' "$(ledger_of "$fd")" \
+    && ok "Y reviewed takes 'Wave 1' and '## Wave 3' as the wave's number" || bad "Y reviewed 'Wave 1': $out"
 
   # M. merge: --no-ff into the integration worktree, refusing what a hand loop let through (a lock, a conflict, a red hook)
   p=$t/mg; git init -q -b main "$p"; printf 'base\n' > "$p/c.txt"; git -C "$p" add -A; git -C "$p" commit -qm init; printf '.scratch/\n.worktrees/\n' > "$p/.git/info/exclude"
