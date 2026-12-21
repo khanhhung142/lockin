@@ -19,7 +19,7 @@ Implementers must not know a review follows, so they prove their work as if nobo
 
 ## Sizing (orchestrator, before spawning)
 
-A `standard` run (`grind.sh tier`) spawns no reviewer: record each wave `skip: tier standard`.
+A `standard` run (`grind.sh tier`) spawns no reviewer, and `set ... done` records each earlier wave `skip: tier standard` itself.
 The review's depth is a judgement per wave, made by you before you spawn the reviewer.
 Read the wave's merge diffs and the implementers' results, then size the review from:
 

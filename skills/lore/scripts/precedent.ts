@@ -25,6 +25,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { escapeRe } from "../../../hooks/overrides.ts";
 import { fold } from "./fold.ts";
+import { answersHeading } from "../../grind/questions.ts";
 
 const USAGE =
   "usage: precedent.ts <terms>... | deps Q:<feature>#<n> | check <feature-dir> | --selftest\n" +
@@ -39,7 +40,6 @@ const ANSWER = /(^|\s)->\s|\banswer\b(\s*\([^)]*\))?\s*:/i;
 const ANSWER_DATE = /(?:^|\s)->\s*(20\d\d-\d\d-\d\d)\b|\banswer\b\s*\([^)]*?\b(20\d\d-\d\d-\d\d)\b[^)]*\)/i;
 // `reverses Q:<feature>#<n>` in any letter case, with an optional colon or brackets (`Reverses: [Q:billing#2]`).
 const REVERSES = /\breverses\b\s*:?\s*\[?\s*([Qq]:[\w.-]+#[1-9]\d*)(?!\d)/gi;
-const ANSWERS_HEADING = /^#+\s.*\banswers?\b/i;
 // Folders never holding a project's own `.scratch` worth reading: dependencies, build output, worktree copies.
 const SKIP = new Set(["node_modules", "vendor", "dist", "build", "target", "Pods"]);
 // shortcut: projects deeper than this below a Realm folder are not found; raise it if a Realm nests deeper.
@@ -271,7 +271,7 @@ function parse(file: string, feature: string, kind: "Q" | "D", project: string):
   fs.readFileSync(file, "utf8").split("\n").forEach((raw, i) => {
     if (/^#/.test(raw)) {
       headingDate = DATE.exec(raw)?.[1] ?? null;
-      inAnswers = kind === "Q" && ANSWERS_HEADING.test(raw);
+      inAnswers = kind === "Q" && answersHeading(raw);
       cur = null;
     } else if (!raw.trim()) cur = null;
     else if (cur && (/^\s/.test(raw) || /^->/.test(raw))) cur.lines.push(raw.trim());

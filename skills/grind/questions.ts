@@ -19,19 +19,20 @@
 //   questions.ts --selftest
 //
 // An item is a top-level "<n>. " line and what follows up to the next item or heading; under a heading naming answers
-// ("## Answers (date)") an item answers the question of its number, and an "Answer (<date>): <n> ..." line under a later
-// item answers item <n> (one batched reply).
+// ("## Answers (date)", answersHeading) an item answers the question of its number, and an "Answer (<date>): <n> ..."
+// line under a later item answers item <n> (one batched reply).
 // Answered: a "->" starting a line or ending a sentence or a route ("...? -> Keep; ...", "Routed -> ticket 53"), dated or
 // not ("-> 2026-03-01: yes", "-> Keep; ..."), a line starting
 // "Answer"/"Answered" (also "(b) answered"), or "Answer (" / "Answered," / "Answer:" anywhere; except a recommendation:
 // "-> recommend: ...", "Recommended: ...", or a "->" line the tactics form follows with "precedent:" lines (a question
 // the agent asked and built as recommended, still unanswered).
-// An item that records the user's own words, not a question (its first line names a speaker and a date, "Hung
-// 2026-12-09 \"go\": ...", "Routing (Hung 2026-12-09): ...", and asks nothing), is answered.
+// An item that records the user's own words, not a question (its first line names a speaker and a date, "Ann
+// 2026-12-09 \"go\": ...", "Routing (Ann 2026-12-09): ...", and asks nothing), is answered.
 // A stamp is its own line "asked <YYYY-MM-DDTHH:MM[:SS]Z>"; the prose "asked 2026-12-09" of older items is none.
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { escapeRe, fileLines } from "../../hooks/overrides.ts";
 
 // block: the answer block, from the first answer on (the line's own text before it cut), stamps, precedent and
@@ -45,6 +46,12 @@ const ARROW = /(?:^|\s)->/g;
 const REC_ARROW = /^\s*(?:recommend|recommended|recommendation|proposal|proposed|propose)\b/i;
 const REC_LINE = /^\s*(?:[-*]\s+)?recommend(?:ed|ation)?\s*:/i;
 const PRECEDENT = /^\s*precedent:/i;
+// A heading opening a section of answers ("## Answers (date)", "## Round 1, explicit answers"); the file's title
+// "# Questions (business answers, ...)" is none: read as one, every item became an answer and no question was left
+// (retro 2026-12-21). precedent.ts reads QUESTIONS.md with this one rule too.
+export function answersHeading(l: string): boolean {
+  return /^#{1,6}\s/.test(l) && /\banswers?\b/i.test(l) && !/^#{1,6}\s+questions?\b/i.test(l);
+}
 // A batched reply under a later item: "Answer (2026-12-07): 7 A, ..." answers item 7.
 const BATCHED = /^\s*answer(?:ed)?\s*(?:\([^)]*\))?\s*[:,]?\s*(\d+)\s+\p{L}/iu;
 // The user's own words recorded as an item: a capitalised speaker and a date on its first line, which asks nothing.
@@ -88,7 +95,7 @@ function items(dir: string): Item[] {
     } else if (fm) fence = fm[1];
     else if (/^#{1,6}\s/.test(l)) {
       close(i);
-      inAnswers = /\banswers?\b/i.test(l);
+      inAnswers = answersHeading(l);
       return;
     } else {
       const m = l.match(/^(\d+)\.\s/);
@@ -296,8 +303,8 @@ function selftest(): number {
     "12. Credits row of the new table: it opens the licence page. Keep that? -> Keep; it changes when the repo goes public.",
     "22. Translation quality: ML Kit is rough on idioms (\u4e00\u4e3e\u4e24\u5f97 -> \"the approach is two.\"). Label it?",
     "13. Where does the signing key live?", "   -> On the user's Mac only, never in the repo.",
-    "14. Hung 2026-03-01 \"go\": start the grind run (wave 1: tickets 02, 04).",
-    "15. Routing (Hung 2026-03-01): one API set for every Agent; who holds the flag is asked in round 3.",
+    "14. Ann 2026-03-01 \"go\": start the grind run (wave 1: tickets 02, 04).",
+    "15. Routing (Ann 2026-03-01): one API set for every Agent; who holds the flag is asked in round 3.",
     "16. Seed data for the wallet?", "    -> yes, follow the seed with a note;", "    merge the wallet feature's ticket 74 into version/v1.5 before this feature's MR.",
     "17. Path matching misses cd: a fourth fix round?", "   Recommended: A.",
     "18. Rewrite the unpushed commits?", "   Recommended: A.", "   Answer (2026-03-01): 17 A, match by session id.", "   Answer (2026-03-01): 18 A, rewrite them.",
@@ -340,9 +347,24 @@ function selftest(): number {
   const long: Item = { n: 9, start: 0, end: 0, lines: [`9. ${"why ".repeat(1500)}?`, "   -> recommend: keep it.", "   asked 2026-03-01T23:00Z"], answers: [], block: [], stamps: [], record: false };
   const ml = message(long);
   ok("a long question is cut before its recommendation is", [...ml].length <= 3600 && ml.endsWith("...\n   -> recommend: keep it."), ml.slice(-60));
+  // the title of one run's file named answers, so every item read as an answer: max 0, and no Origin cited an answered one
+  const d2 = join(t, "titled");
+  mkdirSync(d2);
+  writeFileSync(join(d2, "QUESTIONS.md"), [
+    "# Questions (business answers, Precedents for later questions)", "",
+    "1. Who sees it?", "   -> 2026-03-01: Staff only.", "2. Which release?", "3. Which page?", "",
+    "## Round 2, explicit answers (2026-03-02)", "2. v1.5", "",
+  ].join("\n") + "\n");
+  const its2 = items(d2);
+  ok("a title naming answers is no Answers heading; a later one is",
+    its2.length === 3 && answered(find(its2, 1)!) && answered(find(its2, 2)!) && !answered(find(its2, 3)!),
+    its2.map((x) => [x.n, x.answers]));
+  ok("answersHeading", answersHeading("## Answers (Ann, 2026-12-02)") && answersHeading("## Answer (Ann): ok")
+    && !answersHeading("# Questions (business answers from the user)") && !answersHeading("Answers: none"));
   rmSync(t, { recursive: true, force: true });
   console.log(bad ? `selftest: ${bad} failed` : "selftest ok");
   return bad ? 1 : 0;
 }
 
-process.exitCode = main(process.argv.slice(2));
+// run as a script, not when precedent.ts imports answersHeading
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));
