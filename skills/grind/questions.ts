@@ -26,8 +26,8 @@
 // "Answer"/"Answered" (also "(b) answered"), or "Answer (" / "Answered," / "Answer:" anywhere; except a recommendation:
 // "-> recommend: ...", "Recommended: ...", or a "->" line the tactics form follows with "precedent:" lines (a question
 // the agent asked and built as recommended, still unanswered).
-// An item that records the user's own words, not a question (its first line names a speaker and a date, "Hung
-// 2026-12-09 \"go\": ...", "Routing (Hung 2026-12-09): ...", and asks nothing), is answered.
+// An item that records the user's own words, not a question (its first line names a speaker and a date, "Ann
+// 2026-12-09 \"go\": ...", "Routing (Ann 2026-12-09): ...", and asks nothing), is answered.
 // A stamp is its own line "asked <YYYY-MM-DDTHH:MM[:SS]Z>"; the prose "asked 2026-12-09" of older items is none.
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -303,8 +303,8 @@ function selftest(): number {
     "12. Credits row of the new table: it opens the licence page. Keep that? -> Keep; it changes when the repo goes public.",
     "22. Translation quality: ML Kit is rough on idioms (\u4e00\u4e3e\u4e24\u5f97 -> \"the approach is two.\"). Label it?",
     "13. Where does the signing key live?", "   -> On the user's Mac only, never in the repo.",
-    "14. Hung 2026-03-01 \"go\": start the grind run (wave 1: tickets 02, 04).",
-    "15. Routing (Hung 2026-03-01): one API set for every Agent; who holds the flag is asked in round 3.",
+    "14. Ann 2026-03-01 \"go\": start the grind run (wave 1: tickets 02, 04).",
+    "15. Routing (Ann 2026-03-01): one API set for every Agent; who holds the flag is asked in round 3.",
     "16. Seed data for the wallet?", "    -> yes, follow the seed with a note;", "    merge the wallet feature's ticket 74 into version/v1.5 before this feature's MR.",
     "17. Path matching misses cd: a fourth fix round?", "   Recommended: A.",
     "18. Rewrite the unpushed commits?", "   Recommended: A.", "   Answer (2026-03-01): 17 A, match by session id.", "   Answer (2026-03-01): 18 A, rewrite them.",
@@ -359,7 +359,7 @@ function selftest(): number {
   ok("a title naming answers is no Answers heading; a later one is",
     its2.length === 3 && answered(find(its2, 1)!) && answered(find(its2, 2)!) && !answered(find(its2, 3)!),
     its2.map((x) => [x.n, x.answers]));
-  ok("answersHeading", answersHeading("## Answers (Hung, 2026-12-02)") && answersHeading("## Answer (Hung): ok")
+  ok("answersHeading", answersHeading("## Answers (Ann, 2026-12-02)") && answersHeading("## Answer (Ann): ok")
     && !answersHeading("# Questions (business answers from the user)") && !answersHeading("Answers: none"));
   rmSync(t, { recursive: true, force: true });
   console.log(bad ? `selftest: ${bad} failed` : "selftest ok");

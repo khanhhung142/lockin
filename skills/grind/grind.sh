@@ -2533,7 +2533,7 @@ cmd_suite(){
   times=$(dirname "$(ledger_dir "$fd")")/SUITE_TIMES; budgets=$proj/.agents/suite-budgets; lock=$(suite_lock "$fd")
   # The suite shares the laptop with the user and the other agents: each step runs at nice 10 and gets SUITE_JOBS, half
   # the cores, for the commands to cap their workers with (HARNESS_JOBS=$SUITE_JOBS, --workers=$SUITE_JOBS); a harness at
-  # 8 processes held the database at 450% CPU and the host at load 23 (Hung, 2026-12-21: "chạy vừa thôi đừng có bế hết").
+  # 8 processes held the database at 450% CPU and the host at load 23 (the user, 2026-12-21: run it moderately, never take the whole host).
   local jobs; jobs=${GRIND_SUITE_JOBS:-$(( ($(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 2) + 1) / 2 ))}
   { echo "# suite $(date -u +%Y-%m-%dT%H:%MZ), SUITE_JOBS=$jobs, nice ${GRIND_SUITE_NICE:-10}, tips:"; cmd_tips "$fd" 2>&1 || true; } > "$sum"
   for i in "${!names[@]}"; do name=${names[$i]}; log=$sdir/${name//:/.}.log
