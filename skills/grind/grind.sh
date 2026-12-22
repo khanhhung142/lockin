@@ -1228,6 +1228,10 @@ cmd_gate(){
     ip=$(for x in "$(issues_dir "$fd")"/[0-9]*.md; do [ -e "$x" ] && status_of "$x" | grep -qix in-progress && basename "$x" || true; done | paste -sd' ' -)
     [ -z "$ip" ] || { echo "gate $g refused: ticket(s) still in-progress: $ip; finish each (grind.sh set <ticket> done) or set it back, then record the gate" >&2; return 1; } ;; esac
   case $g in suite|deploy) shots_refusal "gate $g refused" "$fd" || return 1 ;; esac
+  # A suite log ending "SUITE DONE: 0 pass, 1 fail" was recorded as the suite gate (retro 2026-12-22): a red step needs
+  # its reds explained in FLAKY.md (a line naming evidence/suite/) or a fix and a green run.
+  if [ "$g" = suite ] && [ -f "$a" ] && grep -qE '^SUITE DONE: .* [1-9][0-9]* fail' "$a" && ! grep -qs 'evidence/suite/' "$fd/FLAKY.md"; then
+    echo "gate suite refused: $(grep -E '^SUITE DONE' "$a" | tail -1); fix each red and run the suite again, or, when a rerun of the red tests alone is green, write one FLAKY.md line per cause naming its evidence/suite/ log" >&2; return 1; fi
   # Journeys waited for the user's go at every run's end, though the full set takes minutes: they are a normal step
   # (Q:replay-20261220#8), so with a runner in the project only the user's answer skips them.
   if [[ $g:$a == journeys:skip:* ]]; then local jr q ok=""; jr=$(ls "$(home_of "$fd")"/.agents/skills/verify-*/scripts/journeys.sh 2>/dev/null | head -1 || true)
@@ -2391,7 +2395,11 @@ false red-e2e
   { "$self" tips "$fd"; echo '<p>login</p><img src="evidence/03/login.png">'; } > "$fd/REVIEW-round2.html"
   out=$("$self" gate "$fd" suite "$fd/REPORT.md" 2>&1) && bad "N gate suite with a screenshot on the review page must fail" \
     || { has "gate suite refused: REVIEW-round2.html carries 1 screenshot(s)" && has 'evidence/03/login.png' && ok "N gate suite refuses a review page carrying a screenshot, naming it" || bad "N shots: $out"; }
-  "$self" tips "$fd" > "$fd/REVIEW-round2.html"; out=$("$self" gate "$fd" suite "$fd/REPORT.md" 2>&1) && ok "N tips pasted into the page, gate suite records" || bad "N suite ok: $out"
+  "$self" tips "$fd" > "$fd/REVIEW-round2.html"
+  cp "$fd/REPORT.md" "$fd/RED.md"; echo 'SUITE DONE: 0 pass, 1 fail (web:e2e)' >> "$fd/RED.md"
+  out=$("$self" gate "$fd" suite "$fd/RED.md" 2>&1) && bad "N gate suite on a log with a failed step must fail" \
+    || { has "gate suite refused: SUITE DONE: 0 pass, 1 fail" && ok "N gate suite refuses a suite log whose SUITE DONE names a fail, FLAKY.md silent" || bad "N red: $out"; }
+  out=$("$self" gate "$fd" suite "$fd/REPORT.md" 2>&1) && ok "N tips pasted into the page, gate suite records" || bad "N suite ok: $out"
   sed "s/web feature\/feat .*/web feature\/feat $wold/" "$fd/REPORT.md" > "$fd/DEPLOY.md"
   out=$("$self" gate "$fd" deploy "$fd/DEPLOY.md" 2>&1) && bad "N gate deploy with a stale tip in DEPLOY.md must fail" \
     || { has "gate deploy refused: DEPLOY.md lacks web's tip" && ok "N gate deploy refuses DEPLOY.md holding an old tip" || bad "N deploy: $out"; }
@@ -2570,7 +2578,9 @@ cmd_suite(){
     run=$(suite_running "$fd")
     [ -z "$run" ] || { echo "suite refused: suite $(cut -f1,2 <<< "$run" | tr '\t' ' ') is still running (pid $(cut -f3 <<< "$run"))" >&2; return 1; }
     mkdir -p "$sdir"; : > "$sdir/suite.log"
-    GRIND_SUITE_FG=1 nohup "$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")" suite "$fd" "$@" > "$sdir/suite.out" 2>&1 < /dev/null &
+    # an overnight suite stalled 3.5 h while the laptop slept (retro 2026-12-22): hold the Mac awake while it runs
+    local awake=(); ! command -v caffeinate >/dev/null 2>&1 || awake=(caffeinate -i -s)
+    GRIND_SUITE_FG=1 nohup "${awake[@]}" "$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")" suite "$fd" "$@" > "$sdir/suite.out" 2>&1 < /dev/null &
     printf '%s\t%s\t%s\t%s\n' "$!" "$feat" "${names[0]}" "$sdir/suite.log" > "$(suite_lock "$fd")"
     echo "started suite (pid $!): ${names[*]}; rechecks wait for it; wait with: waitfor.sh --log $sdir/suite.log --until '^SUITE DONE' --timeout <s>"
     return 0; fi
