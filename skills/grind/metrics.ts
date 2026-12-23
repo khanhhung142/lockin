@@ -2,6 +2,8 @@
 //
 //   node metrics.ts <feature-dir>...      one row per feature dir
 //   node metrics.ts --all <project-dir>   every feature with 5+ tickets under <project>/.scratch/ and <project>/.worktrees/*/.scratch/
+//   node metrics.ts --checks <feature-dir>... | --checks --all <project-dir>   each static check's effect per run: found,
+//                                         fixed, open and escaped (replay's grind retro judges each check by them)
 //   node metrics.ts --selftest
 //
 // Counts per feature: tickets, done, tickets with a fix round, recheck logs and failing ones, FLAKY.md lines, waves,
@@ -227,6 +229,7 @@ const GATES: [RegExp, string][] = [
   [/tests\.sh has no command$/, "empty tests.sh"],
   [/^test guard refused/, "test guard"],
   [/^no feature dir /, "no feature dir"],
+  [/^gate static refused: a bug line/, "static bug without a ticket"],
 ];
 // absolute paths, cut before grouping: one refusal at two paths is one gate
 const noPaths = (s: string) => s.replace(/(^|[\s('"])\/[^\s)'"]*/g, "$1<path>");
@@ -268,6 +271,124 @@ function eventReport(fds: string[]): string {
       out.push(`${pad(s0 === undefined || s0 > at ? "-" : dur(at - s0), 8, true)}  ${t}`); // "-": never set in-progress before it
     }
   }
+  return out.join("\n");
+}
+
+// --- each check's effect per run (Q:static-checks#10) ---
+// found: the lines of a kind in the scan's first report (evidence/static/first.md, grind.sh static), or for `checks` the
+// rechecks refused for a tests.sh lacking a line of .agents/checks; fixed / open: a first-report key the latest scan
+// (static.md) no longer prints, or a vulnerability a done `**Origin:** gate static` ticket names, is fixed, the rest open;
+// a refused recheck is fixed once a later recheck of its ticket passes. A run from before the scan shows found 0.
+const CHECKS = ["dead-code", "vulnerability", "checks"] as const;
+type Check = (typeof CHECKS)[number];
+// escaped: review findings naming what a check owns, so the check let them through. Each kind's words were measured on
+// 20 past runs (2026-12-23), every match judged true or false; a kind under 80% true has no entry and prints "-":
+// dead-code (unused, unreachable, dead code, never called...) was 3 of 33 true, checks (golangci, eslint, gofmt, tsc...)
+// 1 of 17, both mostly passing checks and words like "an unreachable host"; vulnerability IDs matched nothing false.
+export const ESCAPE: Partial<Record<Check, RegExp>> = {
+  vulnerability: /\bCVE-|\bGHSA-|\bGO-20\d\d-|vulnerab/i,
+};
+// POLISH.md's cleanup line asked for dead code by hand in every run before grind.sh static; quoted in a report, it is no finding
+const CLEANUP_LINE = /dead code and strings the run's changes orphaned/;
+const REFUSED_CHECKS = /^recheck refused: tests\.sh lacks \.agents\/checks/;
+
+// The findings of a review report: under each "## " section but Cleanup, each "###" heading with its body when the
+// section has such headings, else each list item or numbered line with its indented continuation lines.
+export function reviewUnits(text: string): string[] {
+  const out: string[] = [];
+  const sections = text.replace(/\r\n?/g, "\n").split(/^(?=## )/m);
+  for (const s of sections) {
+    if (/^## +Cleanup\b/.test(s)) continue;
+    const ls = s.split("\n");
+    if (ls.some((l) => /^#{3,} /.test(l))) {
+      let on = false;
+      for (const l of ls) {
+        if (/^#{3,} /.test(l)) { out.push(l); on = true; }
+        else if (/^#{1,2} /.test(l)) on = false;
+        else if (on) out[out.length - 1] += "\n" + l;
+      }
+    } else {
+      let open = false;
+      for (const l of ls) {
+        if (/^(?:[-*]|\d+\.) \S/.test(l)) { out.push(l); open = true; }
+        else if (open && /^\s+\S/.test(l)) out[out.length - 1] += "\n" + l;
+        else open = false;
+      }
+    }
+  }
+  return out.map((u) => u.trim()).filter((u) => u && !CLEANUP_LINE.test(u));
+}
+
+// The run's final review report (GATES.tsv's review artifact) and the reports beside it that it names, the run's own
+// records aside (POLISH.md also holds the wave reviews' polish); a path into a worktree since removed is looked up again
+// under the feature dir.
+const RECORDS = /^(SYSTEM|SOLUTION|REQUEST|DECISIONS|QUESTIONS|POLISH|WAVES|EVIDENCE|RETRO|FLAKY|DEPLOY|GLOSSARY|spec|READBACK\b.*)\.md$/;
+function finalReviews(fd: string): string[] {
+  const a = lines(join(ledgerDir(fd), "GATES.tsv")).map((l) => l.split("\t")).find((r) => r[0] === "review")?.[1] ?? "";
+  if (!a || a.startsWith("skip:")) return [];
+  const at = existsSync(a) ? a : join(fd, a.split(`/.scratch/${basename(real(fd))}/`)[1] ?? "-");
+  if (!existsSync(at) || isDir(at)) return [];
+  const t = read(at);
+  return [at, ...star(dirname(at)).filter((f) => f !== at && f.endsWith(".md") && !RECORDS.test(basename(f)) && t.includes(basename(f)))];
+}
+
+// Every escape match of a run: the kind, the report it is in, the finding's text.
+export function escapes(fd0: string, words: Partial<Record<Check, RegExp>> = ESCAPE): { kind: Check; source: string; text: string }[] {
+  const fd = real(fd0);
+  const reports = [
+    ...sortStr(star(ledgerDir(fd)).filter((f) => f.endsWith(".md"))).filter((r) => (read(r).match(/\n/g) ?? []).length > 5),
+    ...finalReviews(fd),
+  ];
+  return reports.flatMap((r) => reviewUnits(read(r)).flatMap((text) =>
+    CHECKS.filter((k) => words[k]?.test(text)).map((kind) => ({ kind, source: basename(r), text }))));
+}
+
+type Effect = { found: number; fixed: number; open: number; escaped: number | "-" };
+const scanKeys = (p: string) => lines(p).map((l) => l.match(/^(bug|polish) (\S+) (\S+) - .*/)).filter((m) => m !== null).map((m) => ({ kind: m![2], key: m![3], line: m![0] }));
+
+export function effects(fd0: string): Record<Check, Effect> {
+  const fd = real(fd0);
+  const first = scanKeys(join(fd, "evidence", "static", "first.md"));
+  const latest = existsSync(join(fd, "evidence", "static", "static.md")) ? new Set(scanKeys(join(fd, "evidence", "static", "static.md")).map((f) => f.key)) : null;
+  const doneStatic = tickets(fd).filter((t) => ["done", "resolved"].includes(statusWord(t)) && lines(t).some((l) => /^\**Origin:\**.*\bgate static\b/i.test(l))).map(read).join("\n");
+  const ticketed = (line: string, key: string) => [key.slice(key.lastIndexOf(":") + 1), ...(line.split(" ids ")[1] ?? "").split(/\s+/)].some((id) => id && doneStatic.includes(id));
+  const esc = escapes(fd);
+  const out = {} as Record<Check, Effect>;
+  for (const k of CHECKS) {
+    let found = 0, fixed = 0;
+    if (k === "checks") {
+      const ev = lines(eventsOf(fd)).map((x) => x.split("\t"));
+      ev.forEach(([, cmd, t, code, err = ""], i) => {
+        if (!/^recheck\b/.test(cmd) || code === "0" || !REFUSED_CHECKS.test(err)) return;
+        found++;
+        if (ev.slice(i + 1).some((r) => /^recheck\b/.test(r[1]) && r[2] === t && r[3] === "0")) fixed++;
+      });
+    } else {
+      for (const f of first.filter((x) => x.kind === k)) {
+        found++;
+        if ((latest && !latest.has(f.key)) || (k === "vulnerability" && ticketed(f.line, f.key))) fixed++;
+      }
+    }
+    out[k] = { found, fixed, open: found - fixed, escaped: ESCAPE[k] ? esc.filter((e) => e.kind === k).length : "-" };
+  }
+  return out;
+}
+
+function checksTable(fds: string[]): string {
+  const cols = ["found", "fixed", "open", "escaped"] as const;
+  const w = Math.max(width("feature"), ...fds.map((f) => width(basename(real(f)))));
+  const row = (a: string, b: string, v: string[]) => pad(a, w) + " " + pad(b, 13) + v.map((x) => " " + pad(x, 7, true)).join("");
+  const out = [row("feature", "check", [...cols])];
+  const tot = Object.fromEntries(CHECKS.map((k) => [k, { found: 0, fixed: 0, open: 0, escaped: ESCAPE[k] ? 0 : "-" }])) as Record<Check, Effect>;
+  for (const fd of fds) {
+    const e = effects(fd);
+    for (const k of CHECKS) {
+      out.push(row(basename(real(fd)), k, cols.map((c) => String(e[k][c]))));
+      for (const c of cols) if (typeof e[k][c] === "number") (tot[k][c] as number) += e[k][c] as number;
+    }
+  }
+  for (const k of CHECKS) out.push(row("total", k, cols.map((c) => String(tot[k][c]))));
+  out.push(`${fds.length} runs; escaped: review findings naming what the check owns ("-": its words were under 80% true on the corpus)`);
   return out.join("\n");
 }
 
@@ -341,10 +462,46 @@ function selftest(): void {
     ev(["2026-12-01T10:00:00Z", "set in-progress", "01", "0", "", ""], ["2026-12-01T10:30:00Z", "set done", "01", "0", "", ""]);
     const quiet = eventReport([fd]);
     assert(quiet === "\n== feat event log: 2 commands, 0 refused\nwall time per done ticket (set in-progress to set done)\n     30m  01", `no refusal, no header:\n${quiet}`);
+    checksSelftest(t);
   } finally {
     rmSync(t, { recursive: true, force: true });
   }
   console.log("selftest ok");
+}
+
+// --checks: found, fixed and open from the scan's reports, the refused rechecks and the done static tickets; escaped from
+// the per-wave reports and the final review with the reports it names
+function checksSelftest(t: string): void {
+  const p = join(t, "proj2"), fd = join(p, ".scratch", "run"), led = join(p, ".scratch", ".wave-review", "run");
+  for (const d of [join(fd, "issues"), join(fd, "evidence", "static"), join(fd, "review"), led]) mkdirSync(d, { recursive: true });
+  const put = (f: string, s: string) => writeFileSync(f, s);
+  const vuln = (key: string, ids: string) => `bug vulnerability ${key} - Go x@1 in go.mod, severity unscored, ids ${ids}`;
+  put(join(fd, "evidence", "static", "first.md"), ["# Static scan", "", "- api: feature/run at a, from b", "", vuln("api/x:GO-2026-1", "GO-2026-1 CVE-2026-11"), vuln("api/y:GO-2026-2", "GO-2026-2"),
+    "polish dead-code api/a.go:Old - unreachable func (deadcode -test)", "polish dead-code web/src/a.ts:gone - unused export (knip)", "skip: knip not installed (web)", ""].join("\n"));
+  put(join(fd, "evidence", "static", "static.md"), ["# Static scan", "", vuln("api/x:GO-2026-1", "GO-2026-1 CVE-2026-11"), vuln("api/y:GO-2026-2", "GO-2026-2"),
+    "polish dead-code api/a.go:Old - unreachable func (deadcode -test)", ""].join("\n"));
+  put(join(fd, "issues", "01-a.md"), "# a\n\n**Status:** done\n");
+  put(join(fd, "issues", "02-bump-x.md"), "# bump x\n\n**Status:** done\n**Origin:** gate static\n\nCVE-2026-11 is not reachable (govulncheck).\n");
+  put(join(fd, "issues", "03-bump-y.md"), "# bump y\n\n**Status:** in-progress\n**Origin:** gate static\n\nGO-2026-2\n");
+  const E = (t: string, cmd: string, nn: string, code: string, err = "") => [t, cmd, nn, code, err, ""].join("\t");
+  const lacks = "recheck refused: tests.sh lacks .agents/checks lines for its diff:";
+  put(join(led, "EVENTS.tsv"), [E("1", "recheck", "01", "1", lacks), E("2", "recheck --fresh", "01", "1", lacks), E("3", "recheck", "01", "0"),
+    E("4", "recheck", "03", "1", lacks), E("5", "recheck", "03", "1", "FAIL (1): make lint"), E("6", "recheck", "01", "1", "FAIL (2): go test"), ""].join("\n"));
+  put(join(led, "wave-1.md"), ["# Wave 1", "", "## Findings", "", "### 1. `polish` golang.org/x/net carries GO-2026-5023", "- Ticket: 01", "- also CVE-2026-5", "",
+    "### 2. `polish` an unused helper", "", "## Cleanup", "", "1. GHSA-xxxx-yyyy-zzzz in the cleanup", ""].join("\n"));
+  put(join(fd, "review", "REPORT.md"), "# Final review\n\n- Seats: `seat.md`, polish appended to `POLISH.md`.\n- nothing here\n");
+  put(join(fd, "review", "seat.md"), "# Seat\n\n## Findings\n\n- [bug] a new dependency with GHSA-aaaa-bbbb-cccc\n  still open\n- [polish] unrelated\n");
+  put(join(fd, "review", "POLISH.md"), "1. GHSA-dddd-eeee-ffff\n");
+  put(join(led, "GATES.tsv"), `static\t${join(fd, "evidence", "static", "static.md")}\t2026-12-23T10:00\nreview\t${join(p, ".worktrees", "gone", ".scratch", "run", "review", "REPORT.md")}\t2026-12-23T11:00\n`);
+  const e = effects(fd);
+  const got = JSON.stringify(e), want = JSON.stringify({
+    "dead-code": { found: 2, fixed: 1, open: 1, escaped: "-" }, vulnerability: { found: 2, fixed: 1, open: 1, escaped: 2 }, checks: { found: 3, fixed: 2, open: 1, escaped: "-" } });
+  assert(got === want, `effects:\n${got}\nwant:\n${want}`);
+  const u = reviewUnits("# R\n\n## A\n\n### 1. x\nbody\n- item\n\n## B\n\n- one\n  two\n\n3. three\nloose\n\n## Cleanup\n\n1. dead code and more\n");
+  assert(JSON.stringify(u) === JSON.stringify(["### 1. x\nbody\n- item", "- one\n  two", "3. three"]), `units: ${JSON.stringify(u)}`);
+  assert(!reviewUnits("- 1. Repo: images; dead code and strings the run's changes orphaned.\n").length, "the cleanup template line quoted elsewhere is no finding");
+  const tab = checksTable([fd]).split("\n");
+  assert(tab[0] === "feature check           found   fixed    open escaped" && tab[2] === "run     vulnerability       2       1       1       2" && tab.at(-1)!.startsWith("1 runs; "), tab.join("\n"));
 }
 
 function die(msg: string): never {
@@ -354,12 +511,17 @@ function die(msg: string): never {
 
 function main(a: string[]): void {
   if (a.length === 1 && a[0] === "--selftest") return selftest();
+  if (a[0] === "--checks") {
+    const fs = a[1] === "--all" && a.length === 3 ? features(a[2]) : a.slice(1);
+    if (!fs.length || fs.some((f) => !isDir(f))) die("usage: metrics.ts --checks <feature-dir>... | --checks --all <project-dir>");
+    return void console.log(checksTable(fs));
+  }
   if (a.length === 2 && a[0] === "--all") {
     if (!isDir(a[1])) die(`no dir ${a[1]}`);
     const fs = features(a[1]);
     return void console.log(table(fs, real(a[1])) + eventReport(fs));
   }
-  if (!a.length || a[0].startsWith("-")) die("usage: grind.sh metrics <feature-dir>... | --all <project-dir> | --selftest");
+  if (!a.length || a[0].startsWith("-")) die("usage: grind.sh metrics <feature-dir>... | --all <project-dir> | --checks <feature-dir>... | --checks --all <project-dir> | --selftest");
   for (const fd of a) if (!isDir(join(fd, "issues"))) die(`not a feature dir (no issues/): ${fd}`);
   console.log(table(a) + eventReport(a));
 }

@@ -14,6 +14,8 @@ Change the environment so a change that looks right from one file is right for t
 - `/replay`: the current session.
 - `/replay <session id or path>`: one past session.
 - `/replay grind <feature>`: every session of a grind run, plus `.scratch/<feature>/` (DECISIONS.md, FLAKY.md, WAVES.md, spar findings, ticket files).
+  It also reads `node ~/.claude/skills/grind/metrics.ts --checks --all <project>` (found, fixed, open and escaped per static check per run) and judges each check: drop one whose findings nobody fixed over its last 10 runs, tune one whose findings mostly stay `open`, and add a kind (complexity or duplication among them) only once review findings of that kind keep escaping.
+  A `-` in `escaped` means that kind's words were too often wrong on the corpus to count; judge it on found, fixed and open alone.
 - `/replay --since <2w>`: every session in the window for the current workspace. This is the mode that finds repeat mistakes.
   It starts with `~/.claude/skills/replay/scripts/recur.ts`, which scores every logged class that carries a `Signature:` as STOPPED, BLOCKED-N (a guard's or a grind gate's refusals) or RECURRED (with session:line), lists the classes with neither `Signature:` nor `no-regex:`, and lists `replay/*` and `retro/*` branches nobody merged.
   A class that RECURRED moves one level up the ladder below, and an unmerged fix branch is merged or reported before anything new is built.

@@ -107,7 +107,7 @@ Hooks block whole-suite test runs, pushes to `main`, worktrees in the wrong plac
 | `lockin` | Sticky mode and router; every message goes through the flow above. |
 | `warmup` | One-time project setup: project and repo `AGENTS.md`, glossary and ADRs, test database seed, a `verify-<project>` skill, `design-rules.md`. |
 | `tactics` | Shapes a plan or feature with you, one round of questions at a time, each with a recommended answer. |
-| `grind` | Resumable multi-ticket orchestrator: waves, worktrees, per-ticket recheck, UI and perf gates, spec coverage; `grind.sh metrics` counts fix rounds and escaped defects. |
+| `grind` | Resumable multi-ticket orchestrator: waves, worktrees, per-ticket recheck, UI and perf gates, spec coverage; `grind.sh metrics` counts fix rounds and escaped defects; a static scan (dead code, dependency vulnerabilities, new ones only) runs before the final review, and `metrics.ts --checks` traces what each check caught. |
 | `genre` | Classifies single-owner work into one of 26 genres, each with a step-by-step playbook. |
 | `replay` | Fixes the cause of repeated agent mistakes; `recur.ts` scores each logged fix as STOPPED, BLOCKED or RECURRED. |
 | `lore` | Why something is the way it is, cited from commits, MRs, ADRs and decision logs; `precedent.ts` finds your earlier answers to a question. |
