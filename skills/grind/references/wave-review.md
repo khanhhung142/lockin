@@ -89,7 +89,7 @@ Record the review on the ledger before the next wave's tickets close: `grind.sh 
 
 Remove what this run left behind and nothing can reuse. Keep anything an open ticket, a test, the shipped app or another project still needs.
 
-1. Repo: images and other assets no code, layout or test references (Android lint `UnusedResources`, a grep per file name); dead code and strings the run's changes orphaned.
+1. Repo: images and other assets no code, layout or test references (Android lint `UnusedResources`, a grep per file name), and strings the run's changes orphaned; dead Go and TS code is `grind.sh static`'s, already in this file as its own items.
 2. Repo: committed screenshots, logs and evidence under `.scratch/` that no open ticket or report points to.
 3. Docker: this project's code-tier containers, images and build cache (`--filter label=project=<project>`), dangling images, and unnamed or unlabeled dangling volumes. Never an infra or shared-infra container, image or volume.
 4. Git: worktrees `grind.sh set ... done` kept (it names each and why) and this run's throwaway comparison worktrees, picked by this feature's name (`<feature>-*`) and checked one by one (clean, and its HEAD on another branch, detached ones included), never by a number pattern another feature's worktrees also match; then ticket branches already merged into the integration branch (`git branch --merged`, `git branch -d` only). A branch whose ticket is `done` but is not merged is a defect: report it, do not delete it.
