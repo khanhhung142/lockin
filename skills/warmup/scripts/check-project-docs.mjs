@@ -38,7 +38,7 @@ if (process.argv[2] === '--selftest') {
       if (!ok) bad++
       console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${warns ? 'warns' : 'no warning'}${ok ? '' : `\n${out}`}`)
     }
-    // grind's per-project config: a project that ran grind without critical-paths or suite-budgets, a glob matching no
+    // grind's per-project config: a project that ran grind without critical-paths, suite-budgets or checks, a glob matching no
     // tracked file, a measured suite step without a budget line
     const proj = (name, files) => {
       const dir = join(tmp, name)
@@ -51,10 +51,11 @@ if (process.argv[2] === '--selftest') {
     const ran = { '.scratch/.wave-review/feat/LEDGER': '' }
     const suite = { '.scratch/feat/evidence/suite/suite.log': '# suite 2026-01-01T10:00Z, tips:\nshop:test exit=0 took 8.0 min (no budget in x)\n' }
     const grindCases = [
-      ['no grind run: no config warning', proj('g-none', {}), [], ['critical-paths', 'suite-budgets']],
-      ['grind ran, no config: both warn', proj('g-missing', ran), ['.agents/critical-paths: missing', '.agents/suite-budgets: missing'], []],
-      ['grind ran, config in place: no warning', proj('g-ok', { ...ran, ...suite, '.agents/critical-paths': '# money\nshop/src/billing/*\nnew */checkout/*\n', '.agents/suite-budgets': 'shop test 10\n' }), [], ['critical-paths', 'suite-budgets']],
+      ['no grind run: no config warning', proj('g-none', {}), [], ['critical-paths', 'suite-budgets', '.agents/checks']],
+      ['grind ran, no config: all three warn', proj('g-missing', ran), ['.agents/critical-paths: missing', '.agents/suite-budgets: missing', '.agents/checks: missing'], []],
+      ['grind ran, config in place: no warning', proj('g-ok', { ...ran, ...suite, '.agents/critical-paths': '# money\nshop/src/billing/*\nnew */checkout/*\n', '.agents/suite-budgets': 'shop test 10\n', '.agents/checks': '# shop: AGENTS.md\nshop/*.go go vet ./...\n' }), [], ['critical-paths', 'suite-budgets', '.agents/checks']],
       ['a glob matching no tracked file', proj('g-stale', { ...ran, '.agents/critical-paths': 'shop/src/billing/*\nshop/src/wallet/*\n', '.agents/suite-budgets': '' }), ['`shop/src/wallet/*` matches no tracked file'], ['src/billing']],
+      ['a checks glob matching no tracked file', proj('g-checks-stale', { ...ran, '.agents/checks': 'shop/*.go go vet ./...\nshop/*.ts pnpm lint\n' }), ['checks: `shop/*.ts` matches no tracked file'], ['shop/*.go', '.agents/checks: missing']],
       ['a measured step without a line', proj('g-unbudgeted', { ...ran, ...suite, '.agents/critical-paths': 'shop/*\n', '.agents/suite-budgets': '# none yet\n' }), ['suite-budgets: 1 measured suite step without a line (shop test 10'], []],
     ]
     for (const [name, out, want, never] of grindCases) {
@@ -216,21 +217,24 @@ for (const r of ours) {
   if (n > 0) warns.push(`${rel(r)}/AGENTS.md: ${n} commit(s) changed build or lint config after it was last updated; recheck its commands`)
 }
 
-// 5. grind's per-project config (grind.sh tier, grind.sh suite) in each home that ran grind: without critical-paths every
-// run is critical and pays every check; without suite-budgets no suite step is timed against a budget.
+// 5. grind's per-project config (grind.sh tier, grind.sh suite, grind.sh recheck) in each home that ran grind: without
+// critical-paths every run is critical and pays every check; without suite-budgets no suite step is timed against a
+// budget; without checks no ticket's tests.sh is held to the repo's typecheck and lint.
 const bashGlob = (g) => new RegExp(`^${g.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`)
 for (const home of homes(project).filter(ranGrind)) {
+  // a glob matching no tracked file on the checked-out branches names code that moved
+  const single = existsSync(join(home, '.git'))
+  const tracked = new Map()
+  const files = (repo) => tracked.get(repo) ?? tracked.set(repo, (git(single ? home : join(home, repo), 'ls-files') || '').split('\n').filter(Boolean).map((f) => (single ? f : `${repo}/${f}`))).get(repo)
+  const stale = (file, g) => { if (!files(g.split('/')[0]).some((f) => bashGlob(g).test(f))) warns.push(`${rel(file)}: \`${g}\` matches no tracked file on the checked-out branch; the code moved, fix the glob (/rescout)`) }
   const cp = join(home, '.agents/critical-paths')
   if (!existsSync(cp)) warns.push(`${rel(cp)}: missing, so every grind run here is critical and pays every check; write it from the AGENTS.md "Critical flows" section, or ask the user for them (/warmup, /rescout)`)
-  else {
-    // a glob matching no tracked file on the checked-out branches names code that moved; `new <glob>` lines name files to come
-    const single = existsSync(join(home, '.git'))
-    const tracked = new Map()
-    const files = (repo) => tracked.get(repo) ?? tracked.set(repo, (git(single ? home : join(home, repo), 'ls-files') || '').split('\n').filter(Boolean).map((f) => (single ? f : `${repo}/${f}`))).get(repo)
-    for (const g of readFileSync(cp, 'utf8').split('\n').map((l) => l.replace(/#.*/, '').trim()).filter((l) => l && !l.startsWith('new '))) {
-      if (!files(g.split('/')[0]).some((f) => bashGlob(g).test(f))) warns.push(`${rel(cp)}: \`${g}\` matches no tracked file on the checked-out branch; the code moved, fix the glob (/rescout)`)
-    }
-  }
+  // `new <glob>` lines name files to come
+  else for (const g of readFileSync(cp, 'utf8').split('\n').map((l) => l.replace(/#.*/, '').trim()).filter((l) => l && !l.startsWith('new '))) stale(cp, g)
+  const ck = join(home, '.agents/checks')
+  if (!existsSync(ck)) warns.push(`${rel(ck)}: missing, so grind's recheck holds no ticket's tests.sh to the repos' typecheck and lint; write it from each repo's own commands (/warmup, /rescout)`)
+  // whole-line comments only: a command may hold a #
+  else for (const l of readFileSync(ck, 'utf8').split('\n').map((x) => x.trim()).filter((x) => x && !x.startsWith('#'))) stale(ck, l.split(/\s/)[0])
   const sb = join(home, '.agents/suite-budgets')
   const p = propose(home)
   if (!existsSync(sb)) warns.push(`${rel(sb)}: missing, so no final suite step is timed against a budget; \`grind.sh budgets ${project}\` proposes lines from the suite runs measured (/warmup, /rescout)`)

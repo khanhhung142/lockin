@@ -754,6 +754,7 @@ recheck_bg(){
 # VERIFY_*_DIR, journeys the orchestrator then ran by hand); printed where an evidence dir starts and with each refusal.
 TESTS_RULES='tests.sh rules (evidence/<NN>/tests.sh; grind.sh recheck runs each line as written, in the integration worktree):
 - one command per line, runnable from the repo root, every prefix it needs kept (ANDROID_HOME=... ./gradlew ...); typecheck and lint included
+- each line of <grind home>/.agents/checks whose glob the diff of the ticket touches, copied as written (recheck refuses a tests.sh without it)
 - no VERIFY_<REPO>_DIR= prefix: recheck points each repo at its integration worktree itself
 - no path into a ticket worktree (.worktrees/<repo>/<feature>-<NN>-...): it is gone or stale by recheck time
 - journeys.sh lines are skipped by recheck (the final gates run every journey): prove a journey in evidence/<NN>/ instead (its command and log)'
@@ -768,6 +769,39 @@ integration_dir_refusal(){ local f=$1 dir=$2 wd repo br want
   if [ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" != "$wd" ]; then
     echo "recheck refused: $dir is not the top of a git worktree; give the integration worktree${want:+ $want}" >&2; return 1; fi
   [ -z "$want" ] || [ "$want" = "$wd" ] || { echo "recheck refused: $dir is not on $br; give the integration worktree $want" >&2; return 1; }; }
+# Typecheck and lint were prose in the implementer's rules, and tickets reached the final review with new lint issues
+# and gofmt drift (Q:static-checks#3). <home>/.agents/checks (warmup writes it, warmup/references/grind-config.md):
+# "<glob> <command>" per line, full-line # comments, globs as in .agents/critical-paths. A home without it rechecks as before.
+CHECKS=.agents/checks
+# The commands of <checks-file> whose glob a changed path on stdin matches (<repo>/<path> in a multi-repo home) and
+# <tests-file> has no line equal to (whitespace trimmed), each once: "<command>\t<path> matches <glob>".
+checks_missing(){ local cf=$1 tf=$2 have l g c p i out="" globs=() cmds=()
+  have=$(sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' "$tf")
+  while IFS= read -r l; do case $l in ''|'#'*) continue ;; esac
+    g=${l%%[[:space:]]*}; c=$(sed -E 's/^[[:space:]]+//' <<< "${l#"$g"}"); [ -z "$c" ] || { globs+=("$g"); cmds+=("$c"); }
+  done < <(sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' "$cf")
+  [ ${#globs[@]} -gt 0 ] || return 0
+  while IFS= read -r p; do for i in "${!globs[@]}"; do c=${cmds[$i]}
+    # shellcheck disable=SC2053  # the glob matches as a pattern, as in tier_reasons
+    [[ $p == ${globs[$i]} ]] && ! grep -qxF -- "$c" <<< "$have" && ! grep -qxF -- "$c" <<< "$out" || continue
+    out+=$c$'\n'; printf '%s\t%s matches %s\n' "$c" "$p" "${globs[$i]}"
+  done; done; }
+# Refuses, on stderr, a ticket's <tests-file> that lacks a .agents/checks line its own diff (ticket_range, earlier merges
+# of a fix round included) needs; nothing without the file or a ticket branch to diff.
+checks_refusal(){ local f=$1 tf=$2 proj repo base tip earlier x b pre miss
+  proj=$(home_of "$(feature_of "$f")"); [ -f "$proj/$CHECKS" ] || return 0
+  IFS=$'\t' read -r repo base tip earlier <<< "$(ticket_range "$f")" || true
+  [ -n "${tip:-}" ] || return 0
+  pre=""; [ "$repo" = "$proj" ] || pre="$(basename "$repo")/"
+  miss=$({ git -C "$repo" diff --no-renames --name-only "$base...$tip"
+    [ -z "${earlier:-}" ] || while read -r x b; do git -C "$repo" diff --no-renames --name-only "$x...$b"; done <<< "${earlier//,/$'\n'}"
+    } | sort -u | sed "s|^|$pre|" | checks_missing "$proj/$CHECKS" "$tf")
+  [ -n "$miss" ] || return 0
+  echo "recheck refused: tests.sh lacks .agents/checks lines this ticket's diff needs ($tf); add each line below as written:" >&2
+  cut -f1 <<< "$miss" >&2
+  echo "why: $(cut -f2 <<< "$miss" | paste -sd';' - | sed 's/;/; /g') ($proj/$CHECKS)" >&2
+  echo "Send it back as a fix round: the implementer runs each line and writes it into tests.sh." >&2
+  return 1; }
 # Rechecks beside a suite made two suite rounds fail from host load (8 h for nothing): a running suite holds them.
 suite_refusal(){ local feat step pid log; IFS=$'\t' read -r feat step pid log <<< "$(suite_running "$(feature_of "$1")")"; [ -n "$pid" ] || return 0
   echo "recheck refused: suite $feat $step is running (pid $pid); rechecks wait for it: waitfor.sh --log $log --until '^SUITE DONE' --timeout <s>" >&2; return 1; }
@@ -778,8 +812,8 @@ cmd_recheck(){
   [ -f "$f" ] && [ -d "$dir" ] || { echo "usage: grind.sh recheck [--fresh] <ticket-file> <dir> [<cmd>...]" >&2; return 1; }
   integration_dir_refusal "$f" "$dir" || return 1
   suite_refusal "$f" || return 1
-  local ev l; ev="$(feature_of "$f")/evidence/$(num_of "$f")"
-  if [ $# = 0 ]; then
+  local ev l from_tests=0; ev="$(feature_of "$f")/evidence/$(num_of "$f")"
+  if [ $# = 0 ]; then from_tests=1
     [ -f "$ev/tests.sh" ] || { echo "no commands given and no $ev/tests.sh (the implementer writes its tests field there)" >&2; echo "$TESTS_RULES" >&2; return 1; }
     while IFS= read -r l || [ -n "$l" ]; do case "$l" in ''|'#'*) ;; *) set -- "$@" "$l" ;; esac; done < "$ev/tests.sh"
     [ $# -ge 1 ] || { echo "$ev/tests.sh has no command" >&2; echo "$TESTS_RULES" >&2; return 1; }
@@ -793,6 +827,8 @@ cmd_recheck(){
     if echo "$c" | grep -qE '\.worktrees/[^/[:space:]]+/[^/[:space:]]*-[0-9]{2,}-'; then
       echo "recheck: refused, a command names a ticket worktree; write it relative to the repo root, recheck runs it in $dir: $c" >&2; echo "$TESTS_RULES" >&2; return 1; fi
   done
+  # commands given on the command line are the orchestrator's own subset (a rerun of one red line): tests.sh is checked
+  [ "$from_tests" = 0 ] || checks_refusal "$f" "$ev/tests.sh" || { echo "$TESTS_RULES" >&2; return 1; }
   # Under deadline no round past the first starts (set in-progress and merge refuse it), so a recheck reruns only what
   # merged; refusing it too left a ticket with a stale hit and no green recheck to close on (a 45-ticket run).
   [ "$(pace_of "$(feature_of "$f")")" = deadline ] || fixround_refusal "$f" "recheck refused" || return 1
@@ -2410,6 +2446,20 @@ false red-e2e
       && ok "S recheck after the merge refuses, naming the test, and runs nothing" || bad "S recheck: $out"; }
   echo 'echo e2e/a.spec.ts' > "$fd/evidence/08/tests.sh"; out=$("$self" recheck "$tk" "$iw" 2>&1) && has "recheck: pass" \
     && ok "S the test in tests.sh: recheck runs" || bad "S covered: $out"
+  # CK. typecheck and lint from <home>/.agents/checks are in tests.sh when the diff touches their glob (Q:static-checks#3);
+  # the recheck above ran without the file, as before
+  echo '.agents/' >> "$p/.git/info/exclude"; mkdir -p "$p/.agents"; printf '# go\napi/*.go go vet ./...\n' > "$p/.agents/checks"
+  out=$("$self" recheck "$tk" "$iw" 2>&1) && has "recheck: pass" && ok "CK a .agents/checks glob the diff does not touch asks nothing" || bad "CK untouched: $out"
+  printf '# ts\n  src/*.ts   echo typecheck  \n*.ts echo lint\n*.ts echo typecheck\n' >> "$p/.agents/checks"; local ckn; ckn=$(wc -l < "$fd/evidence/08/recheck.log")
+  out=$("$self" recheck "$tk" "$iw" 2>&1) && bad "CK recheck must refuse a tests.sh lacking a check the diff needs" \
+    || { [[ $out == "recheck refused: tests.sh lacks .agents/checks"* ]] && [ "$(grep -cx 'echo typecheck' <<< "$out")" = 1 ] && grep -qx 'echo lint' <<< "$out" \
+      && has "src/en.ts matches src/*.ts" && ! has "go vet" && [ "$(wc -l < "$fd/evidence/08/recheck.log")" = "$ckn" ] \
+      && tail -1 "$(events_of "$fd")" | cut -f5 | grep -q "^recheck refused: tests.sh lacks .agents/checks" \
+      && ok "CK recheck refuses a tests.sh lacking the .agents/checks lines the diff touches, each listed once, runs nothing, the Event log keeps the reason" || bad "CK refuse: $out"; }
+  out=$("$self" recheck "$tk" "$iw" "echo e2e/a.spec.ts" 2>&1) && ok "CK commands given on the command line are not held to .agents/checks" || bad "CK given: $out"
+  printf 'echo e2e/a.spec.ts\n  echo typecheck \necho lint\n' > "$fd/evidence/08/tests.sh"; out=$("$self" recheck "$tk" "$iw" 2>&1) && has "recheck: pass" \
+    && ok "CK the lines in tests.sh (whitespace trimmed): recheck runs" || bad "CK pass: $out"
+  rm -rf "$p/.agents"; echo 'echo e2e/a.spec.ts' > "$fd/evidence/08/tests.sh"
   # a fix round merged again: the first merge's removed text is still checked
   echo "export const x = 1" > "$w/src/x.ts"; git -C "$w" add -A; git -C "$w" commit -qm fix; "$self" merge "$tk" >/dev/null 2>&1
   echo true > "$fd/evidence/08/tests.sh"; out=$("$self" stale "$tk" 2>&1) && bad "S stale after a second merge must still check the first" \
@@ -2635,6 +2685,13 @@ false red-e2e
   git -C "$iw" merge -q --ff-only main; out=$("$self" gate "$fd" replay "skip: selftest" 2>&1) \
     && ok "C a fast-forward onto the base after the feature merged into it: the base's own commits pass" || bad "C base: $out"
 
+  # CK. in a multi-repo home a check's glob names the repo, as in .agents/critical-paths
+  local ch=$t/ck; git init -q -b main "$ch/api"; echo a > "$ch/api/x.go"; git -C "$ch/api" add -A; git -C "$ch/api" commit -qm base
+  echo b > "$ch/api/x.go"; git -C "$ch/api" commit -qam tip; mkdir -p "$ch/.agents"; echo 'go test ./x' > "$ch/tests.sh"
+  printf 'api/*.go go vet ./...\nweb/*.ts pnpm lint\n*.go gofmt -l .\n' > "$ch/.agents/checks"
+  out=$(home_of(){ echo "$ch"; }; ticket_range(){ printf '%s\t%s\t%s\t\n' "$ch/api" HEAD~1 HEAD; }; checks_refusal "$ch/x.md" "$ch/tests.sh" 2>&1) && bad "CK multi-repo: must refuse" \
+    || { has "api/x.go matches api/*.go" && has "api/x.go matches *.go" && grep -qx 'go vet ./...' <<< "$out" && ! has "pnpm lint" \
+      && ok "CK in a multi-repo home the ticket's paths carry its repo's name for the .agents/checks globs" || bad "CK multi-repo: $out"; }
   rm -rf "$t"
   # related_cmd: a vitest repo's recheck also runs the tests importing the ticket's changed src files (not tests, not css)
   local rr="$t/related-repo" rc; mkdir -p "$rr/src/routes" && git -C "$rr" init -q && echo '{"devDependencies":{"vitest":"1"}}' > "$rr/package.json"
