@@ -2537,7 +2537,7 @@ false red-e2e
   [ "$(grep -vE '^(#|- |$)' "$x/static.md")" = "$(printf '%s\n' 'bug vulnerability api/golang.org/x/net:GO-2026-5023 - Go golang.org/x/net@0.51.0 in go.mod, severity 10.0, ids GO-2026-5023 CVE-2026-46595' \
     'polish dead-code api/main.go:newDead - unreachable func (deadcode -test)' 'polish dead-code web/src/a.ts:x - unused export (knip)')" ] \
     && grep -qE '^- api: feature/feat at [0-9a-f]+, from [0-9a-f]+$' "$x/static.md" && cmp -s "$x/static.md" "$x/first.md" && has "1 bug, 2 polish (2 new in POLISH.md), 0 skip" \
-    && grep -qF 'Ticket -. dead-code api/main.go:newDead - unreachable func (deadcode -test) (grind.sh static) (static:dead-code:api/main.go:newDead)' "$fd/POLISH.md" \
+    && grep -qF '. dead-code api/main.go:newDead - unreachable func (deadcode -test) (grind.sh static) (static:dead-code:api/main.go:newDead)' "$fd/POLISH.md" \
     && has "each bug line needs a fix ticket" && ok "ST static writes one report for both repos, keys prefixed by repo, first.md, each polish line in POLISH.md" || bad "ST static: $out / $(cat "$x/static.md" "$fd/POLISH.md" 2>&1)"
   iw=$p/.worktrees/api/feat; echo null > "$iw/.stub/deadcode.json"; git -C "$iw" commit -qam "drop newDead"
   y=$(cat "$x/first.md"); w=$(cat "$fd/POLISH.md"); out=$(PATH=$stubs:$PATH "$self" static "$fd" 2>&1)
@@ -2597,7 +2597,7 @@ false red-e2e
   WAITFOR_INTERVAL=0.2 "$(dirname "$self")/../../bin/waitfor.sh" --log "$fd/evidence/suite/suite.log" --until '^SUITE DONE' --timeout 60 >/dev/null; out=$(cat "$fd/evidence/suite/suite.log")
   has "feat suite: hold overran" && grep -q 'hold overran' "$t/su-sent.txt" 2>/dev/null && grep -qF "recheck refused: suite feat hold is running" <<< "$rc" && grep -qF "is still running" <<< "$s2" \
     && ok "SU a step past twice its last green time pings the user once; recheck and another suite wait for the runner" || bad "SU overrun: $out / $rc / $s2"
-  has "hold exit=0 took 0.1 min, over its budget of 0.01 min: POLISH 1" && grep -q '^1\. Ticket -\. test budget: su hold took 0.1 min, budget 0.01; cut or merge tests' "$fd/POLISH.md" \
+  has "hold exit=0 took 0.1 min, over its budget of 0.01 min: POLISH 1" && grep -q '^1\. test budget: su hold took 0.1 min, budget 0.01; cut or merge tests' "$fd/POLISH.md" \
     && has "red exit=3 took 0.0 min (budget 30 min)" && has "red has no green run to time it by yet" && has "SUITE DONE: 1 pass, 1 fail (red)" && has "su feature/feat" \
     && [ "$(cat "$iw/where.txt")" = "$iw" ] && grep -qE '^[1-9][0-9]* +10$' "$iw/jobs.txt" && [ -f "$fd/evidence/suite/red.log" ] && grep -qE '^su hold.[4-5]$' "$p/.scratch/.wave-review/SUITE_TIMES" && ! grep -q '^su red' "$p/.scratch/.wave-review/SUITE_TIMES" \
     && ok "SU steps run in order in the integration worktree, at nice 10 with SUITE_JOBS, each logged with its exit and minutes against its budget, over budget a POLISH item, the green times kept" || bad "SU run: $out"
