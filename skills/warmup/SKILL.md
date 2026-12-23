@@ -33,7 +33,7 @@ Commit only on a local branch `chore/warmup` cut from each repo's base branch; n
 
 1. **Project `AGENTS.md`**, with `CLAUDE.md` as a symlink to it.
    A `## Critical flows` section lists the answer to question 6, one flow per line; agents propose additions, only the user adds one.
-   Grind's config, `.agents/critical-paths` (each flow's code paths as globs, which size a grind run's reviews) and `.agents/suite-budgets` (from `grind.sh budgets <project>`, the suite times already measured), per `references/grind-config.md`: written when missing or stale, never guessed.
+   Grind's config, `.agents/critical-paths` (each flow's code paths as globs, which size a grind run's reviews) `.agents/suite-budgets` (from `grind.sh budgets <project>`, the suite times already measured) and `.agents/checks` (each repo's typecheck and lint commands, read from the repo, which `grind.sh recheck` requires in a ticket's `tests.sh`), per `references/grind-config.md`: written when missing or stale, never guessed.
    Beside it, `docs/resource-budget.md` per `references/resource-budget.md`.
    Repo table: what each repo does, stack, base branch, MR target, contracts it owns.
    Who calls whom, including hosts and services outside the project (name their repo path).
@@ -91,7 +91,7 @@ These files rot as the code moves; nothing here relies on someone remembering.
 | `GLOSSARY.md`, `docs/adr/` | a new term, a shifted meaning, a hard-to-reverse decision | `domain-modeling` during shape and spec; grind docs sync | dead paths in ADRs |
 | `design-rules.md` | The user decides a UI rule; the design source or host changes | spec phase; the UI ticket that hits it | dead paths |
 | `## Critical flows` in the project `AGENTS.md` | a flow is added or dropped | the user, at `/warmup` or a Solution gate | warning when missing |
-| `.agents/critical-paths`, `.agents/suite-budgets` (`references/grind-config.md`) | code of a critical flow moves; a suite step is measured or added | `/warmup`; `/rescout` | warning when a home that ran grind lacks either, a glob matches no tracked file, or a measured step has no line |
+| `.agents/critical-paths`, `.agents/suite-budgets`, `.agents/checks` (`references/grind-config.md`) | code of a critical flow moves; a suite step is measured or added; a typecheck or lint command changes | `/warmup`; `/rescout` | warning when a home that ran grind lacks one, a glob matches no tracked file, or a measured step has no line |
 | `docs/resource-budget.md` | pod limits or traffic change | the Solution step | the date on each row |
 | Journeys (`<repo>/journeys/`) | a ticket changes a user path | the implementer whose ticket changes it, same commit | `scripts/journeys.sh` in recheck, wave review and the final gate; red on the base branch in rescout |
 | Verify skill and feature map | anything a user sees changes | grind docs sync (scoped `/rescout`); a full pass weekly on the latest base branches (`rescout/scripts/weekly.sh`, launchd) | `check-feature-map.mjs` (shape); warning when the last full pass is 7+ days old and code moved |
