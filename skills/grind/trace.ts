@@ -37,7 +37,7 @@ import { eventsOf, features, findings, homeOf, isRefusal, ledgerDir, spar, statu
 
 const M = 60e3, H = 60 * M;
 const IDLE = 15 * M;
-const GATES = ["review", "coverage", "verify", "fixwave", "suite", "deploy", "journeys", "replay"];
+const GATES = ["static", "review", "coverage", "verify", "fixwave", "suite", "deploy", "journeys", "replay"];
 const SHIPPED = new Set(["deploy", "journeys", "replay"]);
 const LABEL = "lockin.workflow-trace";
 const SELF = import.meta.filename;

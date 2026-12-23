@@ -97,7 +97,7 @@ export function addPolish(dir: string, items: { ticket: string; title: string; m
 		n++;
 		added.push(n);
 		const body = f.body.map((l) => (l.trim() ? `   ${l.trim()}` : "")).join("\n").trim();
-		head = head.replace(/\s*$/, "\n\n") + `${n}. Ticket ${f.ticket || "-"}. ${f.title} ${f.mark}\n${body ? `   ${body}\n` : ""}`;
+		head = head.replace(/\s*$/, "\n\n") + `${n}. ${f.ticket ? `Ticket ${f.ticket}. ` : ""}${f.title} ${f.mark}\n${body ? `   ${body}\n` : ""}`;
 	}
 	if (added.length) writeFileSync(pf, `${head.replace(/\s*$/, "\n\n")}${tail}`);
 	return added;

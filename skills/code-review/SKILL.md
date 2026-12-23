@@ -28,6 +28,10 @@ Also note the list of commits via `git log <fixed-point>..HEAD --oneline`.
 Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty.
 A bad ref or empty diff should fail here, not inside two parallel sub-agents.
 
+Then run the static scan once per repo the diff touches: `node ~/.claude/skills/grind/static.ts <repo-dir> <fixed-point>`.
+It prints only what the diff adds, one line per finding (`<class> <kind> <key> - <detail>`: dead code from `deadcode -test` and `knip`, dependency vulnerabilities from `osv-scanner` when a lockfile or `go.mod` changed), then a `skip:` line per tool that is missing or failed.
+Keep its output for the Standards prompt and the final report; a `bug` line (a vulnerability scored 7 or more, or unscored) is a finding of the review.
+
 ### 2. Identify the spec source
 
 Look for the originating spec, in this order:
@@ -89,6 +93,7 @@ When the branch has a feature dir (`.scratch/<feature>/`, holding the spec or ti
 
 - The full diff command and commit list.
 - The list of standards-source files you found in step 3, **plus the smell baseline from step 3** pasted in full (the sub-agent has no other access to it).
+- The static scan's output from step 1; unused code is already in it, so the seat skips it.
 - The brief:
   "Report, per file/hunk where relevant, (a) every place the diff violates a documented standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk.
   Distinguish hard violations from judgement calls: documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline.
@@ -125,7 +130,7 @@ Each specialist is a sub-agent on `opus`, read-only, briefed with pointers only:
 
 ### 5. Aggregate
 
-Present the two reports under `## Standards` and `## Spec` headings, then one `## <Lens>` heading per specialist (`## Simplicity` first), verbatim or lightly cleaned.
+Present the static scan's lines under `## Static scan` first (`no new findings` when it printed none), then the two reports under `## Standards` and `## Spec` headings, then one `## <Lens>` heading per specialist (`## Simplicity` first), verbatim or lightly cleaned.
 Do **not** merge or rerank findings, because the axes and lenses are deliberately separate (see _Why two axes_).
 
 A specialist `bug` blocks until it is fixed or the user accepts it (in grind, it goes to the fix wave); a `polish` is reported.

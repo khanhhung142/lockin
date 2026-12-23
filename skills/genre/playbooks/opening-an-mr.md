@@ -35,8 +35,9 @@ When the forge has no CLI (`gh`, `glab`), use its REST API.
      Top: what was built in two sentences, the local URLs, the seeded test accounts (seed data only, never a real secret), and each repo's branch and commit.
      Body: one section per requirement of the spec or request, each with the steps to try it (clicks, or a copyable command), and the expected result; no screenshots, which the user does not open (`grind.sh gate` refuses a page with an image).
      Bottom: decisions you made alone that the user may want to reverse, open questions, what you did not verify, the items of `.scratch/<feature>/POLISH.md` by number for the user to pick which get built (none is built unpicked), and the command that stops the stack.
-     With a grind run, "what you did not verify" starts with every final gate `grind.sh gate <feature-dir>` (`~/.claude/skills/grind/grind.sh`) prints as `skip: <reason>`, each with its reason, and names the gates not recorded yet.
+     With a grind run, "what you did not verify" starts with every final gate `grind.sh gate <feature-dir>` (`~/.claude/skills/grind/grind.sh`) prints as `skip: <reason>`, each with its reason, then every `skip:` line of `<feature-dir>/evidence/static/static.md` (a scanner missing or failed), and names the gates not recorded yet.
      Update that list whenever a later gate is recorded, so the page the user approves shows every step that was skipped.
+   - With a grind run, once the POLISH items the user picked are built, run `grind.sh static <feature-dir>` once more before the push: it rewrites `static.md`, so `metrics.ts --checks` counts the static findings the polish fixed against the first report, and update the page's skip lines from it.
    - Walk every step on the page yourself against the running stack before you send it; a step you could not prove says so.
    - Ask for the go with the REVIEW.html path, the branch, base, commit list and the MR.md path (for multi-repo, all repos in one ask).
      The stack keeps running until the user's go or their stop; then remove it per the Docker rules.
