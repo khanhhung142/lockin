@@ -572,11 +572,17 @@ ticket_worktrees(){
   done
 }
 # The git repo holding a ticket's code: the project (single-repo) or <project>/<its Repo line>.
-ticket_repo(){ local proj; proj=$(home_of "$(feature_of "$1")")
-  if git -C "$proj" rev-parse --show-toplevel >/dev/null 2>&1; then echo "$proj"; else echo "$proj/$(repo_of "$1")"; fi; }
+# Single-repo: the project folder is a git repo and no ticket's Repo line names a repo of its own inside it. A project
+# folder that is itself a repo of docs and tickets (shared with a second developer) holding the code repos as nested,
+# ignored checkouts stays multi-repo: one such workspace was read as single-repo, so merges would have gone to the docs.
+single_repo(){ local proj=$1 fd=$2 r; git -C "$proj" rev-parse --show-toplevel >/dev/null 2>&1 || return 1
+  for r in $(cmd_repos "$fd"); do [ "$(git -C "$proj/$r" rev-parse --show-toplevel 2>/dev/null)" = "$proj/$r" ] && return 1; done
+  return 0; }
+ticket_repo(){ local fd proj; fd=$(feature_of "$1"); proj=$(home_of "$fd")
+  if single_repo "$proj" "$fd"; then echo "$proj"; else echo "$proj/$(repo_of "$1")"; fi; }
 # Every repo of a feature: the project itself, or each repo its tickets name.
 repo_dirs(){ local proj; proj=$(home_of "$1")
-  if git -C "$proj" rev-parse --show-toplevel >/dev/null 2>&1; then echo "$proj"; else cmd_repos "$1" | sed "s|^|$proj/|"; fi; }
+  if single_repo "$proj" "$1"; then echo "$proj"; else cmd_repos "$1" | sed "s|^|$proj/|"; fi; }
 # A repo's integration branch for a feature, feature/<feature> or <feature> (multi-repo.md), as finish names it.
 integration_branch(){ local b; for b in "feature/$2" "$2"; do
   git -C "$1" rev-parse -q --verify "refs/heads/$b" >/dev/null && { echo "$b"; return 0; }; done; return 1; }
@@ -1435,7 +1441,7 @@ cmd_check(){
   if [ -n "$pk" ]; then
     echo "a file implementers read names the hidden wave review (wave-review.md \"Secrecy\"); reword it:"; echo "$pk"; bad=1
   fi
-  if git -C "$proj" rev-parse --show-toplevel >/dev/null 2>&1 && [ "$(git -C "$proj" rev-parse --show-toplevel)" = "$proj" ]; then
+  if single_repo "$proj" "$1" && [ "$(git -C "$proj" rev-parse --show-toplevel)" = "$proj" ]; then
     echo "single-repo project ($proj): Repo lines optional"; return "$bad"
   fi
   for f in "$dir"/[0-9]*.md; do
@@ -2227,6 +2233,11 @@ false red-e2e
   git -C "$p/web" branch feat; out=$("$self" tips "$fd" 2>&1)
   [ "$out" = "$(printf 'api feature/feat %s\nweb feat %s' "$(git -C "$p/api" rev-parse --short feature/feat)" "$(git -C "$p/web" rev-parse --short feat)")" ] \
     && [ ! -e "$p/.scratch/.wave-review/feat/EVENTS.tsv" ] && ok "T tips prints each repo's integration branch and tip, read-only" || bad "T tips: $out"
+  # the project folder a repo of its own (docs and tickets) with the code repos nested and ignored: still multi-repo
+  git init -q -b main "$p"; printf '/api/\n/web/\n' > "$p/.gitignore"; git -C "$p" add -A; git -C "$p" commit -q -m docs
+  out=$("$self" tips "$fd" 2>&1)
+  [ "$out" = "$(printf 'api feature/feat %s\nweb feat %s' "$(git -C "$p/api" rev-parse --short feature/feat)" "$(git -C "$p/web" rev-parse --short feat)")" ] \
+    && ok "T tips in a workspace repo with nested code repos reads each nested repo" || bad "T workspace: $out"
   out=$("$self" tips "$t/mg/.scratch/feat" 2>&1); [ "$out" = "mg feature/feat $(git -C "$t/mg" rev-parse --short feature/feat)" ] && ok "T tips in a single-repo project" || bad "T single: $out"
 
   # Q. questions reach the user: written "asked" by hand, one waited 14 h unseen and three were built with no answer (an
@@ -2568,7 +2579,7 @@ cmd_suite(){
   for s in "$@"; do name=${s%%=*}; cmd=${s#*=}
     [[ $s == *=* && $name =~ ^([A-Za-z0-9._-]+:)?[A-Za-z0-9._-]+$ && -n $cmd ]] || { echo "suite refused: '$s' is no <name>=<cmd>" >&2; echo "$SUITE_USE" >&2; return 1; }
     step=${name#*:}; repo=""; [ "$step" = "$name" ] || repo=${name%%:*}
-    if git -C "$proj" rev-parse --show-toplevel >/dev/null 2>&1; then [ -z "$repo" ] || [ "$repo" = "$(basename "$proj")" ] || { echo "suite refused: $proj is a single-repo project, not $repo" >&2; return 1; }; repo=$proj
+    if single_repo "$proj" "$fd"; then [ -z "$repo" ] || [ "$repo" = "$(basename "$proj")" ] || { echo "suite refused: $proj is a single-repo project, not $repo" >&2; return 1; }; repo=$proj
     else [ -n "$repo" ] || { echo "suite refused: name the repo of '$name' (<repo>:<step>=<cmd>), a multi-repo project" >&2; return 1; }; repo=$proj/$repo; fi
     br=$(integration_branch "$repo" "$feat" 2>/dev/null) && iw=$(integration_worktree "$repo" "$br") && [ -n "$iw" ] \
       || { echo "suite refused: $repo has no checked-out integration branch of $feat" >&2; return 1; }
